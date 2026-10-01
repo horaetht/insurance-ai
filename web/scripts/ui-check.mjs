@@ -211,7 +211,10 @@ async function regressions(browser) {
     check((await goals.locator("input").count()) === 0, `${viewport}: free-text goal input still present`);
     check((await option("醫療保障").count()) === 0, `${viewport}: already-selected goal still offered`);
     check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障"]), `${viewport}: initial goals ${await norm()}`);
-    await option("危疾保障").click();
+    await option("危疾保障").focus();
+    await page.keyboard.press("Enter");
+    const focused = await page.evaluate(() => document.activeElement?.closest(".goal-options") !== null);
+    check(focused, `${viewport}: keyboard focus left the goal picker after adding`);
     await option("子女教育").click();
     check((await option("危疾保障").count()) === 0, `${viewport}: selected goal still offered (duplicate possible)`);
     check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障", "3危疾保障", "4子女教育"]), `${viewport}: after add ${await norm()}`);

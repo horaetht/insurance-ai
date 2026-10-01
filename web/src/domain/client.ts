@@ -90,7 +90,7 @@ export function addGoal(goals: string[], goal: string): string[] {
   return goals.includes(goal) ? goals : [...goals, goal];
 }
 
-export const LEVEL_LABELS:Record<Exclude<Level, null>, string> = { low: "低", medium: "中", high: "高" };
+export const LEVEL_LABELS: Record<Exclude<Level, null>, string> = { low: "低", medium: "中", high: "高" };
 
 export const SMOKING_LABELS: Record<string, string> = { non_smoker: "不吸煙", smoker: "吸煙" };
 

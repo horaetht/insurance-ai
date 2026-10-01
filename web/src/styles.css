@@ -719,11 +719,6 @@ h3 {
   color: var(--accent-strong);
 }
 
-.goal-options button:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 /* Buttons */
 
 .btn-primary,

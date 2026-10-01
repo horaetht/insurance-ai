@@ -4,7 +4,7 @@
 
 ## 現況
 
-目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程。尚未實作登入、客戶儲存、推薦引擎、AI 或正式報價。
+目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作登入、客戶儲存、推薦引擎、AI 或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。
 
 ## 預計工作流程
 
@@ -35,6 +35,21 @@ python3 -m unittest discover -s tests -v
 ```
 
 此驗證只檢查目前的資料骨架與來源關係，不能證明產品內容正確、適合銷售或符合所有合規要求。
+
+## 面談原型
+
+需要 Node.js 24 或以上。原型直接讀取 `data/examples/` 的虛構案例；畫面上的修改只存在記憶體，重新載入即還原。
+
+```sh
+cd web
+npm ci
+npm run dev        # 本地開發
+npm test           # 單元測試
+npm run build      # 型別檢查及建置
+npm run ui:check   # 建置後執行：檢查電腦／iPad 版面、44×44px 點擊區及回歸流程，並更新 docs/screenshots/
+```
+
+`npm run ui:check` 需要 Playwright 的 Chromium（`npx playwright install chromium`），CI 亦會執行。金額及人數只接受非負整數；小數、負數及其他字串會顯示錯誤並保留原有記錄。PWA 安裝功能留待後續 issue。
 
 ## 開發原則
 

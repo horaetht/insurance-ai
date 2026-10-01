@@ -22,6 +22,7 @@
 - [架構與決策](docs/ARCHITECTURE.md)
 - [開發路線圖](docs/ROADMAP.md)
 - [貢獻流程](CONTRIBUTING.md)
+- [Vercel 團隊試用部署](docs/DEPLOYMENT.md)
 
 先整理 5–10 款團隊常用產品，每款收集官方產品冊、可取得的條款、風險資料及版本資訊。不要把真實客戶、保單、身份證、病歷或內部機密檔案放進 Git。
 

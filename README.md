@@ -19,6 +19,7 @@
 - [第一批資料收集清單](docs/DATA_COLLECTION.md)
 - [資料格式與來源規則](docs/DATA_CONTRACTS.md)
 - [第一批產品文件盤點（待核對）](docs/PRODUCT_SOURCES.md)
+- [產品資料核對：第一輪精簡版](docs/PRODUCT_REVIEW_ROUND1.md)
 - [產品資料核對清單](docs/PRODUCT_REVIEW_CHECKLIST.md)
 - [MVP 範圍與驗收](docs/PRODUCT_REQUIREMENTS.md)
 - [架構與決策](docs/ARCHITECTURE.md)

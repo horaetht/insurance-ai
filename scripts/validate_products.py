@@ -10,17 +10,22 @@ import re
 from pathlib import Path
 
 if __package__:
-    from .validate_data import ROOT, filled, index, require, validate_catalog
+    from .validate_data import ROOT, filled, index, require, review, validate_catalog
 else:  # run as a script
-    from validate_data import ROOT, filled, index, require, validate_catalog
+    from validate_data import ROOT, filled, index, require, review, validate_catalog
 
 STAGING_DIR = ROOT / "data/staging/products"
 CATALOG_DIR = ROOT / "data/catalog/products"
+MANIFEST_PATH = ROOT / "data/staging/source-manifest.json"
+REVIEWERS_PATH = ROOT / "data/staging/reviewers.json"
 
 PLAN_ROLES = {"base", "rider", "unknown"}
 LANGUAGES = {"zh-Hant", "zh-Hans", "en"}
 EXTRACTION_METHODS = {"text", "page_image"}
 URL_STATUSES = {"pending_search", "candidate_unverified", "not_found", "matched"}
+# Only confirmed_complete (a person compared the page set with the official file) allows verification.
+PAGE_INTEGRITY = {"unchecked", "no_gap_evidence", "suspected_gap", "confirmed_complete"}
+INVENTORY_ID = re.compile(r"^S\d{2}$")
 FACT_FIELDS = {
     "plan_role", "plan_nature", "plan_option", "issue_age", "age_basis", "eligibility_condition",
     "premium_payment_term", "premium_payment_mode", "premium_structure", "benefit_term",
@@ -50,9 +55,14 @@ def load_bundles(directory):
 
 
 def validate_staging_source(source, product_id):
-    require(source, ["source_id", "product_id", "document_type", "language", "original_filename",
+    require(source, ["inventory_id", "source_id", "product_id", "document_type", "language", "original_filename",
                      "official_url", "official_url_status", "document_version", "retrieved_at",
-                     "page_count", "page_or_section", "storage_reference", "sha256"])
+                     "page_count", "page_or_section", "storage_reference", "sha256", "page_integrity"])
+    if not INVENTORY_ID.match(str(source["inventory_id"])):
+        raise ValueError("Source requires an inventory_id such as S01")
+    integrity = source["page_integrity"]
+    if not isinstance(integrity, dict) or integrity.get("status") not in PAGE_INTEGRITY or not integrity.get("evidence"):
+        raise ValueError("Source requires page_integrity with a status and evidence")
     if source["product_id"] != product_id:
         raise ValueError("Source references another product")
     if source["language"] not in LANGUAGES:
@@ -81,7 +91,7 @@ def validate_staging_source(source, product_id):
             raise ValueError("Candidate URLs must be HTTPS and marked verified=false")
 
 
-def validate_staging_fact(fact, product_id, sources):
+def validate_staging_fact(fact, product_id, sources, reviewers=frozenset()):
     require(fact, ["fact_id", "product_id", "field", "value", "unit", "conditions", "status", "source_id",
                    "pdf_page", "printed_page", "section", "page_or_section", "extraction",
                    "reviewed_by", "reviewed_at"])
@@ -92,11 +102,17 @@ def validate_staging_fact(fact, product_id, sources):
         raise ValueError(f"{label}: field {fact['field']!r} is not an allowed product fact")
     if fact["source_id"] not in sources:
         raise ValueError(f"{label}: fact source missing from product sources")
-    # Extracted facts stay pending until a named person checks them against the document.
-    if fact["status"] not in {"pending", "unknown"}:
-        raise ValueError(f"{label}: staging facts must be pending or unknown")
-    if fact["reviewed_by"] is not None or fact["reviewed_at"] is not None:
-        raise ValueError(f"{label}: staging facts cannot carry a reviewer")
+    # Extracted facts stay pending until a designated reviewer checks that fact against a complete document.
+    if fact["status"] not in {"pending", "unknown", "verified"}:
+        raise ValueError(f"{label}: staging facts must be pending, unknown or verified")
+    if fact["status"] == "verified":
+        review(fact)
+        if fact["reviewed_by"] not in reviewers:
+            raise ValueError(f"{label}: verified facts need a reviewer from the designated reviewer list")
+        if sources[fact["source_id"]]["page_integrity"]["status"] != "confirmed_complete":
+            raise ValueError(f"{label}: cannot verify a fact while the source's page integrity is unconfirmed")
+    elif fact["reviewed_by"] is not None or fact["reviewed_at"] is not None:
+        raise ValueError(f"{label}: unreviewed facts cannot carry a reviewer")
     if not isinstance(fact["conditions"], list) or not all(isinstance(c, str) and c.strip() for c in fact["conditions"]):
         raise ValueError(f"{label}: conditions must be a list of non-empty strings")
     if fact["status"] == "unknown":
@@ -116,7 +132,7 @@ def validate_staging_fact(fact, product_id, sources):
         raise ValueError(f"{label}: invalid extraction method")
 
 
-def validate_staging_bundle(bundle):
+def validate_staging_bundle(bundle, reviewers=frozenset()):
     require(bundle, ["product", "sources", "facts"])
     product = bundle["product"]
     require(product, ["product_id", "name_zh_hk", "name_en", "insurer", "market", "category", "plan_role",
@@ -139,7 +155,7 @@ def validate_staging_bundle(bundle):
         validate_staging_source(source, product_id)
     index(bundle["facts"], "fact_id")
     for fact in bundle["facts"]:
-        validate_staging_fact(fact, product_id, sources)
+        validate_staging_fact(fact, product_id, sources, reviewers)
     check_version_conflicts(product, sources, bundle["facts"])
 
 
@@ -153,7 +169,7 @@ def check_version_conflicts(product, sources, facts):
         declared.add((conflict["field"], frozenset(conflict["source_ids"])))
     by_field = {}
     for fact in facts:
-        if fact["status"] == "pending":
+        if fact["status"] in {"pending", "verified"}:
             by_field.setdefault(fact["field"], {}).setdefault(fact["source_id"], set()).add(json.dumps(fact["value"], ensure_ascii=False))
     for field, per_source in by_field.items():
         source_ids = sorted(per_source)
@@ -169,9 +185,32 @@ def normalise_name(name):
     return re.sub(r"[\s\-–—_()（）「」]", "", str(name or "")).lower()
 
 
-def validate_staging(bundles):
+def validate_manifest(manifest, sources):
+    """The shared S01–S10 numbering must match the staged sources exactly."""
+    require(manifest, ["uploads_reported", "unique_files", "documents"])
+    documents = index(manifest["documents"], "inventory_id")
+    by_id = {s["inventory_id"]: s for s in sources}
+    if set(documents) != set(by_id) or manifest["unique_files"] != len(documents):
+        raise ValueError("Manifest documents must match staged sources one to one")
+    if len({d["sha256"] for d in documents.values()}) != len(documents):
+        raise ValueError("Manifest lists the same file twice; record repeat uploads under reported_uploads")
+    repeats = 0
+    for inventory_id, document in documents.items():
+        source = by_id[inventory_id]
+        for key in ["product_id", "original_filename", "sha256", "page_count", "document_version"]:
+            if document.get(key) != source[key]:
+                raise ValueError(f"Manifest {inventory_id} {key} does not match its source")
+        uploads = document.get("reported_uploads", [])
+        if any(upload.get("sha256") != document["sha256"] for upload in uploads):
+            raise ValueError(f"Manifest {inventory_id} has a reported upload with a different hash")
+        repeats += max(0, len(uploads) - 1)
+    if manifest["uploads_reported"] != len(documents) + repeats:
+        raise ValueError("uploads_reported must equal unique files plus repeated uploads")
+
+
+def validate_staging(bundles, manifest=None, reviewers=frozenset()):
     for bundle in bundles:
-        validate_staging_bundle(bundle)
+        validate_staging_bundle(bundle, reviewers)
     index([b["product"] for b in bundles], "product_id")
     all_sources = [s for b in bundles for s in b["sources"]]
     index(all_sources, "source_id")
@@ -194,6 +233,8 @@ def validate_staging(bundles):
             if name in names and names[name] != product["product_id"]:
                 raise ValueError(f"Possible duplicate product: {product['product_id']} and {names[name]} share {key}")
             names[name] = product["product_id"]
+    if manifest is not None:
+        validate_manifest(manifest, all_sources)
 
 
 def validate_catalog_bundles(bundles):
@@ -207,15 +248,22 @@ def validate_catalog_bundles(bundles):
                                 sources, bundle["facts"])
 
 
+def load_reviewers(path=REVIEWERS_PATH):
+    return frozenset(json.loads(Path(path).read_text(encoding="utf-8"))["designated_reviewers"])
+
+
 def main():
     staging = load_bundles(STAGING_DIR)
     catalog = load_bundles(CATALOG_DIR)
-    validate_staging(staging)
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    validate_staging(staging, manifest, load_reviewers())
     if catalog:
         validate_catalog_bundles(catalog)
     facts = [f for b in staging for f in b["facts"]]
-    print(f"Validated {len(staging)} staging product(s) with {sum(len(b['sources']) for b in staging)} source(s) "
-          f"and {len(facts)} fact(s) ({sum(f['status'] == 'unknown' for f in facts)} unknown); "
+    counts = {status: sum(f["status"] == status for f in facts) for status in ["pending", "unknown", "verified"]}
+    print(f"Validated {manifest['uploads_reported']} reported upload(s) as {manifest['unique_files']} unique file(s); "
+          f"{len(staging)} staging product(s) with {len(facts)} fact(s) "
+          f"({counts['pending']} pending, {counts['unknown']} unknown, {counts['verified']} verified); "
           f"{len(catalog)} catalog product(s).")
 
 

@@ -22,6 +22,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S08",
       "source_id": "src-bright-care-pro-leaflet-mktpp170s-2026-07",
       "product_id": "manulife-hk-bright-care-pro",
       "document_type": "product_leaflet_reference_translation",
@@ -47,7 +48,13 @@
           "verified": false,
           "note": "搜尋結果頁面標題為「宏利活耀人生危疾保 PRO」；需由此取得繁體正本"
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "unchecked",
+        "evidence": [
+          "未逐頁核對頁碼連續性"
+        ]
+      }
     }
   ],
   "facts": [

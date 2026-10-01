@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S03",
       "source_id": "src-incomeguard-ci-brochure-mktpp190c-2026-02",
       "product_id": "manulife-hk-incomeguard-ci-protector",
       "document_type": "product_brochure",
@@ -45,7 +46,13 @@
           "verified": false,
           "note": null
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "unchecked",
+        "evidence": [
+          "未逐頁核對頁碼連續性"
+        ]
+      }
     }
   ],
   "facts": [

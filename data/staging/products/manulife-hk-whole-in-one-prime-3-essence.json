@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S09",
       "source_id": "src-whole-in-one-prime-3-essence-brochure-mktpp202c-2026-02",
       "product_id": "manulife-hk-whole-in-one-prime-3-essence",
       "document_type": "product_brochure",
@@ -35,7 +36,7 @@
       "page_or_section": "全份產品手冊",
       "storage_reference": "unapproved-local:Insurance-Source-PDFs/盈傳創富保障計劃3 - 優選版.pdf",
       "sha256": "7a5a6e0037b6edc973cac5275ccaa4ffdb7a816edc3373937c2b4a17fb11d1a4",
-      "capture_note": "iOS Safari 列印成 PDF，原始 metadata 已遺失。PDF 第 2–19 頁文字抽取多為亂碼，所有事實均按頁面影像閱讀；文件編號及日期取自 PDF 第 19 頁右下直排文字。頁序異常：PDF 第 2 頁為頁底聲明，第 20 頁為封面式標題頁，須核對是否缺頁或次序有誤。",
+      "capture_note": "iOS Safari 列印成 PDF，原始 metadata 已遺失。PDF 第 2–19 頁文字抽取多為亂碼，所有事實均按頁面影像閱讀；文件編號及日期取自 PDF 第 19 頁右下直排文字。PDF 第 2 頁為封面內頁，第 20 頁為封底。",
       "official_url_note": "2026-10-01 以網絡搜尋找到候選官方網址；manulife.com.hk 對自動存取回應 HTTP 403，未能下載核對名稱、版本及內容。須由人手於瀏覽器開啟並比對文件編號後，才可填 official_url。",
       "candidate_official_urls": [
         {
@@ -45,7 +46,16 @@
           "verified": false,
           "note": "只找到簡體頁；繁體頁搜尋結果為「盈傳創富保障計劃3」（非優選版），未確認兩者關係"
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "no_gap_evidence",
+        "evidence": [
+          "PDF 第 2 頁為封面內頁（產品聲明），第 20 頁為純圖片封底，屬正常冊子結構；先前「頁序異常」的判斷不成立",
+          "可見印刷頁碼由 PDF 第 5 頁（4）至第 17 頁（16）連續",
+          "PDF 第 3、4、8、9、10、14、18、19 頁沒有可見頁碼；文件編號位於 PDF 第 19 頁右下直排文字",
+          "未能確認是否完整，須與官方 PDF 頁數比對"
+        ]
+      }
     }
   ],
   "facts": [

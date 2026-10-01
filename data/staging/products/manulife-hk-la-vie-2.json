@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S10",
       "source_id": "src-la-vie-2-brochure-mktpp136c-2026-02",
       "product_id": "manulife-hk-la-vie-2",
       "document_type": "product_brochure",
@@ -52,7 +53,13 @@
           "verified": false,
           "note": "搜尋結果標題為產品單張；版本未知"
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "unchecked",
+        "evidence": [
+          "未逐頁核對頁碼連續性"
+        ]
+      }
     }
   ],
   "facts": [

@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S04",
       "source_id": "src-supreme-vhis-flexi-brochure-mktpp135c-hk-2025-12",
       "product_id": "manulife-hk-supreme-vhis-flexi",
       "document_type": "product_brochure",
@@ -52,7 +53,13 @@
           "verified": false,
           "note": "搜尋結果標題為英文版單張；版本未知"
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "unchecked",
+        "evidence": [
+          "未逐頁核對頁碼連續性"
+        ]
+      }
     }
   ],
   "facts": [

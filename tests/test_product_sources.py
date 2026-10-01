@@ -1,7 +1,11 @@
 import copy
+import json
 import unittest
-from scripts.validate_products import (STAGING_DIR, load_bundles, validate_catalog_bundles,
-                                       validate_staging, validate_staging_bundle)
+from scripts.validate_products import (MANIFEST_PATH, STAGING_DIR, load_bundles, load_reviewers,
+                                       validate_catalog_bundles, validate_manifest, validate_staging,
+                                       validate_staging_bundle)
+
+REVIEWERS = frozenset({"manager-01"})
 
 
 def second_version(bundle, version="MKTPP999C (01/2027)", sha="f" * 64):
@@ -22,13 +26,13 @@ class StagingTests(unittest.TestCase):
 
     def test_committed_staging_data_is_valid(self):
         self.assertEqual(len(self.bundles), 10)
-        validate_staging(self.bundles)
+        validate_staging(self.bundles, json.loads(MANIFEST_PATH.read_text(encoding="utf-8")), load_reviewers())
 
     def test_all_extracted_facts_stay_pending_without_reviewer(self):
         for bundle in self.bundles:
             self.assertEqual(bundle["product"]["sales_status"], "unknown")
             for fact in bundle["facts"]:
-                self.assertIn(fact["status"], {"pending", "unknown"})
+                self.assertIn(fact["status"], {"pending", "unknown"})  # nothing verified yet
                 self.assertIsNone(fact["reviewed_by"])
 
     def test_reviewer_on_extracted_fact_rejected(self):
@@ -36,9 +40,33 @@ class StagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reviewer"):
             validate_staging_bundle(self.bundle)
 
-    def test_verified_status_rejected_in_staging(self):
+    def test_verified_needs_reviewer_and_date(self):
         self.fact["status"] = "verified"
-        with self.assertRaisesRegex(ValueError, "pending or unknown"):
+        with self.assertRaisesRegex(ValueError, "reviewer and review date"):
+            validate_staging_bundle(self.bundle, REVIEWERS)
+
+    def test_verified_needs_designated_reviewer(self):
+        self.bundle["sources"][0]["page_integrity"]["status"] = "confirmed_complete"
+        self.fact.update(status="verified", reviewed_by="someone-else", reviewed_at="2026-10-02")
+        with self.assertRaisesRegex(ValueError, "designated reviewer"):
+            validate_staging_bundle(self.bundle, REVIEWERS)
+
+    def test_verified_blocked_until_page_integrity_confirmed(self):
+        self.fact.update(status="verified", reviewed_by="manager-01", reviewed_at="2026-10-02")
+        with self.assertRaisesRegex(ValueError, "page integrity"):
+            validate_staging_bundle(self.bundle, REVIEWERS)
+
+    def test_fact_verified_by_designated_reviewer_on_complete_source(self):
+        self.bundle["sources"][0]["page_integrity"]["status"] = "confirmed_complete"
+        self.fact.update(status="verified", reviewed_by="manager-01", reviewed_at="2026-10-02")
+        validate_staging_bundle(self.bundle, REVIEWERS)
+
+    def test_committed_reviewer_list_is_empty(self):
+        self.assertEqual(load_reviewers(), frozenset())
+
+    def test_invalid_page_integrity_rejected(self):
+        self.bundle["sources"][0]["page_integrity"] = {"status": "looks_fine", "evidence": ["x"]}
+        with self.assertRaisesRegex(ValueError, "page_integrity"):
             validate_staging_bundle(self.bundle)
 
     def test_sales_status_cannot_be_inferred_from_document_date(self):
@@ -119,6 +147,47 @@ class MultiFileTests(unittest.TestCase):
         self.bundles[1]["facts"][0]["fact_id"] = self.bundles[0]["facts"][0]["fact_id"]
         with self.assertRaisesRegex(ValueError, "Duplicate identifier"):
             validate_staging(self.bundles)
+
+
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.bundles = load_bundles(STAGING_DIR)
+        self.sources = [s for b in self.bundles for s in b["sources"]]
+        self.manifest = copy.deepcopy(json.loads(MANIFEST_PATH.read_text(encoding="utf-8")))
+
+    def test_eleven_uploads_are_ten_unique_files(self):
+        validate_manifest(self.manifest, self.sources)
+        self.assertEqual((self.manifest["uploads_reported"], self.manifest["unique_files"]), (11, 10))
+        s03 = next(d for d in self.manifest["documents"] if d["inventory_id"] == "S03")
+        self.assertEqual({u["upload_name"] for u in s03["reported_uploads"]}, {"Safari (8).pdf", "Safari (9).pdf"})
+        self.assertEqual(s03["sha256"], "c4a94269bbed2aee937379e4e794549541b0878ce7d90999149d64a659755c9b")
+
+    def test_inventory_ids_match_sources(self):
+        ids = sorted(s["inventory_id"] for s in self.sources)
+        self.assertEqual(ids, [f"S{i:02d}" for i in range(1, 11)])
+
+    def test_manifest_hash_must_match_source(self):
+        self.manifest["documents"][0]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "sha256 does not match"):
+            validate_manifest(self.manifest, self.sources)
+
+    def test_repeat_upload_with_other_hash_rejected(self):
+        self.manifest["documents"][2]["reported_uploads"][1]["sha256"] = "1" * 64
+        with self.assertRaisesRegex(ValueError, "different hash"):
+            validate_manifest(self.manifest, self.sources)
+
+    def test_upload_count_must_add_up(self):
+        self.manifest["uploads_reported"] = 12
+        with self.assertRaisesRegex(ValueError, "uploads_reported"):
+            validate_manifest(self.manifest, self.sources)
+
+    def test_duplicate_listed_as_separate_document_rejected(self):
+        duplicate = copy.deepcopy(self.manifest["documents"][2])
+        duplicate["inventory_id"] = "S11"
+        self.manifest["documents"].append(duplicate)
+        self.manifest["unique_files"] = 11
+        with self.assertRaisesRegex(ValueError, "match staged sources"):
+            validate_manifest(self.manifest, self.sources)
 
 
 class VersionConflictTests(unittest.TestCase):

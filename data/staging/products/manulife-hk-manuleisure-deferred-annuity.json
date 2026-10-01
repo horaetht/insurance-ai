@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S07",
       "source_id": "src-manuleisure-brochure-mktpp130c-hk-2025-11",
       "product_id": "manulife-hk-manuleisure-deferred-annuity",
       "document_type": "product_brochure",
@@ -52,7 +53,13 @@
           "verified": false,
           "note": "搜尋結果標題為產品單張；版本未知"
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "unchecked",
+        "evidence": [
+          "未逐頁核對頁碼連續性"
+        ]
+      }
     }
   ],
   "facts": [

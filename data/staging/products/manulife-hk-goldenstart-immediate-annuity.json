@@ -20,6 +20,7 @@
   },
   "sources": [
     {
+      "inventory_id": "S06",
       "source_id": "src-goldenstart-brochure-mktpp206c-2026-04",
       "product_id": "manulife-hk-goldenstart-immediate-annuity",
       "document_type": "product_brochure",
@@ -35,7 +36,7 @@
       "page_or_section": "全份產品小冊子",
       "storage_reference": "unapproved-local:Insurance-Source-PDFs/宏瑞終身即期年金保險計劃.pdf",
       "sha256": "4eaf3f694645dec77e6da17288a7280d404a346a646e39d05f77d859013a788d",
-      "capture_note": "iOS Safari 列印成 PDF，原始 metadata 已遺失；PDF 第 12–14 頁為橫向。PDF 第 2–20 頁文字抽取為亂碼，所有事實均按頁面影像閱讀；文件編號及日期取自 PDF 第 21 頁封底影像。PDF 第 3 頁印刷頁為 2，第 15 頁印刷頁為 17，中間或有跨頁合併或缺頁，待核對。",
+      "capture_note": "iOS Safari 列印成 PDF，原始 metadata 已遺失；PDF 第 12–14 頁為橫向跨頁（每頁含兩個印刷頁）。PDF 第 2–20 頁文字抽取為亂碼，所有事實均按頁面影像閱讀；文件編號及日期取自 PDF 第 21 頁封底影像。",
       "official_url_note": "2026-10-01 以網絡搜尋找到候選官方網址；manulife.com.hk 對自動存取回應 HTTP 403，未能下載核對名稱、版本及內容。須由人手於瀏覽器開啟並比對文件編號後，才可填 official_url。",
       "candidate_official_urls": [
         {
@@ -45,7 +46,17 @@
           "verified": false,
           "note": null
         }
-      ]
+      ],
+      "page_integrity": {
+        "status": "no_gap_evidence",
+        "evidence": [
+          "PDF 第 3 頁印刷頁碼為 2，第 4 頁為 3",
+          "PDF 第 10 頁印刷頁碼為 9（OCR 曾誤讀為 6，已按影像更正），第 11 頁為 10",
+          "PDF 第 12、13、14 頁為橫向跨頁，各含兩個印刷頁（11–12、13–14、15–16），已按第 12 頁影像核實",
+          "PDF 第 15 頁印刷頁碼為 17，其後至第 20 頁（22）連續；第 21 頁為封底",
+          "PDF 第 5、7、8、9 頁沒有可見頁碼，未能確認是否完整"
+        ]
+      }
     }
   ],
   "facts": [

@@ -1,0 +1,52 @@
+{
+  "case_id": "synthetic-007",
+  "synthetic": true,
+  "scenarios": ["retirement"],
+  "age": 52,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：中學教師，計劃 60 歲退休",
+  "dependents": 0,
+  "currency": "HKD",
+  "monthly_income": 70000,
+  "monthly_expenses": 35000,
+  "total_debt": 0,
+  "liquid_assets": 1200000,
+  "annual_premium_budget": 80000,
+  "existing_coverage": [
+    {"coverage_type": "個人住院醫療", "source": "personal", "sum_assured": null, "currency": "HKD"}
+  ],
+  "goals": ["退休後每月收入", "醫療保障延續至退休後"],
+  "years_until_funds_needed": 8,
+  "preferred_currency": "USD",
+  "risk_tolerance": "medium",
+  "loss_capacity": "medium",
+  "smoking_status": "non_smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "強積金或公積金預計退休時有多少？",
+      "退休後每月預計開支多少？",
+      "為何偏好美元？是否明白港元收入、美元保單的匯率風險？",
+      "現有住院醫療保障退休後能否續保？"
+    ],
+    "needs_priority": [
+      "退休後的穩定收入來源",
+      "退休後的醫療保障延續性",
+      "分清保證和非保證部分"
+    ],
+    "candidate_directions": [
+      {"direction": "年金或退休收入類別", "reason": "配合八年後的退休時間；保證與非保證部分須按已核對文件分開說明"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "以非保證預期回報作主要賣點的方案", "reason": "退休收入需要可預期，非保證部分不能當作承諾"}
+    ],
+    "open_items": [
+      "強積金／公積金及其他資產未收集",
+      "美元偏好的原因和匯率風險理解未確認"
+    ]
+  }
+}

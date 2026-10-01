@@ -20,7 +20,9 @@
 
 ## Client（目前只允許虛構案例）
 
-使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`existing_coverage=null` 表示未確認；`[]` 才表示確認沒有保障。`health_summary=null` 表示未收集，不能當成健康或可承保。
+使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`existing_coverage=null` 表示未確認；`[]` 才表示確認沒有保障。`health_summary=null` 表示未收集，不能當成健康或可承保。`existing_coverage` 每項需有 `coverage_type`、`source`（personal / employer）、`sum_assured` 及 `currency`；保額未知填 null。
+
+`scenarios` 標記案例用來測試的情境，只可使用 `scripts/validate_data.py` 列出的標籤。`draft_analysis` 只可包含 status、label、reviewed_by、reviewed_at、follow_up_questions、needs_priority、candidate_directions、not_suitable_directions 及 open_items。status=draft 時 label 必須是「草稿，待經理覆核」且不可填核對人；manager_reviewed 必須填核對人與日期。候選方向只寫產品類別和理由，不可寫保費、回報或百分比。
 
 `synthetic=true` 是目前檢查器要求，但不能證明資料真的虛構；提交前仍須人工 review。正式應用的 schema、權限、留存與敏感資料檢查另見後續 issue。
 
@@ -30,4 +32,4 @@
 
 ## 目前驗證範圍
 
-`scripts/validate_data.py` 檢查範本必要欄位、ID 唯一性、來源關係、頁碼定位、審核狀態、未知值與虛構個案標記。尚不是正式 schema 驗證、完整適合性評估、PII 掃描或產品內容審核。
+`scripts/validate_data.py` 檢查範本必要欄位、ID 唯一性、來源關係、頁碼定位、審核狀態、未知值與虛構個案標記，以及至少 10 個案例、情境覆蓋和草稿分析格式。尚不是正式 schema 驗證、完整適合性評估、PII 掃描或產品內容審核。

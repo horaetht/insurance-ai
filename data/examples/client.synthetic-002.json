@@ -1,0 +1,50 @@
+{
+  "case_id": "synthetic-002",
+  "synthetic": true,
+  "scenarios": ["low_budget"],
+  "age": 24,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：入職一年的初級文員",
+  "dependents": 0,
+  "currency": "HKD",
+  "monthly_income": 18000,
+  "monthly_expenses": 15500,
+  "total_debt": 30000,
+  "liquid_assets": 20000,
+  "annual_premium_budget": 3000,
+  "existing_coverage": [
+    {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
+  ],
+  "goals": ["醫療保障"],
+  "years_until_funds_needed": null,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "low",
+  "loss_capacity": "low",
+  "smoking_status": "non_smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "公司團體醫療的賠償限額和病房級別是甚麼？轉工後會否失效？",
+      "緊急備用金只約一個多月開支，是否有計劃先增加備用金？",
+      "HKD 30,000 債務的還款期和每月供款是多少？"
+    ],
+    "needs_priority": [
+      "先保留緊急備用金及清還債務",
+      "補足離職後醫療保障可能出現的缺口"
+    ],
+    "candidate_directions": [
+      {"direction": "基本住院醫療保障類別", "reason": "預算有限時優先處理大額醫療開支風險；具體產品待已核對資料及正式報價"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "儲蓄或投資相連類計劃", "reason": "預算有限、備用金不足，長期供款承擔過重"}
+    ],
+    "open_items": [
+      "團體醫療條款未收集",
+      "健康狀況未收集，不能推斷可承保"
+    ]
+  }
+}

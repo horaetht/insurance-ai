@@ -1,0 +1,44 @@
+{
+  "case_id": "synthetic-009",
+  "synthetic": true,
+  "scenarios": ["insufficient_data"],
+  "age": null,
+  "residence": "HK",
+  "occupation_summary": null,
+  "dependents": null,
+  "currency": "HKD",
+  "monthly_income": null,
+  "monthly_expenses": null,
+  "total_debt": null,
+  "liquid_assets": null,
+  "annual_premium_budget": null,
+  "existing_coverage": null,
+  "goals": ["想了解有甚麼保險適合自己"],
+  "years_until_funds_needed": null,
+  "preferred_currency": null,
+  "risk_tolerance": null,
+  "loss_capacity": null,
+  "smoking_status": null,
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "年齡、職業概況及有沒有受養人？",
+      "每月收入、開支、負債及流動資產大約多少？",
+      "現有個人及公司保障有哪些？",
+      "最關心的是醫療、家庭保障、儲蓄還是退休？",
+      "每年可持續的保費預算是多少？"
+    ],
+    "needs_priority": [
+      "資料不足，未能排序需要"
+    ],
+    "candidate_directions": [],
+    "not_suitable_directions": [],
+    "open_items": [
+      "暫不推薦，先完成基本資料收集"
+    ]
+  }
+}

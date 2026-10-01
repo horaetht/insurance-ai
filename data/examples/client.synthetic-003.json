@@ -1,0 +1,54 @@
+{
+  "case_id": "synthetic-003",
+  "synthetic": true,
+  "scenarios": ["existing_coverage", "family_responsibility"],
+  "age": 45,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：企業中層管理人員",
+  "dependents": 2,
+  "currency": "HKD",
+  "monthly_income": 90000,
+  "monthly_expenses": 50000,
+  "total_debt": 3000000,
+  "liquid_assets": 800000,
+  "annual_premium_budget": 60000,
+  "existing_coverage": [
+    {"coverage_type": "個人定期人壽", "source": "personal", "sum_assured": 5000000, "currency": "HKD"},
+    {"coverage_type": "個人住院醫療", "source": "personal", "sum_assured": null, "currency": "HKD"},
+    {"coverage_type": "個人危疾", "source": "personal", "sum_assured": 1000000, "currency": "HKD"},
+    {"coverage_type": "團體人壽", "source": "employer", "sum_assured": null, "currency": "HKD"}
+  ],
+  "goals": ["檢視現有保障是否足夠"],
+  "years_until_funds_needed": null,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "medium",
+  "loss_capacity": "medium",
+  "smoking_status": "non_smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "現有定期人壽何時到期？到期時按揭和子女教育責任是否仍在？",
+      "個人住院醫療的保障級別和限額是甚麼？",
+      "團體人壽保額多少？離職後會否失效？",
+      "預算 HKD 60,000/年是新增預算，還是包括現有保單保費？"
+    ],
+    "needs_priority": [
+      "核對現有保障能否覆蓋按揭及子女教育責任",
+      "留意現有保單到期與家庭責任期的時間差"
+    ],
+    "candidate_directions": [
+      {"direction": "暫不新增產品，先完成現有保障檢視", "reason": "已有多項個人保障，未核對前新增可能重複"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "因預算充裕而一律增加保費", "reason": "需求分析應先找缺口，不能只按預算推薦"}
+    ],
+    "open_items": [
+      "現有保單條款和到期日未收集",
+      "可能結論是不需新增，須經理確認"
+    ]
+  }
+}

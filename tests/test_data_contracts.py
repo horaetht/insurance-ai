@@ -1,6 +1,7 @@
 import copy
+import json
 import unittest
-from scripts.validate_data import load, validate_catalog, validate_client
+from scripts.validate_data import ROOT, load, validate_catalog, validate_client, validate_examples
 
 
 class ContractTests(unittest.TestCase):
@@ -9,6 +10,8 @@ class ContractTests(unittest.TestCase):
         self.source = load("data/templates/source.template.json")
         self.fact = load("data/templates/fact.template.json")
         self.client = load("data/examples/client.synthetic.json")
+        self.examples = [json.loads(path.read_text(encoding="utf-8"))
+                         for path in sorted((ROOT / "data/examples").glob("*.json"))]
 
     def catalog(self):
         validate_catalog([self.product], [self.source], [self.fact])
@@ -68,6 +71,54 @@ class ContractTests(unittest.TestCase):
         self.client["annual_premium_budget"] = -1
         with self.assertRaisesRegex(ValueError, "nonnegative"):
             validate_client(self.client)
+
+    def test_coverage_item_requires_fields(self):
+        self.client["existing_coverage"] = [{"coverage_type": "團體住院醫療"}]
+        with self.assertRaisesRegex(ValueError, "Missing fields"):
+            validate_client(self.client)
+
+    def test_unknown_scenario_rejected(self):
+        self.client["scenarios"] = ["high_commission"]
+        with self.assertRaisesRegex(ValueError, "scenario"):
+            validate_client(self.client)
+
+    def test_draft_requires_pending_review_label(self):
+        self.client["draft_analysis"]["label"] = "經理已確認"
+        with self.assertRaisesRegex(ValueError, "草稿，待經理覆核"):
+            validate_client(self.client)
+
+    def test_draft_cannot_carry_reviewer(self):
+        self.client["draft_analysis"]["reviewed_by"] = "synthetic-manager"
+        with self.assertRaisesRegex(ValueError, "cannot carry"):
+            validate_client(self.client)
+
+    def test_manager_reviewed_requires_reviewer(self):
+        self.client["draft_analysis"]["status"] = "manager_reviewed"
+        with self.assertRaisesRegex(ValueError, "reviewer"):
+            validate_client(self.client)
+
+    def test_analysis_rejects_premium_field(self):
+        self.client["draft_analysis"]["premium"] = 12000
+        with self.assertRaisesRegex(ValueError, "documented fields"):
+            validate_client(self.client)
+
+    def test_analysis_rejects_percentages(self):
+        self.client["draft_analysis"]["candidate_directions"] = [
+            {"direction": "儲蓄類別", "reason": "預期回報 5%"}]
+        with self.assertRaisesRegex(ValueError, "percentages"):
+            validate_client(self.client)
+
+    def test_examples_meet_count_and_scenario_coverage(self):
+        validate_examples(self.examples)
+        with self.assertRaisesRegex(ValueError, "At least 10"):
+            validate_examples(self.examples[:9])
+
+    def test_examples_must_cover_every_scenario(self):
+        examples = copy.deepcopy(self.examples)
+        for client in examples:
+            client["scenarios"] = [tag for tag in client["scenarios"] if tag != "retirement"] or ["low_risk"]
+        with self.assertRaisesRegex(ValueError, "retirement"):
+            validate_examples(examples)
 
 
 if __name__ == "__main__":

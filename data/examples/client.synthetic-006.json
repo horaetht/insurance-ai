@@ -1,0 +1,54 @@
+{
+  "case_id": "synthetic-006",
+  "synthetic": true,
+  "scenarios": ["family_responsibility"],
+  "age": 35,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：家庭唯一經濟支柱，從事物流管理",
+  "dependents": 3,
+  "currency": "HKD",
+  "monthly_income": 55000,
+  "monthly_expenses": 42000,
+  "total_debt": 2500000,
+  "liquid_assets": 150000,
+  "annual_premium_budget": 30000,
+  "existing_coverage": [
+    {"coverage_type": "團體人壽", "source": "employer", "sum_assured": null, "currency": "HKD"},
+    {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
+  ],
+  "goals": ["家庭收入保障", "子女教育", "醫療保障"],
+  "years_until_funds_needed": null,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "low",
+  "loss_capacity": "low",
+  "smoking_status": "smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "三名受養人分別是誰？子女年齡及需要供養多少年？",
+      "團體人壽和醫療的保額是多少？離職後會否失效？",
+      "按揭尚餘多少年？配偶有沒有收入？",
+      "吸煙狀況的頻率與年期（只用於之後的正式核保，不作推斷）"
+    ],
+    "needs_priority": [
+      "身故或嚴重疾病時，家庭收入和按揭的保障",
+      "不依賴僱主團體保障",
+      "子女教育儲蓄放在保障之後"
+    ],
+    "candidate_directions": [
+      {"direction": "以保障為主的定期人壽類別", "reason": "較低預算可針對受養人年期提供保障；保額及保費待正式報價"},
+      {"direction": "危疾保障類別（待討論）", "reason": "唯一收入來源患病時的收入中斷風險；是否需要待經理判斷"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "先用大部分預算做教育儲蓄", "reason": "基本保障缺口未處理前，儲蓄會佔用保障預算"}
+    ],
+    "open_items": [
+      "團體保障詳情未收集",
+      "吸煙會影響核保及保費，結果只能以正式核保為準"
+    ]
+  }
+}

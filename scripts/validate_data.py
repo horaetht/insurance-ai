@@ -4,6 +4,23 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+MIN_EXAMPLES = 10
+SCENARIOS = {
+    "low_budget": "低預算",
+    "existing_coverage": "已有保障",
+    "unstable_contributions": "供款不穩",
+    "short_term_liquidity": "短期用錢",
+    "family_responsibility": "家庭責任",
+    "retirement": "退休",
+    "low_risk": "低風險",
+    "non_guaranteed_sensitive": "對非保證回報敏感",
+    "insufficient_data": "資料不足",
+    "no_suitable_candidate": "無合適候選",
+}
+DRAFT_LABEL = "草稿，待經理覆核"
+ANALYSIS_FIELDS = {"status", "label", "reviewed_by", "reviewed_at", "follow_up_questions",
+                   "needs_priority", "candidate_directions", "not_suitable_directions", "open_items"}
+LEVELS = {None, "low", "medium", "high"}
 
 
 def require(record, fields):
@@ -86,10 +103,43 @@ def validate_catalog(products, sources, facts):
             review(fact)
 
 
+def text_list(values, field):
+    if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+        raise ValueError(f"{field} must be a list of non-empty strings")
+
+
+def validate_analysis(analysis):
+    if not isinstance(analysis, dict) or set(analysis) != ANALYSIS_FIELDS:
+        raise ValueError("draft_analysis must contain exactly the documented fields")
+    if analysis["status"] == "draft":
+        if analysis["label"] != DRAFT_LABEL:
+            raise ValueError(f"Draft analysis must be labelled {DRAFT_LABEL}")
+        if analysis["reviewed_by"] is not None or analysis["reviewed_at"] is not None:
+            raise ValueError("Draft analysis cannot carry a manager review")
+    elif analysis["status"] == "manager_reviewed":
+        review(analysis)
+    else:
+        raise ValueError("Invalid analysis status")
+    for key in ["follow_up_questions", "needs_priority", "open_items"]:
+        text_list(analysis[key], key)
+    texts = analysis["follow_up_questions"] + analysis["needs_priority"] + analysis["open_items"]
+    for key in ["candidate_directions", "not_suitable_directions"]:
+        if not isinstance(analysis[key], list):
+            raise ValueError(f"{key} must be a list")
+        for item in analysis[key]:
+            if not isinstance(item, dict) or set(item) != {"direction", "reason"}:
+                raise ValueError(f"{key} items require only direction and reason")
+            text_list([item["direction"], item["reason"]], key)
+            texts += [item["direction"], item["reason"]]
+    # Rates and fit scores need verified sources; drafts may not state them.
+    if any("%" in text or "％" in text for text in texts):
+        raise ValueError("Draft analysis cannot state percentages")
+
+
 def validate_client(client):
-    require(client, ["case_id", "synthetic", "age", "currency", "monthly_income",
+    require(client, ["case_id", "synthetic", "scenarios", "age", "currency", "monthly_income",
                      "monthly_expenses", "annual_premium_budget", "existing_coverage", "goals",
-                     "risk_tolerance", "loss_capacity", "years_until_funds_needed"])
+                     "risk_tolerance", "loss_capacity", "years_until_funds_needed", "draft_analysis"])
     if client["synthetic"] is not True:
         raise ValueError("Only synthetic clients may be committed")
     # This denylist is a guard for accidental direct identifiers, not a PII scanner.
@@ -113,10 +163,38 @@ def validate_client(client):
         value = client.get(key)
         if value is not None and (type(value) not in {int, float} or value < 0):
             raise ValueError(f"{key} must be a nonnegative number or null")
-    if client["existing_coverage"] is not None and not isinstance(client["existing_coverage"], list):
-        raise ValueError("Existing coverage must be a list or null")
+    if client["existing_coverage"] is not None:
+        if not isinstance(client["existing_coverage"], list):
+            raise ValueError("Existing coverage must be a list or null")
+        for item in client["existing_coverage"]:
+            if not isinstance(item, dict):
+                raise ValueError("Existing coverage items must be objects")
+            require(item, ["coverage_type", "source", "sum_assured", "currency"])
+            if item["source"] not in {"personal", "employer"}:
+                raise ValueError("Coverage source must be personal or employer")
+            amount = item["sum_assured"]
+            if amount is not None and (type(amount) not in {int, float} or amount < 0):
+                raise ValueError("sum_assured must be a nonnegative number or null")
     if not isinstance(client["goals"], list):
         raise ValueError("Goals must be a list")
+    if client["risk_tolerance"] not in LEVELS or client["loss_capacity"] not in LEVELS:
+        raise ValueError("risk_tolerance and loss_capacity must be low, medium, high or null")
+    if not isinstance(client["scenarios"], list) or not set(client["scenarios"]) <= SCENARIOS.keys():
+        raise ValueError("Unknown scenario tag")
+    validate_analysis(client["draft_analysis"])
+
+
+def validate_examples(clients):
+    if len(clients) < MIN_EXAMPLES:
+        raise ValueError(f"At least {MIN_EXAMPLES} synthetic examples are required")
+    index(clients, "case_id")
+    for client in clients:
+        validate_client(client)
+        if not client["scenarios"]:
+            raise ValueError("Each example needs at least one scenario tag")
+    missing = SCENARIOS.keys() - {tag for client in clients for tag in client["scenarios"]}
+    if missing:
+        raise ValueError(f"Scenarios not covered: {sorted(missing)}")
 
 
 def load(relative):
@@ -129,12 +207,7 @@ def main():
                      [load("data/templates/fact.template.json")])
     validate_client(load("data/templates/client.template.json"))
     examples = sorted((ROOT / "data/examples").glob("*.json"))
-    if not examples:
-        raise ValueError("At least one synthetic example is required")
-    clients = [json.loads(path.read_text(encoding="utf-8")) for path in examples]
-    index(clients, "case_id")
-    for client in clients:
-        validate_client(client)
+    validate_examples([json.loads(path.read_text(encoding="utf-8")) for path in examples])
     print(f"Validated 3 catalog templates, 1 client template and {len(examples)} synthetic client example(s).")
 
 

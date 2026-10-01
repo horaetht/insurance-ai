@@ -1,6 +1,7 @@
 {
   "case_id": "synthetic-001",
   "synthetic": true,
+  "scenarios": ["insufficient_data", "family_responsibility", "short_term_liquidity"],
   "age": 32,
   "residence": "HK",
   "occupation_summary": "虛構案例：辦公室職員",
@@ -19,6 +20,29 @@
   "loss_capacity": null,
   "smoking_status": null,
   "health_summary": null,
-  "expected_follow_up": ["確認現有個人與公司保障", "確認三年後用錢金額及預算能否持續", "補問損失承受能力"],
-  "expected_outcome": "資料不足，先補問；沒有指定真實產品或保費。"
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "現有個人及公司提供的人壽、醫療保障有哪些？保額多少？",
+      "三年後要用的錢是甚麼用途、大約多少？",
+      "每年 HKD 18,000 預算能否在收入下降時持續？",
+      "如需提早取回資金而有損失，可承受多少？"
+    ],
+    "needs_priority": [
+      "先釐清現有保障，未確認前不能當作沒有保障",
+      "受養人的家庭保障",
+      "保留三年後用錢的流動性"
+    ],
+    "candidate_directions": [],
+    "not_suitable_directions": [
+      {"direction": "鎖定期長的儲蓄類計劃", "reason": "三年內有用錢需要，早期退保可能有損失"}
+    ],
+    "open_items": [
+      "現有保障未確認，暫不提出候選方向",
+      "損失承受能力未收集"
+    ]
+  }
 }

@@ -1,0 +1,50 @@
+{
+  "case_id": "synthetic-004",
+  "synthetic": true,
+  "scenarios": ["unstable_contributions"],
+  "age": 38,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：自僱設計師，月收入大約在 HKD 20,000 至 60,000 之間波動",
+  "dependents": 0,
+  "currency": "HKD",
+  "monthly_income": 40000,
+  "monthly_expenses": 26000,
+  "total_debt": 0,
+  "liquid_assets": 120000,
+  "annual_premium_budget": 24000,
+  "existing_coverage": [],
+  "goals": ["醫療保障", "意外保障", "儲蓄"],
+  "years_until_funds_needed": null,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "medium",
+  "loss_capacity": "low",
+  "smoking_status": "non_smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "過去 12 個月收入最低的月份是多少？該月份能否支付保費？",
+      "HKD 24,000/年是按平均收入還是最低收入估算？",
+      "傾向月繳還是年繳？",
+      "自僱是否有強積金以外的退休安排？"
+    ],
+    "needs_priority": [
+      "已確認沒有保障，先處理醫療和意外風險",
+      "供款要能在低收入月份持續",
+      "儲蓄目標放在保障之後"
+    ],
+    "candidate_directions": [
+      {"direction": "保費較低、可按年檢視的醫療或意外保障類別", "reason": "收入波動時較易維持；具體產品待已核對資料及正式報價"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "供款期長而早期退保影響大的儲蓄類計劃", "reason": "收入不穩時有斷供風險，損失承受能力低"}
+    ],
+    "open_items": [
+      "可持續預算未按最低收入月份確認",
+      "健康狀況未收集"
+    ]
+  }
+}

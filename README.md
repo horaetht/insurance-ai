@@ -18,6 +18,8 @@
 
 - [第一批資料收集清單](docs/DATA_COLLECTION.md)
 - [資料格式與來源規則](docs/DATA_CONTRACTS.md)
+- [第一批產品文件盤點（待核對）](docs/PRODUCT_SOURCES.md)
+- [產品資料核對清單](docs/PRODUCT_REVIEW_CHECKLIST.md)
 - [MVP 範圍與驗收](docs/PRODUCT_REQUIREMENTS.md)
 - [架構與決策](docs/ARCHITECTURE.md)
 - [開發路線圖](docs/ROADMAP.md)
@@ -32,6 +34,7 @@
 
 ```sh
 python3 scripts/validate_data.py
+python3 scripts/validate_products.py
 python3 -m unittest discover -s tests -v
 ```
 
@@ -64,4 +67,4 @@ npm run ui:check   # 建置後執行：檢查電腦／iPad 版面、44×44px 點
 - [宏利香港產品目錄](https://www.manulife.com.hk/zh-hk/individual/products.html)
 - [保監局消費者教育](https://education.ia.org.hk/en/faq.html)
 
-連結只是收集起點；目前沒有任何已審核的真實產品紀錄。
+連結只是收集起點；目前沒有任何已審核的真實產品紀錄。第一批 10 款產品的抽取資料放在待整理區，全部待核對。

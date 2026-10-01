@@ -14,6 +14,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/validate_data.py
+      - run: python scripts/validate_products.py
       - run: python -m unittest discover -s tests -v
   web:
     runs-on: ubuntu-latest

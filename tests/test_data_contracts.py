@@ -1,7 +1,8 @@
 import copy
 import json
 import unittest
-from scripts.validate_data import ROOT, load, validate_catalog, validate_client, validate_examples
+from scripts.validate_data import (DRAFT_LABEL, REVIEW_DOCS, ROOT, load, validate_catalog, validate_client,
+                                   validate_examples, validate_form_fields, validate_review_doc)
 
 
 class ContractTests(unittest.TestCase):
@@ -119,6 +120,26 @@ class ContractTests(unittest.TestCase):
             client["scenarios"] = [tag for tag in client["scenarios"] if tag != "retirement"] or ["low_risk"]
         with self.assertRaisesRegex(ValueError, "retirement"):
             validate_examples(examples)
+
+    def test_review_docs_require_draft_label(self):
+        for doc in REVIEW_DOCS:
+            text = (ROOT / doc).read_text(encoding="utf-8")
+            validate_review_doc(text, doc)
+            with self.assertRaisesRegex(ValueError, DRAFT_LABEL):
+                validate_review_doc(text.replace(DRAFT_LABEL, "經理已確認"), doc)
+
+    def test_review_docs_reject_percentages(self):
+        with self.assertRaisesRegex(ValueError, "percentages"):
+            validate_review_doc(f"> {DRAFT_LABEL}\n預期回報 5%", "doc")
+
+    def test_form_covers_every_client_field(self):
+        template = load("data/templates/client.template.json")
+        form = (ROOT / REVIEW_DOCS[0]).read_text(encoding="utf-8")
+        validate_form_fields(form, template)
+        with self.assertRaisesRegex(ValueError, "loss_capacity"):
+            validate_form_fields(form.replace("`loss_capacity`", ""), template)
+        with self.assertRaisesRegex(ValueError, "new_field"):
+            validate_form_fields(form, {**template, "new_field": None})
 
 
 if __name__ == "__main__":

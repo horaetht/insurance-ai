@@ -197,6 +197,24 @@ def validate_examples(clients):
         raise ValueError(f"Scenarios not covered: {sorted(missing)}")
 
 
+REVIEW_DOCS = ["docs/NEEDS_ANALYSIS_FORM.md", "docs/INTERVIEW_FOLLOW_UP.md", "docs/PROTOTYPE_FAQ.md"]
+# Fields the blank form must cover; draft_analysis is written by the reviewer, not collected.
+FORM_EXEMPT_FIELDS = {"draft_analysis"}
+
+
+def validate_review_doc(text, name):
+    if DRAFT_LABEL not in "\n".join(text.splitlines()[:5]):
+        raise ValueError(f"{name} must state {DRAFT_LABEL} at the top")
+    if "%" in text or "％" in text:
+        raise ValueError(f"{name} cannot state percentages")
+
+
+def validate_form_fields(text, client_template):
+    missing = [key for key in client_template if key not in FORM_EXEMPT_FIELDS and f"`{key}`" not in text]
+    if missing:
+        raise ValueError(f"Needs analysis form missing client fields: {missing}")
+
+
 def load(relative):
     return json.loads((ROOT / relative).read_text(encoding="utf-8"))
 
@@ -208,7 +226,12 @@ def main():
     validate_client(load("data/templates/client.template.json"))
     examples = sorted((ROOT / "data/examples").glob("*.json"))
     validate_examples([json.loads(path.read_text(encoding="utf-8")) for path in examples])
-    print(f"Validated 3 catalog templates, 1 client template and {len(examples)} synthetic client example(s).")
+    for doc in REVIEW_DOCS:
+        validate_review_doc((ROOT / doc).read_text(encoding="utf-8"), doc)
+    validate_form_fields((ROOT / REVIEW_DOCS[0]).read_text(encoding="utf-8"),
+                         load("data/templates/client.template.json"))
+    print(f"Validated 3 catalog templates, 1 client template, {len(examples)} synthetic client example(s) "
+          f"and {len(REVIEW_DOCS)} draft review document(s).")
 
 
 if __name__ == "__main__":

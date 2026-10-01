@@ -1,0 +1,15 @@
+{
+  "product_id": "product-template",
+  "name_zh_hk": null,
+  "name_en": null,
+  "insurer": "Manulife Hong Kong",
+  "insurer_product_code": null,
+  "market": "HK",
+  "category": null,
+  "version": null,
+  "sales_status": "unknown",
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "source_ids": ["source-template"]
+}

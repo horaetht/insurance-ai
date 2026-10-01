@@ -72,7 +72,6 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonnegative"):
             validate_client(self.client)
 
-
     def test_coverage_item_requires_fields(self):
         self.client["existing_coverage"] = [{"coverage_type": "團體住院醫療"}]
         with self.assertRaisesRegex(ValueError, "Missing fields"):

@@ -226,6 +226,12 @@ async function regressions(browser) {
         Math.max(...[el, ...el.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - document.documentElement.clientWidth,
       );
       check(right <= 0, `phone/goals: goals field overflows by ${right}px`);
+      const small = await goals.evaluate((el, min) =>
+        [...el.querySelectorAll("button")]
+          .filter((b) => { const r = b.getBoundingClientRect(); return r.width < min || r.height < min; })
+          .map((b) => b.getAttribute("aria-label")),
+      MIN_HIT);
+      check(small.length === 0, `phone/goals: buttons under ${MIN_HIT}px: ${small.join(", ")}`);
     } else {
       await checkLayout(page, `${viewport}/goals`);
     }

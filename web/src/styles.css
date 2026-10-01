@@ -160,6 +160,8 @@ h3 {
 
 .workspace {
   display: grid;
+  /* An auto column would grow to the case panel's min-content and widen every card with it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   max-width: 1280px;
   margin: 0 auto;
@@ -691,6 +693,7 @@ h3 {
 }
 
 .chips button {
+  flex: none;
   width: var(--tap);
   height: var(--tap);
   margin: -4px -4px -4px 0;

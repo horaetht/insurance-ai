@@ -26,6 +26,7 @@ const viewports = {
   desktop: { width: 1440, height: 900, hasTouch: false },
   "ipad-landscape": { width: 1180, height: 820, hasTouch: true },
   "ipad-portrait": { width: 820, height: 1180, hasTouch: true },
+  phone: { width: 390, height: 844, hasTouch: true },
 };
 
 const failures = [];
@@ -198,7 +199,45 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 4. Presentation never shows internal draft text and always keeps the synthetic/draft marks.
+  // 4. Goals come only from predefined options; order is priority, no duplicates, removal renumbers,
+  //    and older non-canonical goals stay listed. Also checked at phone width.
+  for (const viewport of ["ipad-portrait", "phone"]) {
+    const page = await open(browser, viewport, "synthetic-005");
+    const goals = page.locator(".field", { has: page.locator('label:text-is("目標（按優先次序）")') });
+    const chips = () => goals.locator(".chips li").allInnerTexts();
+    const option = (name) => goals.locator(".goal-options").getByRole("button", { name: `加入目標 ${name}` });
+    const remove = (name) => goals.getByRole("button", { name: `移除目標 ${name}` }).click();
+    const norm = async () => (await chips()).map((t) => t.replace(/\s+/g, "").replace("×", ""));
+    check((await goals.locator("input").count()) === 0, `${viewport}: free-text goal input still present`);
+    check((await option("醫療保障").count()) === 0, `${viewport}: already-selected goal still offered`);
+    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障"]), `${viewport}: initial goals ${await norm()}`);
+    await option("危疾保障").click();
+    await option("子女教育").click();
+    check((await option("危疾保障").count()) === 0, `${viewport}: selected goal still offered (duplicate possible)`);
+    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障", "3危疾保障", "4子女教育"]), `${viewport}: after add ${await norm()}`);
+    await remove("醫療保障");
+    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2危疾保障", "3子女教育"]), `${viewport}: after remove ${await norm()}`);
+    check((await option("醫療保障").count()) === 1, `${viewport}: removed goal not offered again`);
+    await remove("置業首期");
+    check((await option("置業首期").count()) === 0, `${viewport}: non-canonical goal offered as an option`);
+    // Full-page layout is only checked on supported tablet/desktop sizes; at phone width the goals field must still fit.
+    if (viewport === "phone") {
+      const right = await goals.evaluate((el) =>
+        Math.max(...[el, ...el.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - document.documentElement.clientWidth,
+      );
+      check(right <= 0, `phone/goals: goals field overflows by ${right}px`);
+    } else {
+      await checkLayout(page, `${viewport}/goals`);
+    }
+    await tab(page, "需求摘要");
+    await page.getByRole("button", { name: "客戶展示" }).click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    const shown = await page.locator(".presentation").innerText();
+    check(shown.includes("危疾保障") && shown.includes("子女教育") && !shown.includes("置業首期"), `${viewport}: presentation goals not updated`);
+    await page.close();
+  }
+
+  // 5. Presentation never shows internal draft text and always keeps the synthetic/draft marks.
   for (const client of cases) {
     const page = await open(browser, "desktop", client.case_id);
     await page.getByRole("button", { name: "客戶展示" }).click();

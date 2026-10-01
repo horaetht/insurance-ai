@@ -39,7 +39,7 @@ export function PresentationMode({ client, modified, onExit }: Props) {
       {!acknowledged ? (
         <div className="presentation-gate">
           <h2>此案例內容尚未經理覆核</h2>
-          <p>客戶展示內容須經理確認後才可向客戶展示。此原型只供內部示範畫面效果。</p>
+          <p>客戶展示內容須經理確認後才可向客戶展示。此原型只供內部示範畫面效果，請勿輸入真實客戶資料。</p>
           <div className="gate-actions">
             <button type="button" className="btn-primary" onClick={() => setAcknowledged(true)}>
               明白，以內部示範方式開啟

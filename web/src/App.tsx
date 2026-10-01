@@ -74,7 +74,7 @@ export function App() {
   return (
     <div className="app">
       <div className="prototype-banner" role="note">
-        內部原型・只使用虛構案例・沒有正式產品、保費、回報或推薦
+        團隊試用原型・請勿輸入真實客戶資料・重新整理會還原・沒有正式產品或推薦
       </div>
 
       <header className="topbar">

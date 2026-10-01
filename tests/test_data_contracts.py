@@ -141,6 +141,14 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new_field"):
             validate_form_fields(form, {**template, "new_field": None})
 
+    def test_form_offers_unknown_only_for_nullable_fields(self):
+        template = load("data/templates/client.template.json")
+        form = (ROOT / REVIEW_DOCS[0]).read_text(encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "currency"):
+            validate_form_fields(form + "\n金額幣種 `currency`：☐ HKD　☐ 未知", template)
+        with self.assertRaisesRegex(ValueError, "goals"):
+            validate_form_fields(form + "\n| 保障目標 `goals` | ＿＿＿ | ☐ |", template)
+
 
 if __name__ == "__main__":
     unittest.main()

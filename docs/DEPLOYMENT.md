@@ -4,7 +4,7 @@
 
 ## 建置設定
 
-建立獨立的 insurance-ai-pilot 專案，使用 horaetht/insurance-ai，不修改 Online Garage。
+實際位置：Vercel 上 **Online Garage 團隊下的獨立專案 `insurance-ai-web`**，連接 horaetht/insurance-ai。此專案與團隊內 Online Garage 的其他專案分開；不要修改其他專案的設定。（2026-10-01 記錄；PR 的 Vercel 狀態連結指向 `vercel.com/online-garage/insurance-ai-web`。存取保護是否已啟用及驗證，仍以下方步驟及 #11 的記錄為準。）
 
 | 設定 | 值 |
 |---|---|
@@ -21,7 +21,7 @@
 ## 發布與存取
 
 1. 確認此設定 PR 的最新 CI 通過並完成 review。不要在不清楚保護狀態時分享網址。
-2. 在自己的 Vercel 帳戶匯入此 repo，建立獨立專案，確認上述設定。初次試用可以選此 PR 分支；長期生產分支應明確設定為 main。
+2. 在 Online Garage 團隊下的 `insurance-ai-web` 專案確認上述設定，不要另建重複專案。初次試用可以選此 PR 分支；長期生產分支應明確設定為 main。此專案已連接 GitHub，PR 分支的 push 會自動建立 preview deployment。
 3. 在專案 Settings → Deployment Protection 啟用 Vercel Authentication，scope 選 All Deployments（包括正式域名）。以帳戶實際選項為準；若無法保護試用 URL，停止分享，不自行升級付費方案。
 4. 預設 Standard Protection 不保護正式域名，不足以代表此內部試用版已受保護。GitHub private、noindex 及前端密碼都不是伺服器端存取控制。
 5. 測試未登入的實際試用 URL 必須先要求授權；確認靜態資源也受保護。正式域名與 generated deployment URL 均需測試。

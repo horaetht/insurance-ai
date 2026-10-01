@@ -1,0 +1,46 @@
+{
+  "case_id": "synthetic-010",
+  "synthetic": true,
+  "scenarios": ["no_suitable_candidate", "low_budget", "retirement"],
+  "age": 68,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：已退休，靠積蓄和子女家用生活",
+  "dependents": 0,
+  "currency": "HKD",
+  "monthly_income": 0,
+  "monthly_expenses": 15000,
+  "total_debt": 0,
+  "liquid_assets": 300000,
+  "annual_premium_budget": 5000,
+  "existing_coverage": [],
+  "goals": ["新增人壽保障留給子女"],
+  "years_until_funds_needed": null,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "low",
+  "loss_capacity": "low",
+  "smoking_status": "non_smoker",
+  "health_summary": "虛構：自述有長期病患，詳情未收集",
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "子女每月家用是否穩定？",
+      "留給子女的金額目標是多少？",
+      "HKD 300,000 積蓄預計可支持生活多少年？是否要預留醫療開支？"
+    ],
+    "needs_priority": [
+      "保留積蓄應付生活及醫療開支",
+      "傳承目標放在生活所需之後"
+    ],
+    "candidate_directions": [],
+    "not_suitable_directions": [
+      {"direction": "動用生活積蓄購買人壽保障", "reason": "沒有工作收入，積蓄需應付生活和醫療"}
+    ],
+    "open_items": [
+      "按年齡、預算及待核保的健康狀況，可能沒有合適候選；須經理判斷，核保結果只能以正式核保為準",
+      "不能根據自述病患推斷可承保或拒保"
+    ]
+  }
+}

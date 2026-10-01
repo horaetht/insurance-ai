@@ -1,0 +1,51 @@
+{
+  "case_id": "synthetic-005",
+  "synthetic": true,
+  "scenarios": ["short_term_liquidity"],
+  "age": 29,
+  "residence": "HK",
+  "occupation_summary": "虛構案例：資訊科技工程師，計劃兩年內買樓",
+  "dependents": 0,
+  "currency": "HKD",
+  "monthly_income": 48000,
+  "monthly_expenses": 22000,
+  "total_debt": 0,
+  "liquid_assets": 400000,
+  "annual_premium_budget": 12000,
+  "existing_coverage": [
+    {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
+  ],
+  "goals": ["置業首期", "醫療保障"],
+  "years_until_funds_needed": 2,
+  "preferred_currency": "HKD",
+  "risk_tolerance": "medium",
+  "loss_capacity": "low",
+  "smoking_status": "non_smoker",
+  "health_summary": null,
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [
+      "HKD 400,000 流動資產中，有多少已預留作首期？",
+      "預計首期總額及買樓時間有多確定？",
+      "買樓後每月按揭供款預計多少？會否影響保費預算？"
+    ],
+    "needs_priority": [
+      "首期資金保持流動",
+      "補足團體醫療以外的醫療保障",
+      "買樓後再檢視按揭相關保障"
+    ],
+    "candidate_directions": [
+      {"direction": "純保障類醫療保障", "reason": "不鎖住首期資金；具體產品待已核對資料及正式報價"}
+    ],
+    "not_suitable_directions": [
+      {"direction": "以首期資金購買任何有鎖定期的儲蓄類計劃", "reason": "兩年內要用錢，提早退保可能取回少於已繳保費"}
+    ],
+    "open_items": [
+      "首期金額和時間未確認",
+      "買樓後的預算變化未確認"
+    ]
+  }
+}

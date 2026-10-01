@@ -1,6 +1,7 @@
 {
   "case_id": "synthetic-template",
   "synthetic": true,
+  "scenarios": [],
   "age": null,
   "residence": null,
   "occupation_summary": null,
@@ -19,6 +20,15 @@
   "loss_capacity": null,
   "smoking_status": null,
   "health_summary": null,
-  "expected_follow_up": [],
-  "expected_outcome": null
+  "draft_analysis": {
+    "status": "draft",
+    "label": "草稿，待經理覆核",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "follow_up_questions": [],
+    "needs_priority": [],
+    "candidate_directions": [],
+    "not_suitable_directions": [],
+    "open_items": []
+  }
 }

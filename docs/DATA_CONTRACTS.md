@@ -1,0 +1,33 @@
+# 初步資料契約
+
+這些 JSON 範本是收集格式，並非完整資料庫或已批准的正式需要分析表。所有金額需清楚標記幣種，月／年收入不可混用。空白範本使用 null 表示未知。
+
+## Product
+
+`product_id` 是本系統 ID；`insurer_product_code` 才是官方代碼，沒有官方資料就留空。產品身份包含 insurer、market、category、version 和 sales_status（unknown / active / withdrawn）。`source_ids` 列出版本對應的文件。`review_status` 是 pending / verified；verified 必須填核對人與日期。
+
+資料齊全且獲審核之前，不可進入正式候選方案。系統需再確認在售狀態、新舊版本衝突與市場適用性；verified 不代表永遠有效。
+
+## Source
+
+每個來源有 `source_id`、產品 ID、文件類型、官方網址、文件版本、取得日期和 `page_or_section`。PDF 保存於批准的文件系統，用 `storage_reference` 記錄位置及 SHA-256 校驗值；不將內部或客戶文件放進 Git。取得日期不能代替文件版本日期。
+
+## Fact
+
+每項事實獨立保存 `field`、`value`、`unit`、`source_id`、`page_or_section`、verification metadata。例如最低保費的 value 是數字、unit 是「HKD/year」。年齡須同時記錄 actual age／age next birthday 等官方基準。範本未填的事實 status=unknown，value=null；已知的事實不能缺少來源定位。填入但未覆核使用 pending；正式匹配僅使用 verified。
+
+解說引用應保留 source_id 與定位。對互相衝突的資料，停止受影響規則並請經理核對；不能讓 AI 自選看起來合理的數值。
+
+## Client（目前只允許虛構案例）
+
+使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`existing_coverage=null` 表示未確認；`[]` 才表示確認沒有保障。`health_summary=null` 表示未收集，不能當成健康或可承保。
+
+`synthetic=true` 是目前檢查器要求，但不能證明資料真的虛構；提交前仍須人工 review。正式應用的 schema、權限、留存與敏感資料檢查另見後續 issue。
+
+## Recommendation（後續實作）
+
+應記錄客戶 snapshot、產品版本、觸發規則、待確認項目、引用及經理覆核。保費只來自正式報價或有版本的獲授權計算器。無報價時顯示「待正式報價」，不能生成預估數字。排序需可解釋，未經校準不顯示「92%適合」等數值。
+
+## 目前驗證範圍
+
+`scripts/validate_data.py` 檢查範本必要欄位、ID 唯一性、來源關係、頁碼定位、審核狀態、未知值與虛構個案標記。尚不是正式 schema 驗證、完整適合性評估、PII 掃描或產品內容審核。

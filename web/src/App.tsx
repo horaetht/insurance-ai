@@ -1,0 +1,145 @@
+import { useCallback, useMemo, useState } from "react";
+import { cases } from "./domain/cases";
+import type { Client } from "./domain/client";
+import { SCENARIO_LABELS, missingFields } from "./domain/client";
+import { ClientForm } from "./components/ClientForm";
+import { Comparison } from "./components/Comparison";
+import { DraftBadge } from "./components/DraftBadge";
+import { NeedsSummary } from "./components/NeedsSummary";
+import { PresentationMode } from "./components/PresentationMode";
+
+type View = "form" | "summary" | "compare";
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: "form", label: "客戶資料" },
+  { id: "summary", label: "需求摘要" },
+  { id: "compare", label: "候選比較" },
+];
+
+export function App() {
+  // Edits stay in memory only; reloading restores the committed synthetic fixtures.
+  const [edits, setEdits] = useState<Record<string, Client>>({});
+  const [selectedId, setSelectedId] = useState(cases[0]?.case_id ?? "");
+  const [view, setView] = useState<View>("form");
+  const [presenting, setPresenting] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
+
+  const original = cases.find((c) => c.case_id === selectedId);
+  const client = original ? edits[selectedId] ?? original : undefined;
+  const edited = Boolean(edits[selectedId]);
+
+  const update = useCallback(
+    (patch: Partial<Client>) => {
+      if (!client) return;
+      setEdits((all) => ({ ...all, [client.case_id]: { ...client, ...patch } }));
+    },
+    [client],
+  );
+  const reset = () => {
+    setEdits((all) => {
+      const { [selectedId]: _removed, ...rest } = all;
+      return rest;
+    });
+    setResetCount((n) => n + 1); // remount the form so remembered field values are dropped too
+  };
+  const exitPresentation = useCallback(() => setPresenting(false), []);
+  const missingCount = useMemo(() => (client ? missingFields(client).length : 0), [client]);
+
+  if (!client) {
+    return (
+      <div className="app">
+        <p className="card">未找到虛構案例。請確認 data/examples/ 內有通過驗證的檔案。</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <div className="prototype-banner" role="note">
+        內部原型・只使用虛構案例・沒有正式產品、保費、回報或推薦
+      </div>
+
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true" />
+          <div>
+            <strong>面談工作台</strong>
+            <span className="muted">Insurance AI 原型</span>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <label className="case-select">
+            <span className="visually-hidden">選擇虛構案例</span>
+            <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
+              {cases.map((c) => (
+                <option key={c.case_id} value={c.case_id}>
+                  {c.case_id}・{c.scenarios.map((s) => SCENARIO_LABELS[s] ?? s).join("、")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn-primary" onClick={() => setPresenting(true)}>
+            客戶展示
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <aside className="case-panel" aria-label="案例概覽">
+          <div className="case-id">{client.case_id}</div>
+          <p className="case-occupation">{client.occupation_summary ?? "職業概況未知"}</p>
+          <ul className="tag-list">
+            {client.scenarios.map((s) => (
+              <li key={s} className="tag">
+                {SCENARIO_LABELS[s] ?? s}
+              </li>
+            ))}
+          </ul>
+          <dl className="panel-stats">
+            <div>
+              <dt>需要補問</dt>
+              <dd>{missingCount} 項</dd>
+            </div>
+            <div>
+              <dt>分析狀態</dt>
+              <dd>
+                <DraftBadge analysis={client.draft_analysis} />
+              </dd>
+            </div>
+          </dl>
+          {edited && (
+            <div className="edited-note">
+              <span>此案例有未儲存的示範修改。</span>
+              <button type="button" className="btn-ghost" onClick={reset}>
+                還原
+              </button>
+            </div>
+          )}
+        </aside>
+
+        <main className="content">
+          <nav className="tabs" aria-label="面談步驟">
+            {VIEWS.map((v, index) => (
+              <button key={v.id} type="button" aria-current={view === v.id ? "page" : undefined} onClick={() => setView(v.id)}>
+                <span className="tab-step">{index + 1}</span>
+                {v.label}
+              </button>
+            ))}
+          </nav>
+          {/* Views stay mounted so per-field state (e.g. the value behind 未知) survives tab switches. */}
+          <div hidden={view !== "form"}>
+            <ClientForm key={`${client.case_id}-${resetCount}`} client={client} onChange={update} />
+          </div>
+          <div hidden={view !== "summary"}>
+            <NeedsSummary client={client} />
+          </div>
+          <div hidden={view !== "compare"}>
+            <Comparison client={client} />
+          </div>
+        </main>
+      </div>
+
+      {presenting && <PresentationMode client={client} onExit={exitPresentation} />}
+    </div>
+  );
+}

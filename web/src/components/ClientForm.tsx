@@ -1,0 +1,228 @@
+import { useState } from "react";
+import type { Client, Coverage } from "../domain/client";
+import { SMOKING_LABELS, SOURCE_LABELS, formatMoney } from "../domain/client";
+import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
+
+interface Props {
+  client: Client;
+  onChange: (patch: Partial<Client>) => void;
+}
+
+const currencyOptions = ["HKD", "USD", "CNY", "MOP"].map((value) => ({ value, label: value }));
+
+export function ClientForm({ client, onChange }: Props) {
+  const cur = client.currency;
+  return (
+    <div className="stack">
+      <section className="card">
+        <h2>基本情況</h2>
+        <div className="grid">
+          <NumberInput label="年齡" unit="歲" value={client.age} onChange={(age) => onChange({ age })} />
+          <NumberInput label="受養人數目" unit="人" value={client.dependents} onChange={(dependents) => onChange({ dependents })} />
+          <TextInput label="居住地" value={client.residence} onChange={(residence) => onChange({ residence })} />
+          <TextInput
+            label="職業概況"
+            value={client.occupation_summary}
+            multiline
+            onChange={(occupation_summary) => onChange({ occupation_summary })}
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>收支與預算</h2>
+        <div className="grid">
+          <Choice
+            label="金額幣種"
+            value={client.currency}
+            options={currencyOptions}
+            hint="所有金額使用同一幣種。"
+            allowUnknown={false}
+            onChange={(currency) => currency && onChange({ currency })}
+          />
+          <NumberInput label="每月收入" unit={`${cur}／月`} value={client.monthly_income} onChange={(monthly_income) => onChange({ monthly_income })} />
+          <NumberInput label="每月開支" unit={`${cur}／月`} value={client.monthly_expenses} onChange={(monthly_expenses) => onChange({ monthly_expenses })} />
+          <NumberInput label="負債總額" unit={cur} value={client.total_debt} onChange={(total_debt) => onChange({ total_debt })} />
+          <NumberInput label="流動資產" unit={cur} value={client.liquid_assets} onChange={(liquid_assets) => onChange({ liquid_assets })} />
+          <NumberInput
+            label="可持續保費預算"
+            unit={`${cur}／年`}
+            hint="以收入較低的月份也能負擔為準。"
+            value={client.annual_premium_budget}
+            onChange={(annual_premium_budget) => onChange({ annual_premium_budget })}
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>現有保障</h2>
+        <CoverageEditor client={client} onChange={onChange} />
+      </section>
+
+      <section className="card">
+        <h2>目標與風險</h2>
+        <GoalsEditor goals={client.goals} onChange={(goals) => onChange({ goals })} />
+        <div className="grid">
+          <NumberInput
+            label="幾年後需要用錢"
+            unit="年"
+            value={client.years_until_funds_needed}
+            onChange={(years_until_funds_needed) => onChange({ years_until_funds_needed })}
+          />
+          <TextInput label="偏好保單幣種" value={client.preferred_currency} onChange={(preferred_currency) => onChange({ preferred_currency })} />
+          <Choice label="風險意願" value={client.risk_tolerance} options={levelOptions} onChange={(risk_tolerance) => onChange({ risk_tolerance })} />
+          <Choice
+            label="損失承受能力"
+            value={client.loss_capacity}
+            options={levelOptions}
+            hint="財務上能承受多少損失，與風險意願分開評估。"
+            onChange={(loss_capacity) => onChange({ loss_capacity })}
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>健康（只作補問記錄）</h2>
+        <div className="grid">
+          <Choice
+            label="吸煙狀況"
+            value={client.smoking_status}
+            options={Object.entries(SMOKING_LABELS).map(([value, label]) => ({ value, label }))}
+            onChange={(smoking_status) => onChange({ smoking_status })}
+          />
+          <TextInput
+            label="健康狀況摘要"
+            value={client.health_summary}
+            multiline
+            hint="不收集詳細病歷。核保結果只能以正式核保為準。"
+            onChange={(health_summary) => onChange({ health_summary })}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CoverageEditor({ client, onChange }: Props) {
+  const coverage = client.existing_coverage;
+  const state = coverage === null ? "unknown" : coverage.length === 0 ? "none" : "some";
+  const [draft, setDraft] = useState<{ type: string; source: Coverage["source"] }>({ type: "", source: "personal" });
+
+  const add = () => {
+    if (!draft.type.trim()) return;
+    const item: Coverage = { coverage_type: draft.type.trim(), source: draft.source, sum_assured: null, currency: client.currency };
+    onChange({ existing_coverage: [...(coverage ?? []), item] });
+    setDraft({ type: "", source: draft.source });
+  };
+
+  return (
+    <div className="stack-sm">
+      <div className="segmented" role="radiogroup" aria-label="現有保障狀態">
+        <button type="button" role="radio" aria-checked={state === "unknown"} onClick={() => onChange({ existing_coverage: null })}>
+          未確認
+        </button>
+        <button type="button" role="radio" aria-checked={state === "none"} onClick={() => onChange({ existing_coverage: [] })}>
+          確認沒有保障
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={state === "some"}
+          onClick={() => state !== "some" && onChange({ existing_coverage: [] })}
+        >
+          有保障
+        </button>
+      </div>
+      <p className="field-hint">「未確認」與「確認沒有保障」不同；未確認時需要補問。</p>
+
+      {coverage && coverage.length > 0 && (
+        <ul className="coverage-list">
+          {coverage.map((item, index) => (
+            <li key={`${item.coverage_type}-${index}`}>
+              <div>
+                <strong>{item.coverage_type}</strong>
+                <span className="muted">
+                  {SOURCE_LABELS[item.source]}・保額 {formatMoney(item.sum_assured, item.currency)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-label={`移除 ${item.coverage_type}`}
+                onClick={() => onChange({ existing_coverage: coverage.filter((_, i) => i !== index) })}
+              >
+                移除
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {coverage !== null && (
+        <div className="inline-add">
+          <input
+            type="text"
+            aria-label="保障類型"
+            placeholder="保障類型，例如團體住院醫療"
+            value={draft.type}
+            onChange={(e) => setDraft({ ...draft, type: e.target.value })}
+          />
+          <div className="segmented compact" role="radiogroup" aria-label="保障來源">
+            {(["personal", "employer"] as const).map((source) => (
+              <button key={source} type="button" role="radio" aria-checked={draft.source === source} onClick={() => setDraft({ ...draft, source })}>
+                {SOURCE_LABELS[source]}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn-secondary" onClick={add} disabled={!draft.type.trim()}>
+            新增
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GoalsEditor({ goals, onChange }: { goals: string[]; onChange: (goals: string[]) => void }) {
+  const [text, setText] = useState("");
+  const add = () => {
+    const goal = text.trim();
+    if (goal && !goals.includes(goal)) onChange([...goals, goal]);
+    setText("");
+  };
+  return (
+    <div className="field">
+      <div className="field-head">
+        <label htmlFor="goal-input">目標（按優先次序）</label>
+      </div>
+      {goals.length === 0 ? (
+        <p className="field-hint">尚未記錄目標。</p>
+      ) : (
+        <ol className="chips">
+          {goals.map((goal, index) => (
+            <li key={goal}>
+              <span className="chip-index">{index + 1}</span>
+              {goal}
+              <button type="button" aria-label={`移除目標 ${goal}`} onClick={() => onChange(goals.filter((g) => g !== goal))}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="inline-add">
+        <input
+          id="goal-input"
+          type="text"
+          placeholder="新增目標"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+        />
+        <button type="button" className="btn-secondary" onClick={add} disabled={!text.trim()}>
+          新增
+        </button>
+      </div>
+    </div>
+  );
+}

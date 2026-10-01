@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../domain/client";
-import { DRAFT_LABEL, formatMoney, formatValue } from "../domain/client";
+import { DRAFT_LABEL, clientTopics, formatMoney, formatValue, needsFlags } from "../domain/client";
 
 interface Props {
   client: Client;
+  modified: boolean;
   onExit: () => void;
 }
 
-export function PresentationMode({ client, onExit }: Props) {
-  const reviewed = client.draft_analysis.status === "manager_reviewed";
-  // Draft content is internal; the advisor must acknowledge that before the client view opens.
+// Client-facing view. It is built only from the client's own fields and fixed plain-language
+// wording; it never shows the advisor's draft analysis, which may be internal or out of date.
+export function PresentationMode({ client, modified, onExit }: Props) {
+  const reviewed = client.draft_analysis.status === "manager_reviewed" && !modified;
+  // Unreviewed content is internal; the advisor must acknowledge that before the client view opens.
   const [acknowledged, setAcknowledged] = useState(reviewed);
   const exitRef = useRef<HTMLButtonElement>(null);
 
@@ -20,7 +23,9 @@ export function PresentationMode({ client, onExit }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onExit]);
 
-  const analysis = client.draft_analysis;
+  const topics = clientTopics(client);
+  const show = (text: string) => (text === "未知" ? "待了解" : text);
+  const notes = needsFlags(client).map((flag) => flag.clientText);
 
   return (
     <div className="presentation" role="dialog" aria-modal="true" aria-label="客戶展示模式">
@@ -47,13 +52,15 @@ export function PresentationMode({ client, onExit }: Props) {
       ) : (
         <main className="presentation-body">
           <h1>您的保障需要摘要</h1>
-          <p className="presentation-lead">以下根據您提供的資料整理，供討論之用，並非產品建議。</p>
+          <p className="presentation-lead">
+            以下根據您{modified ? "剛才" : ""}提供的資料整理，供討論之用，並非產品建議。
+          </p>
 
           <div className="presentation-grid">
             <section className="pcard">
               <h2>您的目標</h2>
               {client.goals.length === 0 ? (
-                <p className="muted">我們會先了解您的目標。</p>
+                <p className="muted">我們會先了解您最希望處理的目標。</p>
               ) : (
                 <ol className="numbered large">
                   {client.goals.map((goal) => (
@@ -68,15 +75,15 @@ export function PresentationMode({ client, onExit }: Props) {
               <dl className="pfacts">
                 <div>
                   <dt>年齡</dt>
-                  <dd>{formatValue(client.age, " 歲")}</dd>
+                  <dd>{show(formatValue(client.age, " 歲"))}</dd>
                 </div>
                 <div>
                   <dt>受養人</dt>
-                  <dd>{formatValue(client.dependents, " 人")}</dd>
+                  <dd>{show(formatValue(client.dependents, " 人"))}</dd>
                 </div>
                 <div>
                   <dt>每年保費預算</dt>
-                  <dd>{formatMoney(client.annual_premium_budget, client.currency, "年")}</dd>
+                  <dd>{show(formatMoney(client.annual_premium_budget, client.currency, "年"))}</dd>
                 </div>
                 <div>
                   <dt>現有保障</dt>
@@ -93,12 +100,25 @@ export function PresentationMode({ client, onExit }: Props) {
 
             <section className="pcard">
               <h2>我們想再了解</h2>
-              {analysis.follow_up_questions.length === 0 ? (
-                <p className="muted">暫時沒有需要補充的問題。</p>
+              {topics.length === 0 ? (
+                <p className="muted">基本資料已齊備，我們會與您逐項確認是否準確。</p>
               ) : (
                 <ul className="bullets large">
-                  {analysis.follow_up_questions.map((q) => (
-                    <li key={q}>{q}</li>
+                  {topics.map((topic) => (
+                    <li key={topic}>{topic}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="pcard">
+              <h2>我們留意到</h2>
+              {notes.length === 0 ? (
+                <p className="muted">暫時沒有需要特別留意的地方。</p>
+              ) : (
+                <ul className="bullets large">
+                  {notes.map((note) => (
+                    <li key={note}>{note}</li>
                   ))}
                 </ul>
               )}

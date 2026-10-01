@@ -61,23 +61,25 @@ export function ClientForm({ client, onChange }: Props) {
 
       <section className="card">
         <h2>目標與風險</h2>
-        <GoalsEditor goals={client.goals} onChange={(goals) => onChange({ goals })} />
-        <div className="grid">
-          <NumberInput
-            label="幾年後需要用錢"
-            unit="年"
-            value={client.years_until_funds_needed}
-            onChange={(years_until_funds_needed) => onChange({ years_until_funds_needed })}
-          />
-          <TextInput label="偏好保單幣種" value={client.preferred_currency} onChange={(preferred_currency) => onChange({ preferred_currency })} />
-          <Choice label="風險意願" value={client.risk_tolerance} options={levelOptions} onChange={(risk_tolerance) => onChange({ risk_tolerance })} />
-          <Choice
-            label="損失承受能力"
-            value={client.loss_capacity}
-            options={levelOptions}
-            hint="財務上能承受多少損失，與風險意願分開評估。"
-            onChange={(loss_capacity) => onChange({ loss_capacity })}
-          />
+        <div className="stack">
+          <GoalsEditor goals={client.goals} onChange={(goals) => onChange({ goals })} />
+          <div className="grid">
+            <NumberInput
+              label="幾年後需要用錢"
+              unit="年"
+              value={client.years_until_funds_needed}
+              onChange={(years_until_funds_needed) => onChange({ years_until_funds_needed })}
+            />
+            <TextInput label="偏好保單幣種" value={client.preferred_currency} onChange={(preferred_currency) => onChange({ preferred_currency })} />
+            <Choice label="風險意願" value={client.risk_tolerance} options={levelOptions} onChange={(risk_tolerance) => onChange({ risk_tolerance })} />
+            <Choice
+              label="損失承受能力"
+              value={client.loss_capacity}
+              options={levelOptions}
+              hint="財務上能承受多少損失，與風險意願分開評估。"
+              onChange={(loss_capacity) => onChange({ loss_capacity })}
+            />
+          </div>
         </div>
       </section>
 

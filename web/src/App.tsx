@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { cases } from "./domain/cases";
 import type { Client } from "./domain/client";
-import { SCENARIO_LABELS, missingFields } from "./domain/client";
+import { SCENARIO_LABELS, isModified, missingFields } from "./domain/client";
 import { ClientForm } from "./components/ClientForm";
+import { InvalidFieldContext } from "./components/fields";
 import { Comparison } from "./components/Comparison";
 import { DraftBadge } from "./components/DraftBadge";
 import { NeedsSummary } from "./components/NeedsSummary";
@@ -23,10 +24,18 @@ export function App() {
   const [view, setView] = useState<View>("form");
   const [presenting, setPresenting] = useState(false);
   const [resetCount, setResetCount] = useState(0);
+  const [invalidFields, setInvalidFields] = useState<string[]>([]);
 
   const original = cases.find((c) => c.case_id === selectedId);
   const client = original ? edits[selectedId] ?? original : undefined;
-  const edited = Boolean(edits[selectedId]);
+  // Draft analysis was written for the fixture; any difference makes it out of date.
+  const modified = Boolean(original && client && isModified(original, client));
+  const reportInvalid = useCallback((label: string, invalid: boolean) => {
+    setInvalidFields((all) => {
+      if (invalid === all.includes(label)) return all;
+      return invalid ? [...all, label] : all.filter((l) => l !== label);
+    });
+  }, []);
 
   const update = useCallback(
     (patch: Partial<Client>) => {
@@ -103,13 +112,13 @@ export function App() {
             <div>
               <dt>分析狀態</dt>
               <dd>
-                <DraftBadge analysis={client.draft_analysis} />
+                <DraftBadge analysis={client.draft_analysis} stale={modified} />
               </dd>
             </div>
           </dl>
-          {edited && (
+          {(modified || edits[selectedId]) && (
             <div className="edited-note">
-              <span>此案例有未儲存的示範修改。</span>
+              <span>{modified ? "此案例有未儲存的示範修改。" : "修改已與原始案例相同。"}</span>
               <button type="button" className="btn-ghost" onClick={reset}>
                 還原
               </button>
@@ -128,18 +137,20 @@ export function App() {
           </nav>
           {/* Views stay mounted so per-field state (e.g. the value behind 未知) survives tab switches. */}
           <div hidden={view !== "form"}>
-            <ClientForm key={`${client.case_id}-${resetCount}`} client={client} onChange={update} />
+            <InvalidFieldContext.Provider value={reportInvalid}>
+              <ClientForm key={`${client.case_id}-${resetCount}`} client={client} onChange={update} />
+            </InvalidFieldContext.Provider>
           </div>
           <div hidden={view !== "summary"}>
-            <NeedsSummary client={client} />
+            <NeedsSummary client={client} stale={modified} invalidFields={invalidFields} />
           </div>
           <div hidden={view !== "compare"}>
-            <Comparison client={client} />
+            <Comparison client={client} stale={modified} />
           </div>
         </main>
       </div>
 
-      {presenting && <PresentationMode client={client} onExit={exitPresentation} />}
+      {presenting && <PresentationMode client={client} modified={modified} onExit={exitPresentation} />}
     </div>
   );
 }

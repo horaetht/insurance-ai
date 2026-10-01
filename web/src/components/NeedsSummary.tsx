@@ -1,8 +1,8 @@
 import type { Client } from "../domain/client";
 import { emergencyMonths, formatMoney, missingFields, monthlyBudget, monthlySurplus, needsFlags } from "../domain/client";
-import { DraftBadge } from "./DraftBadge";
+import { DraftBadge, StaleNotice } from "./DraftBadge";
 
-export function NeedsSummary({ client }: { client: Client }) {
+export function NeedsSummary({ client, stale, invalidFields }: { client: Client; stale: boolean; invalidFields: string[] }) {
   const missing = missingFields(client);
   const flags = needsFlags(client);
   const months = emergencyMonths(client);
@@ -13,6 +13,11 @@ export function NeedsSummary({ client }: { client: Client }) {
       <section className="card">
         <h2>收支概況</h2>
         <p className="card-note">只根據客戶提供的數字計算，未知項目不會當作 0。</p>
+        {invalidFields.length > 0 && (
+          <p className="field-error" role="alert">
+            {invalidFields.join("、")}的輸入無效，以下計算仍使用該欄上次的有效記錄。
+          </p>
+        )}
         <dl className="metrics">
           <Metric label="每月盈餘" value={formatMoney(monthlySurplus(client), client.currency, "月")} />
           <Metric label="保費預算（按月）" value={formatMoney(monthlyBudget(client), client.currency, "月")} />
@@ -58,9 +63,10 @@ export function NeedsSummary({ client }: { client: Client }) {
       <section className="card card-draft">
         <div className="card-title-row">
           <h2>需求分析</h2>
-          <DraftBadge analysis={analysis} />
+          <DraftBadge analysis={analysis} stale={stale} />
         </div>
         <p className="card-note">以下由開發者起草，經理覆核前不是確認答案。</p>
+        <StaleNotice stale={stale} />
         <div className="split">
           <div>
             <h3>需求排序</h3>

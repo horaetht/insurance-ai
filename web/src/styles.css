@@ -592,11 +592,12 @@ h3 {
   font-weight: 600;
 }
 
-/* Expand the small 未知 pill's hit area to the 44px minimum without changing its look. */
+/* Expand the small 未知 pill's hit area to 44px without changing its look. The pseudo-element
+   is positioned from the padding box, so the 1px border is added back: 30 + 2 × 7 = 44. */
 .unknown-toggle::after {
   content: "";
   position: absolute;
-  inset: -6px -4px;
+  inset: -7px -5px;
 }
 
 .segmented {
@@ -690,8 +691,9 @@ h3 {
 }
 
 .chips button {
-  width: 36px;
-  height: 36px;
+  width: var(--tap);
+  height: var(--tap);
+  margin: -4px -4px -4px 0;
   border: 0;
   border-radius: 50%;
   background: transparent;
@@ -908,4 +910,56 @@ button:disabled {
     gap: 2px;
     font-size: 0.9rem;
   }
+}
+
+/* Validation and stale-draft states */
+
+.field-error {
+  margin: 0;
+  color: #9b2c1f;
+  font-size: 0.88rem;
+}
+
+.input-with-unit.is-invalid input,
+.input-with-unit.is-invalid .unit {
+  border-color: #c4493a;
+}
+
+.input-with-unit.is-invalid input {
+  background: #fdf3f1;
+}
+
+.badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.badge-stale {
+  background: #f3e3e0;
+  color: #8a2f22;
+}
+
+.stale-notice {
+  margin: -4px 0 14px;
+  padding: 10px 12px;
+  border-left: 4px solid #c4493a;
+  border-radius: 6px;
+  background: #fbefec;
+  color: #6f2419;
+  font-size: 0.92rem;
+}
+
+.panel-stats dt {
+  white-space: nowrap;
+}
+
+.panel-stats .badge-group {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.pcard-next {
+  grid-column: 1 / -1;
 }

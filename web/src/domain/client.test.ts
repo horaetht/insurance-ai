@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { cases, verifiedProductCount } from "./cases";
 import type { Client } from "./client";
-import { DRAFT_LABEL, emergencyMonths, formatMoney, missingFields, monthlyBudget, monthlySurplus, needsFlags } from "./client";
+import {
+  DRAFT_LABEL,
+  clientTopics,
+  emergencyMonths,
+  formatMoney,
+  isModified,
+  missingFields,
+  monthlyBudget,
+  monthlySurplus,
+  needsFlags,
+} from "./client";
 
 const byId = (id: string): Client => {
   const client = cases.find((c) => c.case_id === id);
@@ -68,5 +78,50 @@ describe("needs flags", () => {
     for (const client of cases) {
       for (const flag of needsFlags(client)) expect(flag.text).not.toMatch(/[%％]/);
     }
+  });
+});
+
+describe("modification tracking", () => {
+  it("detects edits and clears once values match the fixture again", () => {
+    const original = byId("synthetic-001");
+    expect(isModified(original, structuredClone(original))).toBe(false);
+    const edited = { ...original, monthly_income: 36000 };
+    expect(isModified(original, edited)).toBe(true);
+    expect(isModified(original, { ...edited, monthly_income: original.monthly_income })).toBe(false);
+  });
+
+  it("treats null to zero as a modification", () => {
+    const original = byId("synthetic-009");
+    expect(isModified(original, { ...original, monthly_income: 0 })).toBe(true);
+  });
+});
+
+describe("client-facing wording", () => {
+  it("never reuses internal draft analysis text", () => {
+    for (const client of cases) {
+      const shown = [...clientTopics(client), ...needsFlags(client).map((f) => f.clientText)];
+      const internal = [
+        ...client.draft_analysis.follow_up_questions,
+        ...client.draft_analysis.needs_priority,
+        ...client.draft_analysis.open_items,
+      ];
+      for (const text of internal) expect(shown).not.toContain(text);
+    }
+  });
+
+  it("keeps client wording separate from advisor wording", () => {
+    for (const client of cases) {
+      for (const flag of needsFlags(client)) {
+        expect(flag.clientText).not.toBe(flag.text);
+        expect(flag.clientText).not.toMatch(/[%％]|核保結果|不能推斷/);
+      }
+    }
+  });
+
+  it("asks about every missing topic in plain language", () => {
+    const topics = clientTopics(byId("synthetic-009"));
+    expect(topics).toContain("您現有的保險，包括公司提供的保障");
+    expect(topics).toContain("您每月大約的收入");
+    expect(clientTopics(byId("synthetic-010"))).toEqual([]);
   });
 });

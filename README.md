@@ -46,10 +46,10 @@ npm ci
 npm run dev        # 本地開發
 npm test           # 單元測試
 npm run build      # 型別檢查及建置
-npm run screenshots  # 建置後執行：檢查電腦／iPad 版面並更新 docs/screenshots/
+npm run ui:check   # 建置後執行：檢查電腦／iPad 版面、44×44px 點擊區及回歸流程，並更新 docs/screenshots/
 ```
 
-`npm run screenshots` 需要 Playwright 的 Chromium（`npx playwright install chromium`）。PWA 安裝功能留待後續 issue。
+`npm run ui:check` 需要 Playwright 的 Chromium（`npx playwright install chromium`），CI 亦會執行。金額及人數只接受非負整數；小數、負數及其他字串會顯示錯誤並保留原有記錄。PWA 安裝功能留待後續 issue。
 
 ## 開發原則
 

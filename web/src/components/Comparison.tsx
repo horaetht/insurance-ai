@@ -1,8 +1,8 @@
 import type { Client, Direction } from "../domain/client";
 import { verifiedProductCount } from "../domain/cases";
-import { DraftBadge } from "./DraftBadge";
+import { DraftBadge, StaleNotice } from "./DraftBadge";
 
-export function Comparison({ client }: { client: Client }) {
+export function Comparison({ client, stale }: { client: Client; stale: boolean }) {
   const analysis = client.draft_analysis;
   return (
     <div className="stack">
@@ -24,9 +24,10 @@ export function Comparison({ client }: { client: Client }) {
       <section className="card card-draft">
         <div className="card-title-row">
           <h2>方向參考</h2>
-          <DraftBadge analysis={analysis} />
+          <DraftBadge analysis={analysis} stale={stale} />
         </div>
         <p className="card-note">只列產品類別，並非推薦或候選產品。</p>
+        <StaleNotice stale={stale} />
         <div className="split">
           <DirectionList title="可考慮的類別" items={analysis.candidate_directions} empty="草稿未提出可考慮的類別。" tone="ok" />
           <DirectionList title="不宜考慮" items={analysis.not_suitable_directions} empty="草稿未列出不宜考慮的方向。" tone="warn" />

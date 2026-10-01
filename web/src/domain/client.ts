@@ -118,43 +118,121 @@ export function monthlyBudget(client: Client): number | null {
   return client.annual_premium_budget === null ? null : Math.round(client.annual_premium_budget / 12);
 }
 
-export type Flag = { tone: "warn" | "info"; text: string };
+export interface Flag {
+  id: string;
+  tone: "warn" | "info";
+  text: string; // advisor wording
+  clientText: string; // plain wording for the presentation screen
+}
 
 // Observations derived only from the client's own figures; no product or return assumptions.
+// Each rule carries separate advisor and client wording so the client view never shows internal notes.
 export function needsFlags(client: Client): Flag[] {
   const flags: Flag[] = [];
   if (client.existing_coverage === null) {
-    flags.push({ tone: "warn", text: "現有保障未確認，不能視為沒有保障。" });
+    flags.push({
+      id: "coverage_unknown",
+      tone: "warn",
+      text: "現有保障未確認，不能視為沒有保障。",
+      clientText: "我們會先了解您現有的保障，避免重複投保。",
+    });
   } else if (client.existing_coverage.length === 0) {
-    flags.push({ tone: "info", text: "客戶已確認目前沒有任何保障。" });
+    flags.push({
+      id: "coverage_none",
+      tone: "info",
+      text: "客戶已確認目前沒有任何保障。",
+      clientText: "您表示目前沒有任何保險保障。",
+    });
   } else if (client.existing_coverage.some((c) => c.source === "employer")) {
-    flags.push({ tone: "info", text: "部分保障來自僱主，轉工或離職後可能失效，需確認。" });
+    flags.push({
+      id: "coverage_employer",
+      tone: "info",
+      text: "部分保障來自僱主，轉工或離職後可能失效，需確認。",
+      clientText: "部分保障由公司提供，轉工時可能會有變化。",
+    });
   }
   const surplus = monthlySurplus(client);
   const budget = monthlyBudget(client);
   if (surplus !== null && surplus <= 0) {
-    flags.push({ tone: "warn", text: "每月收入未能覆蓋開支，先處理收支再談新增供款。" });
+    flags.push({
+      id: "no_surplus",
+      tone: "warn",
+      text: "每月收入未能覆蓋開支，先處理收支再談新增供款。",
+      clientText: "目前每月收入未能完全應付開支，我們會先一起看看日常收支。",
+    });
   } else if (surplus !== null && budget !== null && budget > surplus) {
-    flags.push({ tone: "warn", text: "保費預算高於每月盈餘，需確認能否持續供款。" });
+    flags.push({
+      id: "budget_over_surplus",
+      tone: "warn",
+      text: "保費預算高於每月盈餘，需確認能否持續供款。",
+      clientText: "預算比每月結餘略高，我們會先確認預算能否長期維持。",
+    });
   }
   const months = emergencyMonths(client);
   if (months !== null && months < 3) {
-    flags.push({ tone: "warn", text: "流動資產不足三個月開支，需考慮先保留備用金。" });
+    flags.push({
+      id: "low_emergency_fund",
+      tone: "warn",
+      text: "流動資產不足三個月開支，需考慮先保留備用金。",
+      clientText: "建議先預留足夠的緊急備用金。",
+    });
   }
   if (client.years_until_funds_needed !== null && client.years_until_funds_needed <= 3) {
     flags.push({
+      id: "short_term_funds",
       tone: "warn",
       text: `${client.years_until_funds_needed} 年內需要用錢，留意有鎖定期或提早退保損失的方案。`,
+      clientText: `您在 ${client.years_until_funds_needed} 年內需要動用資金，討論時會優先考慮資金的靈活性。`,
     });
   }
   if (client.loss_capacity === null) {
-    flags.push({ tone: "warn", text: "損失承受能力未收集；風險意願不能代替損失承受能力。" });
+    flags.push({
+      id: "loss_capacity_unknown",
+      tone: "warn",
+      text: "損失承受能力未收集；風險意願不能代替損失承受能力。",
+      clientText: "我們會了解如資金出現損失，您在財務上可以承受的程度。",
+    });
   }
   if (client.health_summary === null) {
-    flags.push({ tone: "info", text: "健康狀況未收集，不能推斷可承保。" });
+    flags.push({
+      id: "health_unknown",
+      tone: "info",
+      text: "健康狀況未收集，不能推斷可承保。",
+      clientText: "如需了解健康狀況，我們會另行詢問；投保結果以保險公司正式核保為準。",
+    });
   }
   return flags;
 }
+
+// Plain-language topics for missing fields, used only on the client presentation screen.
+const CLIENT_TOPICS: Partial<Record<keyof Client, string>> = {
+  age: "您的年齡",
+  occupation_summary: "您的工作情況",
+  dependents: "有沒有需要您照顧或供養的家人",
+  monthly_income: "您每月大約的收入",
+  monthly_expenses: "您每月大約的開支",
+  total_debt: "您現時的貸款或其他負債",
+  liquid_assets: "您可隨時動用的儲蓄",
+  annual_premium_budget: "您每年可長期負擔的保費預算",
+  existing_coverage: "您現有的保險，包括公司提供的保障",
+  risk_tolerance: "您對投資波動的接受程度",
+  loss_capacity: "如資金出現損失，您在財務上可以承受的程度",
+};
+
+export function clientTopics(client: Client): string[] {
+  const topics = REQUIRED_FIELDS.filter(({ key }) => client[key] === null && CLIENT_TOPICS[key]).map(
+    ({ key }) => CLIENT_TOPICS[key]!,
+  );
+  if (client.goals.length === 0) topics.unshift("您最希望先處理的保障或財務目標");
+  return topics;
+}
+
+// True when the working copy differs from the committed fixture in any client field.
+export function isModified(original: Client, current: Client): boolean {
+  return JSON.stringify(original) !== JSON.stringify(current);
+}
+
+export const STALE_DRAFT_LABEL = "基於原始案例，未隨修改更新";
 
 export function formatMoney(value: number | null, currency: string, period?: "月" | "年"): string {
   if (value === null) return "未知";

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Client, Coverage } from "../domain/client";
-import { SMOKING_LABELS, SOURCE_LABELS, formatMoney } from "../domain/client";
+import { GOAL_OPTIONS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
 import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
 
 interface Props {
@@ -186,16 +186,26 @@ function CoverageEditor({ client, onChange }: Props) {
 }
 
 function GoalsEditor({ goals, onChange }: { goals: string[]; onChange: (goals: string[]) => void }) {
-  const [text, setText] = useState("");
-  const add = () => {
-    const goal = text.trim();
-    if (goal && !goals.includes(goal)) onChange([...goals, goal]);
-    setText("");
+  const available = GOAL_OPTIONS.filter((goal) => !goals.includes(goal));
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const refocusIndex = useRef<number | null>(null);
+  // An added option leaves the picker; keep keyboard focus there instead of dropping it to the page.
+  useEffect(() => {
+    const index = refocusIndex.current;
+    if (index === null) return;
+    refocusIndex.current = null;
+    const options = fieldRef.current?.querySelectorAll<HTMLButtonElement>(".goal-options button");
+    const removes = fieldRef.current?.querySelectorAll<HTMLButtonElement>(".chips button");
+    (options?.[Math.min(index, options.length - 1)] ?? removes?.[removes.length - 1])?.focus();
+  }, [goals]);
+  const add = (goal: string, index: number, button: HTMLButtonElement) => {
+    if (document.activeElement === button) refocusIndex.current = index;
+    onChange(addGoal(goals, goal));
   };
   return (
-    <div className="field">
+    <div className="field" ref={fieldRef}>
       <div className="field-head">
-        <label htmlFor="goal-input">目標（按優先次序）</label>
+        <label id="goals-label">目標（按優先次序）</label>
       </div>
       {goals.length === 0 ? (
         <p className="field-hint">尚未記錄目標。</p>
@@ -212,19 +222,18 @@ function GoalsEditor({ goals, onChange }: { goals: string[]; onChange: (goals: s
           ))}
         </ol>
       )}
-      <div className="inline-add">
-        <input
-          id="goal-input"
-          type="text"
-          placeholder="新增目標"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-        />
-        <button type="button" className="btn-secondary" onClick={add} disabled={!text.trim()}>
-          新增
-        </button>
-      </div>
+      {available.length > 0 && (
+        <>
+          <p className="field-hint">點選以加入，先選的優先。</p>
+          <div className="goal-options" role="group" aria-labelledby="goals-label">
+            {available.map((goal, index) => (
+              <button key={goal} type="button" aria-label={`加入目標 ${goal}`} onClick={(e) => add(goal, index, e.currentTarget)}>
+                ＋ {goal}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

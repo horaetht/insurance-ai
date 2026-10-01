@@ -3,6 +3,8 @@ import { cases, verifiedProductCount } from "./cases";
 import type { Client } from "./client";
 import {
   DRAFT_LABEL,
+  GOAL_OPTIONS,
+  addGoal,
   clientTopics,
   emergencyMonths,
   formatMoney,
@@ -123,5 +125,21 @@ describe("client-facing wording", () => {
     expect(topics).toContain("您現有的保險，包括公司提供的保障");
     expect(topics).toContain("您每月大約的收入");
     expect(clientTopics(byId("synthetic-010"))).toEqual([]);
+  });
+});
+
+describe("goals", () => {
+  it("offers each canonical goal once", () => {
+    expect(new Set(GOAL_OPTIONS).size).toBe(GOAL_OPTIONS.length);
+  });
+
+  it("appends a goal at the lowest priority and ignores duplicates", () => {
+    const goals = addGoal(addGoal([], "家庭保障"), "醫療保障");
+    expect(goals).toEqual(["家庭保障", "醫療保障"]);
+    expect(addGoal(goals, "家庭保障")).toBe(goals);
+  });
+
+  it("keeps existing non-canonical goals when adding", () => {
+    expect(addGoal(["置業首期"], "醫療保障")).toEqual(["置業首期", "醫療保障"]);
   });
 });

@@ -73,6 +73,23 @@ export const SCENARIO_LABELS: Record<string, string> = {
   no_suitable_candidate: "無合適候選",
 };
 
+// Canonical goals offered in the interview form. Stored as-is in `goals`; array order is priority.
+// Older records may hold other goal text; those stay displayed and removable but cannot be added anew.
+export const GOAL_OPTIONS = [
+  "醫療保障",
+  "危疾保障",
+  "家庭保障",
+  "人壽保障",
+  "儲蓄增值",
+  "退休規劃",
+  "子女教育",
+  "財富傳承",
+] as const;
+
+export function addGoal(goals: string[], goal: string): string[] {
+  return goals.includes(goal) ? goals : [...goals, goal];
+}
+
 export const LEVEL_LABELS: Record<Exclude<Level, null>, string> = { low: "低", medium: "中", high: "高" };
 
 export const SMOKING_LABELS: Record<string, string> = { non_smoker: "不吸煙", smoker: "吸煙" };

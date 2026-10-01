@@ -1,12 +1,16 @@
-// Run `npm run build` first. Serves dist/ in Chromium and checks, on desktop and iPad sizes:
-// no horizontal overflow, a real 44×44px hit area for every visible control, regression flows
-// for stale drafts, number input and client wording; then saves screenshots for PR review.
+// Run `npm run build` first. Starts the dev server (fresh dependency cache) and checks the app
+// renders without console or page errors, then serves dist/ in Chromium and checks, on desktop
+// and iPad sizes: no horizontal overflow, a real 44×44px hit area for every visible control,
+// regression flows for stale drafts, number input, blocked presentation and client wording;
+// then saves screenshots for PR review.
 // Only synthetic fixtures are rendered. Exits non-zero on any failure.
 import { readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { preview } from "vite";
+import { createServer, preview } from "vite";
 
 const outDir = fileURLToPath(new URL("../../docs/screenshots/interview-prototype/", import.meta.url));
 const examplesDir = fileURLToPath(new URL("../../data/examples/", import.meta.url));
@@ -26,13 +30,24 @@ const viewports = {
 
 const failures = [];
 const check = (ok, message) => ok || failures.push(message);
+const textOf = async (locator) => ((await locator.count()) ? ((await locator.first().textContent()) ?? "") : "");
+// Polls until the UI settles; immediate reads (count, textContent) do not wait for re-render.
+async function eventually(predicate, timeout = 2000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return true;
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
-async function open(browser, viewport, caseId) {
+async function open(browser, viewport, caseId, base = url) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && failures.push(`${viewport}: console ${m.text()}`));
-  await page.goto(url);
+  page.on("console", (m) => ["error", "warning"].includes(m.type()) && failures.push(`${viewport}: console ${m.type()} ${m.text()}`));
+  page.on("response", (r) => r.status() >= 400 && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
+  await page.goto(base, { waitUntil: "networkidle" });
   if (caseId) await page.selectOption(".case-select select", caseId);
   return page;
 }
@@ -126,7 +141,64 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 3. Presentation never shows internal draft text and always keeps the synthetic/draft marks.
+  // 3. Presentation cannot open while any number field holds rejected input; fixing, 未知 or 還原 re-enables it.
+  {
+    const page = await open(browser, "ipad-portrait", "synthetic-001");
+    const present = () => page.getByRole("button", { name: "客戶展示" }).click();
+    const notice = page.locator(".blocked-notice");
+    const isPresenting = () => eventually(async () => (await page.locator(".presentation").count()) > 0);
+    // The notice and the overlay would render in the same commit, so wait for the notice first.
+    const blocked = async () =>
+      (await eventually(() => notice.isVisible())) && (await page.locator(".presentation").count()) === 0;
+    const exit = () => page.getByRole("button", { name: "返回工作台" }).click();
+
+    await field(page, "每月收入").locator("input").fill("-5");
+    await field(page, "每月開支").locator("input").fill("1.5");
+    await present();
+    check(await blocked(), "presentation opened with invalid input");
+    const text = await textOf(notice);
+    check(text.includes("請先修正輸入錯誤") && text.includes("每月收入") && text.includes("每月開支"), `blocked notice incomplete: ${text}`);
+
+    await tab(page, "需求摘要");
+    await present();
+    check(await blocked(), "presentation opened from summary tab with invalid input");
+    await notice.getByRole("button", { name: "前往客戶資料" }).click();
+    check(await field(page, "每月收入").isVisible(), "前往客戶資料 did not return to the form");
+
+    await field(page, "每月收入").locator("input").fill("35,000");
+    const updated = await eventually(async () => {
+      const after = await textOf(notice);
+      return !after.includes("每月收入") && after.includes("每月開支");
+    });
+    check(updated, `notice not updated after fixing one field: ${await textOf(notice)}`);
+    await present();
+    check(await blocked(), "presentation opened while one field still invalid");
+
+    await field(page, "每月開支").getByRole("button", { name: "未知" }).click();
+    check(await eventually(async () => (await notice.count()) === 0), "notice remains after 未知 cleared the last error");
+    await present();
+    check(await isPresenting(), "presentation still blocked after errors cleared via 未知");
+    await exit();
+
+    await field(page, "負債總額").locator("input").fill("abc");
+    await present();
+    check(await blocked(), "presentation opened with new invalid input");
+    await page.getByRole("button", { name: "還原" }).click();
+    check(await eventually(async () => (await notice.count()) === 0), "notice remains after 還原");
+    await present();
+    check(await isPresenting(), "presentation still blocked after 還原");
+    await exit();
+
+    await field(page, "流動資產").locator("input").fill("1e5");
+    await present();
+    await field(page, "流動資產").locator("input").fill("180000");
+    check(await eventually(async () => (await notice.count()) === 0), "notice remains after typing a valid value");
+    await present();
+    check(await isPresenting(), "presentation still blocked after typing a valid value");
+    await page.close();
+  }
+
+  // 4. Presentation never shows internal draft text and always keeps the synthetic/draft marks.
   for (const client of cases) {
     const page = await open(browser, "desktop", client.case_id);
     await page.getByRole("button", { name: "客戶展示" }).click();
@@ -150,17 +222,42 @@ const shots = [
   { viewport: "ipad-landscape", name: "summary", caseId: "synthetic-004", tab: "需求摘要" },
   { viewport: "ipad-landscape", name: "presentation", caseId: "synthetic-006", present: true },
   { viewport: "ipad-portrait", name: "form", caseId: "synthetic-003", tab: "客戶資料" },
-  { viewport: "ipad-portrait", name: "form-invalid", caseId: "synthetic-003", tab: "客戶資料", edit: ["每月收入", "-90000"] },
+  { viewport: "ipad-portrait", name: "form-invalid", caseId: "synthetic-003", tab: "客戶資料", edit: ["每月收入", "-90000"], present: "blocked" },
   { viewport: "ipad-portrait", name: "compare", caseId: "synthetic-010", tab: "候選比較" },
   { viewport: "ipad-portrait", name: "presentation-gate", caseId: "synthetic-002", present: "gate" },
   { viewport: "ipad-portrait", name: "presentation", caseId: "synthetic-009", present: true },
 ];
+
+// Dev mode: the page must render the workspace with no console/page errors or failed requests.
+// A separate, forced dependency cache reproduces a first `npm run dev` without touching node_modules/.vite.
+async function devSmoke(browser) {
+  const dev = await createServer({
+    cacheDir: join(tmpdir(), "insurance-ai-ui-check-vite"),
+    optimizeDeps: { force: true },
+    server: { port: 5199, strictPort: true },
+    logLevel: "warn",
+  });
+  await dev.listen();
+  try {
+    const page = await open(browser, "desktop", null, dev.resolvedUrls.local[0]);
+    check(await page.locator(".topbar").isVisible(), "dev: workspace did not render");
+    check((await page.locator(".case-select option").count()) === cases.length, "dev: synthetic cases not loaded");
+    await page.getByRole("button", { name: "客戶展示" }).click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    check(await page.locator(".presentation-body").isVisible(), "dev: presentation did not render");
+    await page.close();
+  } finally {
+    await dev.close();
+  }
+}
 
 const server = await preview({ preview: { port: 4173, strictPort: true } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 
 try {
+  await devSmoke(browser);
+  console.log("checked dev mode");
   await regressions(browser);
   await mkdir(outDir, { recursive: true });
   for (const shot of shots) {
@@ -169,7 +266,7 @@ try {
     if (shot.tab) await tab(page, shot.tab);
     if (shot.present) {
       await page.getByRole("button", { name: "客戶展示" }).click();
-      if (shot.present !== "gate") await page.getByRole("button", { name: /明白/ }).click();
+      if (shot.present === true) await page.getByRole("button", { name: /明白/ }).click();
     }
     const label = `${shot.viewport}/${shot.name}`;
     await checkLayout(page, label);
@@ -177,6 +274,8 @@ try {
     await page.close();
     console.log(`checked ${label}`);
   }
+} catch (error) {
+  failures.push(`aborted: ${error.message.split("\n")[0]}`);
 } finally {
   await browser.close();
   await new Promise((resolve) => server.httpServer.close(resolve));

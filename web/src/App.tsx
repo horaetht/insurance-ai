@@ -25,6 +25,7 @@ export function App() {
   const [presenting, setPresenting] = useState(false);
   const [resetCount, setResetCount] = useState(0);
   const [invalidFields, setInvalidFields] = useState<string[]>([]);
+  const [presentBlocked, setPresentBlocked] = useState(false);
 
   const original = cases.find((c) => c.case_id === selectedId);
   const client = original ? edits[selectedId] ?? original : undefined;
@@ -52,6 +53,14 @@ export function App() {
     setResetCount((n) => n + 1); // remount the form so remembered field values are dropped too
   };
   const exitPresentation = useCallback(() => setPresenting(false), []);
+  // A rejected entry means the screen and the stored value disagree; never present in that state.
+  const openPresentation = () => {
+    if (invalidFields.length > 0) return setPresentBlocked(true);
+    setPresentBlocked(false);
+    setPresenting(true);
+  };
+  if (presentBlocked && invalidFields.length === 0) setPresentBlocked(false); // re-arm once fixed
+  const showBlocked = presentBlocked && invalidFields.length > 0;
   const missingCount = useMemo(() => (client ? missingFields(client).length : 0), [client]);
 
   if (!client) {
@@ -87,11 +96,30 @@ export function App() {
               ))}
             </select>
           </label>
-          <button type="button" className="btn-primary" onClick={() => setPresenting(true)}>
+          <button
+            type="button"
+            className="btn-primary"
+            aria-describedby={showBlocked ? "present-blocked" : undefined}
+            onClick={openPresentation}
+          >
             客戶展示
           </button>
         </div>
       </header>
+
+      {showBlocked && (
+        <div className="blocked-notice" id="present-blocked" role="alert">
+          <div>
+            <strong>請先修正輸入錯誤</strong>
+            <span>以下欄位的輸入無效，修正、設為未知或還原後才可開啟客戶展示：{invalidFields.join("、")}</span>
+          </div>
+          {view !== "form" && (
+            <button type="button" className="btn-secondary" onClick={() => setView("form")}>
+              前往客戶資料
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="workspace">
         <aside className="case-panel" aria-label="案例概覽">

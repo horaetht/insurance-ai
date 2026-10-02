@@ -261,6 +261,14 @@ describe("providers", () => {
     expect(outcome.result.extracted_context.has_children).toBe(true);
   });
 
+  it("keeps Vercel's compiled function able to resolve the .ts import specifiers", () => {
+    // Vercel compiles api/ with the root tsconfig and web/ with web/tsconfig; both must rewrite ".ts" to
+    // ".js" or the deployed function crashes with "Cannot find module" (seen on the PR #19 Preview).
+    for (const path of ["../../tsconfig.json", "../tsconfig.json"]) {
+      expect(readFileSync(new URL(path, import.meta.url), "utf8")).toMatch(/"rewriteRelativeImportExtensions": true/);
+    }
+  });
+
   it("fits the SDK timeout and retries inside the Vercel function budget", () => {
     createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" });
     expect(sdk.options.at(-1)).toMatchObject({ timeout: ANTHROPIC_TIMEOUT_MS, maxRetries: ANTHROPIC_MAX_RETRIES });

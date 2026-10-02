@@ -1,19 +1,33 @@
-// Server-only provider adapters. Swapping providers must not change the API or the UI contract.
+// Server-only provider adapters. Swapping providers must not change the API or the UI contract:
+// each adapter returns raw JSON (or the raw text) and parseNeedsAnalysis decides what is usable.
 import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import { ProviderError, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
 import { NEEDS_ANALYSIS_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from "./prompt.ts";
 
 export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
+// OpenAI's model guide suggests GPT-6.1 Sol to balance intelligence and cost; it supports
+// Structured Outputs and reasoning effort "low" in the Responses API. Override with AI_MODEL.
+export const DEFAULT_OPENAI_MODEL = "gpt-6.1-sol";
 
 // Must fit inside the Vercel function budget (vercel.json functions["api/needs-analysis.ts"].maxDuration,
 // 30 s) with room to answer: one attempt, no retries, so the worst case is the timeout itself.
-export const ANTHROPIC_TIMEOUT_MS = 20_000;
-export const ANTHROPIC_MAX_RETRIES = 0;
+export const PROVIDER_TIMEOUT_MS = 20_000;
+export const PROVIDER_MAX_RETRIES = 0;
+const MAX_OUTPUT_TOKENS = 4000;
 
 type Env = Record<string, string | undefined>;
 
+function parseJsonOutput(output: string): unknown {
+  try {
+    return JSON.parse(output);
+  } catch {
+    return output; // not JSON: rejected as malformed by the caller
+  }
+}
+
 export function createAnthropicProvider({ apiKey, model }: { apiKey: string; model: string }): NeedsAnalysisProvider {
-  const client = new Anthropic({ apiKey, timeout: ANTHROPIC_TIMEOUT_MS, maxRetries: ANTHROPIC_MAX_RETRIES });
+  const client = new Anthropic({ apiKey, timeout: PROVIDER_TIMEOUT_MS, maxRetries: PROVIDER_MAX_RETRIES });
   return {
     name: "anthropic",
     async analyze(text, signal) {
@@ -23,7 +37,7 @@ export function createAnthropicProvider({ apiKey, model }: { apiKey: string; mod
         response = await client.messages.create(
           {
             model,
-            max_tokens: 4000,
+            max_tokens: MAX_OUTPUT_TOKENS,
             system: SYSTEM_PROMPT,
             output_config: { effort: "low", format: { type: "json_schema", schema: NEEDS_ANALYSIS_JSON_SCHEMA } },
             messages: [{ role: "user", content: buildUserMessage(text) }],
@@ -35,12 +49,43 @@ export function createAnthropicProvider({ apiKey, model }: { apiKey: string; mod
       }
       // A refusal (stop_reason "refusal") or a truncated answer is not a usable analysis.
       if (response.stop_reason !== "end_turn") throw new ProviderError(`stop_reason ${response.stop_reason}`);
-      const output = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+      return parseJsonOutput(response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""));
+    },
+  };
+}
+
+// Responses API with strict json_schema Structured Outputs. store: false because the API otherwise
+// keeps responses (and so the advisor's text) for at least 30 days.
+export function createOpenAIProvider({ apiKey, model }: { apiKey: string; model: string }): NeedsAnalysisProvider {
+  const client = new OpenAI({ apiKey, timeout: PROVIDER_TIMEOUT_MS, maxRetries: PROVIDER_MAX_RETRIES });
+  return {
+    name: "openai",
+    async analyze(text, signal) {
+      let response;
       try {
-        return JSON.parse(output);
-      } catch {
-        return output; // not JSON: rejected as malformed by the caller
+        response = await client.responses.create(
+          {
+            model,
+            instructions: SYSTEM_PROMPT,
+            input: [{ role: "user", content: buildUserMessage(text) }],
+            text: { format: { type: "json_schema", name: "needs_analysis", schema: NEEDS_ANALYSIS_JSON_SCHEMA, strict: true } },
+            reasoning: { effort: "low" },
+            max_output_tokens: MAX_OUTPUT_TOKENS,
+            store: false,
+          },
+          { signal },
+        );
+      } catch (error) {
+        throw new ProviderError(error instanceof OpenAI.APIError ? `API error ${error.status ?? "network"}` : "request failed");
       }
+      // "incomplete" (max_output_tokens, content_filter, ...), "failed" or any other non-final state
+      // is not a usable analysis, and neither is a refusal item in an otherwise completed response.
+      if (response.status !== "completed") throw new ProviderError(`status ${response.status}`);
+      const refused = response.output.some(
+        (item) => item.type === "message" && item.content.some((part) => part.type === "refusal"),
+      );
+      if (refused) throw new ProviderError("refusal");
+      return parseJsonOutput(response.output_text);
     },
   };
 }
@@ -89,6 +134,10 @@ export function createProviderFromEnv(env: Env): NeedsAnalysisProvider | null {
     case "anthropic":
       return env.ANTHROPIC_API_KEY
         ? createAnthropicProvider({ apiKey: env.ANTHROPIC_API_KEY, model: env.AI_MODEL || DEFAULT_ANTHROPIC_MODEL })
+        : null;
+    case "openai":
+      return env.OPENAI_API_KEY
+        ? createOpenAIProvider({ apiKey: env.OPENAI_API_KEY, model: env.AI_MODEL || DEFAULT_OPENAI_MODEL })
         : null;
     case "stub":
       return createStubProvider();

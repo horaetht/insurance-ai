@@ -137,7 +137,7 @@ def validate_analysis(analysis):
 
 
 def validate_client(client):
-    require(client, ["case_id", "synthetic", "scenarios", "age", "currency", "monthly_income",
+    require(client, ["case_id", "synthetic", "scenarios", "age", "sex", "existing_coverage_status", "currency", "monthly_income",
                      "monthly_expenses", "annual_premium_budget", "existing_coverage", "goals",
                      "risk_tolerance", "loss_capacity", "years_until_funds_needed", "draft_analysis"])
     if client["synthetic"] is not True:
@@ -175,6 +175,16 @@ def validate_client(client):
             amount = item["sum_assured"]
             if amount is not None and (type(amount) not in {int, float} or amount < 0):
                 raise ValueError("sum_assured must be a nonnegative number or null")
+    if client["sex"] not in {None, "male", "female"}:
+        raise ValueError("sex must be male, female or null")
+    status = client["existing_coverage_status"]
+    coverage = client["existing_coverage"]
+    if status not in {"unknown", "none", "some"}:
+        raise ValueError("Invalid existing_coverage_status")
+    if ((status == "unknown" and coverage is not None)
+            or (status == "none" and coverage != [])
+            or (status == "some" and not isinstance(coverage, list))):
+        raise ValueError("Coverage status and details do not match")
     if not isinstance(client["goals"], list):
         raise ValueError("Goals must be a list")
     if client["risk_tolerance"] not in LEVELS or client["loss_capacity"] not in LEVELS:
@@ -213,3 +223,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

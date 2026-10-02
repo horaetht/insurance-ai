@@ -2,6 +2,7 @@
   "case_id": "synthetic-001",
   "synthetic": true,
   "scenarios": ["insufficient_data", "family_responsibility", "short_term_liquidity"],
+  "sex": null,
   "age": 32,
   "residence": "HK",
   "occupation_summary": "虛構案例：辦公室職員",
@@ -12,6 +13,7 @@
   "total_debt": 100000,
   "liquid_assets": 180000,
   "annual_premium_budget": 18000,
+  "existing_coverage_status": "unknown",
   "existing_coverage": null,
   "goals": ["家庭保障", "醫療保障"],
   "years_until_funds_needed": 3,
@@ -46,3 +48,4 @@
     ]
   }
 }
+

@@ -2,6 +2,7 @@
   "case_id": "synthetic-007",
   "synthetic": true,
   "scenarios": ["retirement"],
+  "sex": null,
   "age": 52,
   "residence": "HK",
   "occupation_summary": "虛構案例：中學教師，計劃 60 歲退休",
@@ -12,6 +13,7 @@
   "total_debt": 0,
   "liquid_assets": 1200000,
   "annual_premium_budget": 80000,
+  "existing_coverage_status": "some",
   "existing_coverage": [
     {"coverage_type": "個人住院醫療", "source": "personal", "sum_assured": null, "currency": "HKD"}
   ],
@@ -50,3 +52,4 @@
     ]
   }
 }
+

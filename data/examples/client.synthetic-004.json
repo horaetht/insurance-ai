@@ -2,6 +2,7 @@
   "case_id": "synthetic-004",
   "synthetic": true,
   "scenarios": ["unstable_contributions"],
+  "sex": null,
   "age": 38,
   "residence": "HK",
   "occupation_summary": "虛構案例：自僱設計師，月收入大約在 HKD 20,000 至 60,000 之間波動",
@@ -12,6 +13,7 @@
   "total_debt": 0,
   "liquid_assets": 120000,
   "annual_premium_budget": 24000,
+  "existing_coverage_status": "none",
   "existing_coverage": [],
   "goals": ["醫療保障", "意外保障", "儲蓄"],
   "years_until_funds_needed": null,
@@ -48,3 +50,4 @@
     ]
   }
 }
+

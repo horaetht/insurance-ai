@@ -2,6 +2,7 @@
   "case_id": "synthetic-template",
   "synthetic": true,
   "scenarios": [],
+  "sex": null,
   "age": null,
   "residence": null,
   "occupation_summary": null,
@@ -12,6 +13,7 @@
   "total_debt": null,
   "liquid_assets": null,
   "annual_premium_budget": null,
+  "existing_coverage_status": "unknown",
   "existing_coverage": null,
   "goals": [],
   "years_until_funds_needed": null,
@@ -32,3 +34,4 @@
     "open_items": []
   }
 }
+

@@ -94,7 +94,74 @@ async function checkLayout(page, label) {
   check(small.length === 0, `${label}: hit area under ${MIN_HIT}×${MIN_HIT}px: ${small.join("; ")}`);
 }
 
+async function coverageAndSexRegressions(browser) {
+  for (const viewport of Object.keys(viewports)) {
+    const page = await open(browser, viewport, "synthetic-001");
+    const press = (locator) => viewports[viewport].hasTouch ? locator.tap() : locator.click();
+    const states = page.getByRole("radiogroup", { name: "現有保障狀態", exact: true });
+    const selected = (name) => states.getByRole("radio", { name, exact: true });
+    const details = page.getByRole("textbox", { name: "保障類型", exact: true });
+    const sex = page.getByRole("radiogroup", { name: "性別", exact: true });
+    const assertState = async (name, visible) => {
+      check(await eventually(async () => (await selected(name).getAttribute("aria-checked")) === "true"),
+        `${viewport}: coverage selection ${name}`);
+      check((await details.isVisible()) === visible, `${viewport}: wrong detail visibility for ${name}`);
+    };
+    await assertState("未確認", false);
+    await press(selected("確認沒有保障"));
+    await assertState("確認沒有保障", false);
+    await press(selected("有保障"));
+    await assertState("有保障", true);
+    await checkLayout(page, `${viewport}/coverage-empty`);
+    await press(sex.getByRole("radio", { name: "女", exact: true }));
+    check(await eventually(async () => (await sex.getByRole("radio", { name: "女", exact: true }).getAttribute("aria-checked")) === "true"),
+      `${viewport}: sex choice not selected`);
+    await tab(page, "需求摘要");
+    check((await page.locator(".content").innerText()).includes("有保障，詳情待補"),
+      `${viewport}: summary misstates empty known coverage`);
+    await tab(page, "客戶資料");
+    await assertState("有保障", true);
+    await page.getByRole("button", { name: "客戶展示", exact: true }).click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    const facts = page.locator(".pfacts");
+    check((await facts.innerText()).includes("有保障，詳情待補"), `${viewport}: presentation loses coverage status`);
+    check((await facts.innerText()).includes("女"), `${viewport}: presentation loses sex`);
+    await page.getByRole("button", { name: "返回工作台" }).click();
+
+    await details.fill("虛構醫療保障");
+    await press(page.getByRole("radiogroup", { name: "保障來源" }).getByRole("radio", { name: "僱主", exact: true }));
+    await press(page.getByRole("button", { name: "新增", exact: true }));
+    check(await eventually(() => page.getByRole("button", { name: "移除 虛構醫療保障", exact: true }).isVisible()),
+      `${viewport}: coverage item not added`);
+    await press(page.getByRole("button", { name: "移除 虛構醫療保障", exact: true }));
+    await assertState("有保障", true); // Removing details must not assert no coverage.
+    await press(selected("未確認"));
+    await assertState("未確認", false);
+    await press(selected("有保障"));
+    await assertState("有保障", true);
+    await press(selected("確認沒有保障"));
+    await assertState("確認沒有保障", false);
+    await press(selected("有保障"));
+    await assertState("有保障", true);
+
+    await page.selectOption(".case-select select", "synthetic-004");
+    await assertState("確認沒有保障", false);
+    check((await sex.getByRole("radio", { name: "未知", exact: true }).getAttribute("aria-checked")) === "true",
+      `${viewport}: sex leaked between cases`);
+    await page.selectOption(".case-select select", "synthetic-001");
+    await assertState("有保障", true);
+    await press(sex.getByRole("radio", { name: "男", exact: true }));
+    await press(sex.getByRole("radio", { name: "未知", exact: true }));
+    check(await eventually(async () => (await sex.getByRole("radio", { name: "未知", exact: true }).getAttribute("aria-checked")) === "true"),
+      `${viewport}: sex unknown not restored`);
+    await press(page.getByRole("button", { name: "還原", exact: true }));
+    await assertState("未確認", false);
+    await page.close();
+  }
+}
+
 async function regressions(browser) {
+  await coverageAndSexRegressions(browser);
   // 1. Editing marks the draft as stale everywhere; restoring the value clears it.
   {
     const page = await open(browser, "ipad-portrait", "synthetic-001");
@@ -521,3 +588,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("UI check passed.");
+

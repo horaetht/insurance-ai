@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../domain/client";
-import { DRAFT_LABEL, clientTopics, formatMoney, formatValue, needsFlags } from "../domain/client";
+import { DRAFT_LABEL, SEX_LABELS, coverageLabel, clientTopics, formatMoney, formatValue, needsFlags } from "../domain/client";
 
 interface Props {
   client: Client;
@@ -78,6 +78,10 @@ export function PresentationMode({ client, modified, onExit }: Props) {
                   <dd>{show(formatValue(client.age, " 歲"))}</dd>
                 </div>
                 <div>
+                  <dt>性別</dt>
+                  <dd>{client.sex === null ? "待了解" : SEX_LABELS[client.sex]}</dd>
+                </div>
+                <div>
                   <dt>受養人</dt>
                   <dd>{show(formatValue(client.dependents, " 人"))}</dd>
                 </div>
@@ -88,11 +92,7 @@ export function PresentationMode({ client, modified, onExit }: Props) {
                 <div>
                   <dt>現有保障</dt>
                   <dd>
-                    {client.existing_coverage === null
-                      ? "待確認"
-                      : client.existing_coverage.length === 0
-                        ? "沒有"
-                        : client.existing_coverage.map((c) => c.coverage_type).join("、")}
+                    {coverageLabel(client)}
                   </dd>
                 </div>
               </dl>
@@ -134,3 +134,4 @@ export function PresentationMode({ client, modified, onExit }: Props) {
     </div>
   );
 }
+

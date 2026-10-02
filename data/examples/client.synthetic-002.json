@@ -2,6 +2,7 @@
   "case_id": "synthetic-002",
   "synthetic": true,
   "scenarios": ["low_budget"],
+  "sex": null,
   "age": 24,
   "residence": "HK",
   "occupation_summary": "虛構案例：入職一年的初級文員",
@@ -12,6 +13,7 @@
   "total_debt": 30000,
   "liquid_assets": 20000,
   "annual_premium_budget": 3000,
+  "existing_coverage_status": "some",
   "existing_coverage": [
     {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
   ],
@@ -48,3 +50,4 @@
     ]
   }
 }
+

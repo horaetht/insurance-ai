@@ -267,6 +267,8 @@ describe("providers", () => {
     for (const path of ["../../tsconfig.json", "../tsconfig.json"]) {
       expect(readFileSync(new URL(path, import.meta.url), "utf8")).toMatch(/"rewriteRelativeImportExtensions": true/);
     }
+    // web/ is ESM and Vercel's runtime cannot require() ESM, so the api/ entry must compile to ESM too.
+    expect(JSON.parse(readFileSync(new URL("../../api/package.json", import.meta.url), "utf8")).type).toBe("module");
   });
 
   it("fits the SDK timeout and retries inside the Vercel function budget", () => {

@@ -1,4 +1,5 @@
 // Only used by Vercel's Node builder when it compiles api/*.ts (the app itself uses web/tsconfig.json).
+// api/package.json makes the entry ESM (web/ is ESM and the Vercel runtime cannot require() ESM).
 // rewriteRelativeImportExtensions turns the "../web/server/x.ts" specifiers into ".js" in the compiled
 // function; without it the deployed function fails with "Cannot find module".
 {

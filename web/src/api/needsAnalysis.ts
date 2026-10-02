@@ -24,6 +24,7 @@ export const FAILURE_MESSAGES: Record<AnalysisFailure, string> = {
 const SERVER_ERRORS: Partial<Record<string, AnalysisFailure>> = {
   empty_input: "empty_input",
   too_long: "too_long",
+  payload_too_large: "too_long",
   not_configured: "not_configured",
   malformed: "malformed",
   non_canonical_goal: "non_canonical_goal",

@@ -26,31 +26,37 @@ export async function analyzeInsuranceNeeds(
   let raw: unknown;
   try {
     raw = await provider.analyze(input, signal);
-  } catch (error) {
-    // Log the failure type only; the client's text never goes to logs.
-    console.error(`needs-analysis: ${provider.name} failed: ${error instanceof Error ? error.name : "unknown error"}`);
+  } catch {
+    logFailure("provider_error");
     return { ok: false, error: "provider_error" };
   }
   const parsed = parseNeedsAnalysis(raw);
   if (!parsed.ok) {
-    console.error(`needs-analysis: rejected ${provider.name} output (${parsed.error}): ${parsed.detail}`);
+    logFailure(parsed.error);
     return { ok: false, error: parsed.error };
   }
   return { ok: true, result: parsed.value };
 }
 
-export type ApiErrorCode = AnalysisErrorCode | "bad_request" | "method_not_allowed" | "not_configured";
+// Logs a fixed error code only: never the client's text, model output, provider messages or
+// validation details, any of which can echo what the advisor typed.
+function logFailure(code: AnalysisErrorCode) {
+  console.error(`needs-analysis error=${code}`);
+}
+
+export type ApiErrorCode = AnalysisErrorCode | "bad_request" | "method_not_allowed" | "not_configured" | "payload_too_large";
 
 // Wire format of POST /api/needs-analysis.
 export type NeedsAnalysisResponse = { status: "ok"; result: NeedsAnalysisResult } | { status: "error"; error: ApiErrorCode };
 
-const MAX_BODY_BYTES = 16 * 1024;
+export const MAX_BODY_BYTES = 16 * 1024;
 
 const STATUS: Record<ApiErrorCode, number> = {
   empty_input: 400,
   too_long: 400,
   bad_request: 400,
   method_not_allowed: 405,
+  payload_too_large: 413,
   provider_error: 502,
   malformed: 502,
   non_canonical_goal: 502,
@@ -63,23 +69,45 @@ const json = (body: NeedsAnalysisResponse, status: number) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
-const fail = (error: ApiErrorCode) => json({ status: "error", error }, STATUS[error]);
+export const errorResponse = (error: ApiErrorCode) => json({ status: "error", error }, STATUS[error]);
+
+// Reads at most MAX_BODY_BYTES. A larger declared length is refused unread; otherwise the stream
+// is cancelled as soon as it passes the limit, so an oversized body is never held in full.
+async function readLimitedBody(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (declared > MAX_BODY_BYTES) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 // Web-standard handler shared by the Vercel function and the Vite dev/preview middleware.
 // A null provider means AI analysis is switched off for this deployment.
 export async function handleNeedsAnalysisRequest(request: Request, provider: NeedsAnalysisProvider | null): Promise<Response> {
-  if (request.method !== "POST") return fail("method_not_allowed");
-  if (!request.headers.get("content-type")?.includes("application/json")) return fail("bad_request");
-  const body = await request.text();
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return fail("too_long");
+  if (request.method !== "POST") return errorResponse("method_not_allowed");
+  if (!request.headers.get("content-type")?.includes("application/json")) return errorResponse("bad_request");
+  const body = await readLimitedBody(request);
+  if (body === null) return errorResponse("payload_too_large");
   let text: unknown;
   try {
     text = (JSON.parse(body) as { text?: unknown })?.text;
   } catch {
-    return fail("bad_request");
+    return errorResponse("bad_request");
   }
-  if (typeof text !== "string") return fail("bad_request");
-  if (!provider) return text.trim() ? fail("not_configured") : fail("empty_input");
+  if (typeof text !== "string") return errorResponse("bad_request");
+  if (!provider) return text.trim() ? errorResponse("not_configured") : errorResponse("empty_input");
   const outcome = await analyzeInsuranceNeeds(text, provider, request.signal);
-  return outcome.ok ? json({ status: "ok", result: outcome.result }, 200) : fail(outcome.error);
+  return outcome.ok ? json({ status: "ok", result: outcome.result }, 200) : errorResponse(outcome.error);
 }

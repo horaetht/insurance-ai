@@ -5,22 +5,25 @@ import { NEEDS_ANALYSIS_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from "./p
 
 export const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
 
+// Must fit inside the Vercel function budget (vercel.json functions["api/needs-analysis.ts"].maxDuration,
+// 30 s) with room to answer: one attempt, no retries, so the worst case is the timeout itself.
+export const ANTHROPIC_TIMEOUT_MS = 20_000;
+export const ANTHROPIC_MAX_RETRIES = 0;
+
 type Env = Record<string, string | undefined>;
 
 export function createAnthropicProvider({ apiKey, model }: { apiKey: string; model: string }): NeedsAnalysisProvider {
-  const client = new Anthropic({ apiKey, timeout: 60_000, maxRetries: 1 });
+  const client = new Anthropic({ apiKey, timeout: ANTHROPIC_TIMEOUT_MS, maxRetries: ANTHROPIC_MAX_RETRIES });
   return {
     name: "anthropic",
     async analyze(text, signal) {
       let response;
       try {
-        // fallbacks: "default" re-runs a safety-classifier refusal on Anthropic's recommended model.
-        response = await client.beta.messages.create(
+        // Only the configured model runs; there is no automatic fallback to another model.
+        response = await client.messages.create(
           {
             model,
-            max_tokens: 8000,
-            betas: ["server-side-fallback-2026-07-01"],
-            fallbacks: "default",
+            max_tokens: 4000,
             system: SYSTEM_PROMPT,
             output_config: { effort: "low", format: { type: "json_schema", schema: NEEDS_ANALYSIS_JSON_SCHEMA } },
             messages: [{ role: "user", content: buildUserMessage(text) }],
@@ -30,7 +33,7 @@ export function createAnthropicProvider({ apiKey, model }: { apiKey: string; mod
       } catch (error) {
         throw new ProviderError(error instanceof Anthropic.APIError ? `API error ${error.status ?? "network"}` : "request failed");
       }
-      // A refusal or truncated answer is not a usable analysis.
+      // A refusal (stop_reason "refusal") or a truncated answer is not a usable analysis.
       if (response.stop_reason !== "end_turn") throw new ProviderError(`stop_reason ${response.stop_reason}`);
       const output = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
       try {

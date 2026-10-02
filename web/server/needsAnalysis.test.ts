@@ -1,21 +1,43 @@
 // All provider calls are stubbed; these tests never reach a model or the network.
+import { readFileSync } from "node:fs";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { analyzeInsuranceNeeds, handleNeedsAnalysisRequest, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
+import { MAX_BODY_BYTES, analyzeInsuranceNeeds, handleNeedsAnalysisRequest, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
 import { buildUserMessage, NEEDS_ANALYSIS_JSON_SCHEMA, SYSTEM_PROMPT } from "./prompt.ts";
-import { createProviderFromEnv, createStubProvider } from "./providers.ts";
+import { ANTHROPIC_MAX_RETRIES, ANTHROPIC_TIMEOUT_MS, createProviderFromEnv, createStubProvider } from "./providers.ts";
+import { createNeedsAnalysisMiddleware, readNodeBody } from "./vitePlugin.ts";
 import { GOAL_OPTIONS } from "../src/domain/client.ts";
 
-const create = vi.hoisted(() => vi.fn());
+const sdk = vi.hoisted(() => ({ create: vi.fn(), options: [] as unknown[] }));
+const create = sdk.create;
 vi.mock("@anthropic-ai/sdk", () => {
   class APIError extends Error {
     status = 500;
   }
   class Anthropic {
     static APIError = APIError;
-    beta = { messages: { create } };
+    messages = { create: sdk.create };
+    constructor(options: unknown) {
+      sdk.options.push(options);
+    }
   }
   return { default: Anthropic };
 });
+
+const CHUNK = 1024;
+// An upload that never ends unless the reader stops; counts how many bytes were actually pulled.
+function endlessBody() {
+  const counter = { pulled: 0 };
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      counter.pulled += CHUNK;
+      controller.enqueue(new TextEncoder().encode("x".repeat(CHUNK)));
+    },
+  });
+  return { stream, counter };
+}
 
 const validOutput = {
   goals: [{ type: "家庭保障", priority: 1, confidence: 0.97, reason: "希望保障家庭收入" }],
@@ -60,11 +82,19 @@ describe("analyzeInsuranceNeeds", () => {
     expect(await analyzeInsuranceNeeds("x", fixed(offList))).toEqual({ ok: false, error: "non_canonical_goal" });
   });
 
-  it("maps provider failures without logging the client's text", async () => {
-    const failing: NeedsAnalysisProvider = { name: "down", analyze: async () => Promise.reject(new Error("timeout")) };
+  it("logs fixed error codes only: no client text, provider messages, model output or parse details", async () => {
+    const failing: NeedsAnalysisProvider = { name: "down", analyze: async () => Promise.reject(new Error("upstream said 機密描述")) };
     expect(await analyzeInsuranceNeeds("機密描述", failing)).toEqual({ ok: false, error: "provider_error" });
-    const logged = vi.mocked(console.error).mock.calls.flat().join(" ");
-    expect(logged).not.toContain("機密描述");
+    // A model that echoes the client's text into an invalid field must not leak it via the parse detail.
+    const echo = { ...validOutput, extracted_context: { ...validOutput.extracted_context, 機密描述: 1 } };
+    expect(await analyzeInsuranceNeeds("機密描述", fixed(echo))).toEqual({ ok: false, error: "malformed" });
+    const offList = { ...validOutput, goals: [{ type: "機密描述", priority: 1, confidence: 1, reason: "機密描述" }] };
+    expect(await analyzeInsuranceNeeds("機密描述", fixed(offList))).toEqual({ ok: false, error: "non_canonical_goal" });
+    expect(vi.mocked(console.error).mock.calls).toEqual([
+      ["needs-analysis error=provider_error"],
+      ["needs-analysis error=malformed"],
+      ["needs-analysis error=non_canonical_goal"],
+    ]);
   });
 });
 
@@ -88,9 +118,106 @@ describe("POST /api/needs-analysis", () => {
     expect(await status(handleNeedsAnalysisRequest(post("{"), ok))).toEqual([400, "bad_request"]);
     expect(await status(handleNeedsAnalysisRequest(post({ text: 1 }), ok))).toEqual([400, "bad_request"]);
     expect(await status(handleNeedsAnalysisRequest(post({ text: "" }), ok))).toEqual([400, "empty_input"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "x".repeat(20000) }), ok))).toEqual([400, "too_long"]);
+    expect(await status(handleNeedsAnalysisRequest(post({ text: "x".repeat(20000) }), ok))).toEqual([413, "payload_too_large"]);
     expect(await status(handleNeedsAnalysisRequest(post({ text: "x" }), null))).toEqual([503, "not_configured"]);
     expect(await status(handleNeedsAnalysisRequest(post({ text: "x" }), fixed({})))).toEqual([502, "malformed"]);
+  });
+});
+
+describe("request body limit", () => {
+  const streamed = (body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) =>
+    new Request("http://localhost/api/needs-analysis", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+      duplex: "half",
+    } as RequestInit);
+
+  it("refuses a declared oversized body without reading it", async () => {
+    const { stream, counter } = endlessBody();
+    const response = await handleNeedsAnalysisRequest(streamed(stream, { "content-length": String(MAX_BODY_BYTES + 1) }), null);
+    expect(response.status).toBe(413);
+    expect(counter.pulled).toBeLessThanOrEqual(CHUNK); // at most the stream's own first prefetch
+  });
+
+  it("stops reading an undeclared stream as soon as it passes the limit", async () => {
+    const { stream, counter } = endlessBody();
+    const response = await handleNeedsAnalysisRequest(streamed(stream), fixed(validOutput));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ status: "error", error: "payload_too_large" });
+    expect(counter.pulled).toBeLessThanOrEqual(MAX_BODY_BYTES + 2 * CHUNK);
+  });
+
+  it("accepts a body exactly at the limit", async () => {
+    const base = JSON.stringify({ text: "想要醫療保障", pad: "" });
+    const body = JSON.stringify({ text: "想要醫療保障", pad: "p".repeat(MAX_BODY_BYTES - new TextEncoder().encode(base).length) });
+    expect(new TextEncoder().encode(body).length).toBe(MAX_BODY_BYTES);
+    expect((await handleNeedsAnalysisRequest(post(body), fixed(validOutput))).status).toBe(200);
+  });
+
+  it("stops the Node reader early for the Vite middleware", async () => {
+    let produced = 0;
+    const endless = Readable.from(
+      (function* () {
+        for (;;) {
+          produced += CHUNK;
+          yield Buffer.alloc(CHUNK, 120);
+        }
+      })(),
+    ) as Readable & { headers?: Record<string, string> };
+    endless.headers = {};
+    expect(await readNodeBody(endless as never)).toBeNull();
+    expect(produced).toBeLessThan(MAX_BODY_BYTES * 4);
+    const declared = Readable.from([]) as Readable & { headers?: Record<string, string> };
+    declared.headers = { "content-length": String(MAX_BODY_BYTES + 1) };
+    expect(await readNodeBody(declared as never)).toBeNull();
+  });
+});
+
+describe("Vite middleware", () => {
+  let server: Server;
+  let port: number;
+  beforeEach(async () => {
+    const middleware = createNeedsAnalysisMiddleware(createStubProvider());
+    server = createServer((req, res) =>
+      middleware(req as never, res, () => {
+        res.statusCode = 404;
+        res.end();
+      }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterEach(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  // Raw HTTP so an oversized chunked upload can be sent without a content-length.
+  const send = (method: string, chunks: string[], headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest({ port, host: "127.0.0.1", method, path: "/api/needs-analysis", headers }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on("error", reject);
+      for (const chunk of chunks) req.write(chunk);
+      req.end();
+    });
+  const json = { "content-type": "application/json" };
+
+  it("serves the shared handler", async () => {
+    const ok = await send("POST", [JSON.stringify({ text: "想補足醫療保障" })], json);
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toMatchObject({ status: "ok", result: { goals: [{ type: "醫療保障" }] } });
+    expect(await send("GET", [])).toEqual({ status: 405, body: JSON.stringify({ status: "error", error: "method_not_allowed" }) });
+  });
+
+  it("answers oversized uploads with JSON 413, declared or chunked", async () => {
+    const big = "x".repeat(MAX_BODY_BYTES + 1);
+    const declared = await send("POST", [big], { ...json, "content-length": String(big.length) });
+    expect(declared).toEqual({ status: 413, body: JSON.stringify({ status: "error", error: "payload_too_large" }) });
+    const chunked = await send("POST", Array.from({ length: 20 }, () => "x".repeat(CHUNK)), { ...json, "transfer-encoding": "chunked" });
+    expect(chunked.status).toBe(413);
   });
 });
 
@@ -134,6 +261,15 @@ describe("providers", () => {
     expect(outcome.result.extracted_context.has_children).toBe(true);
   });
 
+  it("fits the SDK timeout and retries inside the Vercel function budget", () => {
+    createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" });
+    expect(sdk.options.at(-1)).toMatchObject({ timeout: ANTHROPIC_TIMEOUT_MS, maxRetries: ANTHROPIC_MAX_RETRIES });
+    const vercel = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8"));
+    const budgetMs = vercel.functions["api/needs-analysis.ts"].maxDuration * 1000;
+    const worstCaseMs = ANTHROPIC_TIMEOUT_MS * (ANTHROPIC_MAX_RETRIES + 1);
+    expect(worstCaseMs + 5_000).toBeLessThanOrEqual(budgetMs); // leave time to validate and respond
+  });
+
   it("sends a schema-constrained request to Anthropic and validates the reply", async () => {
     create.mockResolvedValue({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(validOutput) }] });
     const provider = createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" })!;
@@ -146,11 +282,15 @@ describe("providers", () => {
       output_config: { format: { type: "json_schema", schema: NEEDS_ANALYSIS_JSON_SCHEMA } },
       messages: [{ role: "user", content: buildUserMessage("我剛有小朋友") }],
     });
+    // Only the configured model: no fallback chain and no beta headers.
+    expect(params).not.toHaveProperty("fallbacks");
+    expect(params).not.toHaveProperty("betas");
   });
 
   it("treats refusals, truncation and API errors as provider errors, and bad JSON as malformed", async () => {
     const provider = createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" })!;
-    create.mockResolvedValueOnce({ stop_reason: "refusal", content: [] });
+    // Even a refusal that carries valid-looking JSON is not used.
+    create.mockResolvedValueOnce({ stop_reason: "refusal", content: [{ type: "text", text: JSON.stringify(validOutput) }] });
     expect(await analyzeInsuranceNeeds("x", provider)).toEqual({ ok: false, error: "provider_error" });
     create.mockResolvedValueOnce({ stop_reason: "max_tokens", content: [{ type: "text", text: "{" }] });
     expect(await analyzeInsuranceNeeds("x", provider)).toEqual({ ok: false, error: "provider_error" });

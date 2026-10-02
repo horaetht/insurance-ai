@@ -56,7 +56,7 @@ npm run ui:check   # 建置後執行：檢查電腦／iPad 版面、44×44px 點
 
 目標區可輸入文字描述，由伺服器端 `POST /api/needs-analysis`（`api/needs-analysis.ts`，邏輯在 `web/server/`）整理成預設目標、識別資料及需補問事項。瀏覽器不會直接連接 AI 供應商；模型輸出在伺服器及瀏覽器都會按 `web/src/domain/needsAnalysis.ts` 的格式驗證，不符合即拒絕。結果須經理在覆核畫面確認才會寫入目標；年齡等表格欄位只在逐項剔選「更新」後才會更改，有衝突時只會提示。
 
-設定見 `web/.env.example`：`AI_PROVIDER` 留空即關閉（API 回應 503，表單提示改用手動選擇）；`openai` 需 `OPENAI_API_KEY`（Responses API，`store: false`，預設模型 `gpt-6.1-sol`）；`anthropic` 需 `ANTHROPIC_API_KEY`（預設 `claude-opus-5-5`）；兩者均可用 `AI_MODEL` 指定模型；`stub` 為本地關鍵字示範，並非 AI。這些變數只在伺服器讀取，不可加 `VITE_` 前綴。啟用 `openai` 或 `anthropic` 前須先經團隊確認供應商資料政策（見 #6）；測試及 `ui:check` 只使用 stub／mock，不會呼叫模型。部署步驟見 [DEPLOYMENT.md](docs/DEPLOYMENT.md#ai-分析需求供應商設定)。
+設定見 `web/.env.example`：`AI_PROVIDER` 留空即關閉（API 回應 503，表單提示改用手動選擇）。計劃使用 **Azure OpenAI**（`azure_openai`），需要伺服器端 `AZURE_OPENAI_API_KEY`、`AZURE_OPENAI_ENDPOINT`（資源端點，自動使用 v1 API）及 `AZURE_OPENAI_DEPLOYMENT`（deployment name），可選 `AZURE_OPENAI_REASONING_EFFORT`；Responses API，`store: false`。直接 OpenAI（`openai`）、Anthropic（`anthropic`）保留但預設關閉；`stub` 為本地關鍵字示範，並非 AI。這些變數只在伺服器讀取，不可加 `VITE_` 前綴。啟用任何真實供應商前須先經團隊確認資料政策（見 #6）；測試及 `ui:check` 只使用 stub／mock，不會呼叫模型。部署步驟、地區及部署類型的考慮見 [DEPLOYMENT.md](docs/DEPLOYMENT.md#ai-分析需求供應商設定)。
 
 ## 開發原則
 

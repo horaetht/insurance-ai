@@ -13,7 +13,7 @@
 
 ## AI 需求整理（已實作的最小部分）
 
-文字描述 → `POST /api/needs-analysis` → 供應商介面 `NeedsAnalysisProvider`（OpenAI、Anthropic 或本地 stub，以 `AI_PROVIDER` 選擇）→ 伺服器驗證／正規化 → 經理覆核 → 確認後合併到客戶目標。AI 只把描述對應到預設目標並列出未知事項；不篩選資格、不排序產品、不產生分數。日後的流程是：表格資料＋已確認的 AI 意圖 → 正規化客戶資料 → 資格篩選 → 需要／產品配對 → 決定性評分 → AI 解說；AI 不作產品決定。
+文字描述 → `POST /api/needs-analysis` → 供應商介面 `NeedsAnalysisProvider`（計劃使用 Azure OpenAI；亦支援直接 OpenAI、Anthropic 或本地 stub，以 `AI_PROVIDER` 選擇，預設關閉）→ 伺服器驗證／正規化 → 經理覆核 → 確認後合併到客戶目標。AI 只把描述對應到預設目標並列出未知事項；不篩選資格、不排序產品、不產生分數。日後的流程是：表格資料＋已確認的 AI 意圖 → 正規化客戶資料 → 資格篩選 → 需要／產品配對 → 決定性評分 → AI 解說；AI 不作產品決定。
 
 目前沒有登入、速率限制或審計紀錄；端點只受部署層的存取保護。
 

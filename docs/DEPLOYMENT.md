@@ -32,28 +32,48 @@
 
 ## AI 分析需求供應商設定
 
-預設不設任何變數，`/api/needs-analysis` 回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。
+預設不設任何變數，`/api/needs-analysis` 回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
 
-| 變數 | 值 | 說明 |
+計劃供應商為 **Azure OpenAI**（`AI_PROVIDER=azure_openai`）。直接 OpenAI（`openai`）、Anthropic（`anthropic`）及本地示範（`stub`）保留，但只在明確選擇時啟用。
+
+### Azure OpenAI 變數
+
+| 變數 | 必需 | 值 |
 |---|---|---|
-| `AI_PROVIDER` | `openai`（或 `anthropic`、`stub`） | 不設或其他值即關閉 |
-| `OPENAI_API_KEY` | 團隊 OpenAI 帳戶的 project API key | 只供伺服器讀取，在 Vercel 設為 Sensitive；不可加 `VITE_` 前綴，不可放入 repo |
-| `AI_MODEL` | 可選，預設 `gpt-6.1-sol` | 須為該帳戶可用、支援 Structured Outputs（`json_schema`）及 reasoning effort `low` 的模型，例如 `gpt-6-astra`、`gpt-6.1-sol`、`gpt-6-luna` |
-| `ANTHROPIC_API_KEY` | 只在 `AI_PROVIDER=anthropic` 時需要 | 同上，伺服器端 |
+| `AI_PROVIDER` | 是 | `azure_openai` |
+| `AZURE_OPENAI_API_KEY` | 是 | Azure portal → 資源 → Keys and Endpoint 的 key |
+| `AZURE_OPENAI_ENDPOINT` | 是 | 資源端點，例如 `https://<resource>.openai.azure.com/`（亦接受 `.services.ai.azure.com`）。程式自動加上 `/openai/v1/`；其他主機、`http`、查詢字串或其他路徑一律拒絕 |
+| `AZURE_OPENAI_DEPLOYMENT` | 是 | 部署模型時自訂的 deployment name（不是模型名稱）；只可用英文字母、數字、`-`、`_`、`.` |
+| `AZURE_OPENAI_REASONING_EFFORT` | 否 | `none`／`minimal`／`low`／`medium`／`high`／`omit`，預設 `low`。部署的是非推理模型（如 `gpt-4.1`）時設為 `omit` |
 
-OpenAI 調用方式：Responses API，`text.format` 為 strict `json_schema`，`reasoning.effort: "low"`，`max_output_tokens: 4000`，`store: false`（API 預設會保存回應至少 30 日；此設定要求不保存，實際保留仍受 OpenAI 帳戶的資料控制及其政策約束）。SDK timeout 20 秒、不重試，在 `vercel.json` 的函數上限 30 秒之內。refusal、`incomplete`（例如 `max_output_tokens`、`content_filter`）、`failed` 及 API 錯誤都回應 502 `provider_error`；格式不符或目標不在選項內會被拒絕。日誌只記錄固定錯誤代碼。
+`AI_MODEL` 與 `OPENAI_API_KEY` 不用於 Azure。任何一項缺少或無效時功能保持關閉，日誌只記錄 `needs-analysis config_error=azure_openai`，不會記錄設定值。
 
-建議在 OpenAI 帳戶為此工具建立獨立 project 及 key，設定用量上限，並只授權需要的模型。
+調用方式（根據 Microsoft Learn「Azure OpenAI v1 API」及「Structured outputs」文件，查核日期 2026-10-01）：官方 `openai` npm 套件的 `OpenAI` client，`baseURL` 為 `https://<resource>.openai.azure.com/openai/v1/`，以 API key 驗證，不需 `api-version`；Responses API，`model` 為 deployment name，`text.format` 為 strict `json_schema`，`max_output_tokens: 4000`，`store: false`（Azure 預設保存回應 30 日）。SDK timeout 20 秒、不重試，在 `vercel.json` 的函數上限 30 秒之內。refusal、`incomplete`（包括 `content_filter`、`max_output_tokens`）、`failed` 及 API 錯誤都回應 502 `provider_error`；格式不符或目標不在選項內會被拒絕。日誌只記錄固定錯誤代碼。
+
+### Azure 資源與部署（香港使用）
+
+- 地區：Microsoft 文件列出的 Responses API 支援地區**不包括 East Asia（香港）**；亞洲可選例如 `southeastasia`、`japaneast`、`koreacentral`。各模型在各地區的供應以 Microsoft「Foundry Models sold by Azure」頁為準。
+- 部署類型決定推理資料在哪裏處理：Global 可在任何 Azure 地區處理；Data Zone（APAC）限於亞太資料區；Standard（地區）限於所選 Azure geography。靜態儲存的資料留在資源所在 geography。按 #6 的資料政策選擇，並記錄所選地區及類型。
+- 模型須支援 Responses API 及 structured outputs（見 Microsoft「Structured outputs」頁的支援模型清單）。推理模型（如 gpt-5 系列）可用預設 `low`；非推理模型（如 gpt-4.1）設 `AZURE_OPENAI_REASONING_EFFORT=omit`。
+- 建議為此工具使用獨立資源或部署、設定配額，並定期輪換 key。Entra ID（managed identity）驗證在 Vercel 上不適用，因此使用 API key。
 
 ### 啟用步驟（Preview 先行）
 
 1. 確認 #6 已批准資料政策，且使用者授權在哪個環境啟用。
-2. Vercel → Settings → Environment Variables：新增 `AI_PROVIDER=openai`、`OPENAI_API_KEY`（Sensitive）及需要時 `AI_MODEL`，環境只選 Preview（可限定分支）。不要勾選 Production。
+2. Vercel → Settings → Environment Variables：新增上表變數，環境只選 Preview（可限定分支），key 設為 Sensitive。不要勾選 Production。
 3. 重新部署該 Preview（環境變數只在新部署生效）。
-4. 用 `vercel curl /api/needs-analysis --deployment <preview URL>` 以虛構文字測試：GET 應為 JSON 405；POST 應為 JSON 200 並通過格式驗證；17 KB 請求應為 JSON 413；`vercel logs` 不應有例外或請求內容。
+4. 用 `vercel curl /api/needs-analysis --deployment <preview URL>` 以虛構文字測試：GET 應為 JSON 405；POST 應為 JSON 200 並通過格式驗證；17 KB 請求應為 JSON 413；`vercel logs` 不應有例外、設定值或請求內容。
 5. 停用時刪除變數並重新部署；確認回應回到 JSON 503。
 
 Production 啟用需另行確認，步驟相同但環境選 Production。
+
+### 其他供應商（預設關閉）
+
+| `AI_PROVIDER` | 需要的變數 | 備註 |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY`；可選 `AI_MODEL`（預設 `gpt-6.1-sol`） | 直接 OpenAI API，base URL 固定為 `https://api.openai.com/v1`（不讀 `OPENAI_BASE_URL`），`store: false` |
+| `anthropic` | `ANTHROPIC_API_KEY`；可選 `AI_MODEL`（預設 `claude-opus-5-5`） | |
+| `stub` | 無 | 本地關鍵字示範，並非 AI，不可用於試用 |
 
 ## 本地與 CI 驗證
 

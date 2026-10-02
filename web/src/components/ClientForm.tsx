@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Client, Coverage } from "../domain/client";
 import { GOAL_OPTIONS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
 import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
+import { NeedsAnalysisPanel } from "./NeedsAnalysisPanel";
 
 interface Props {
   client: Client;
@@ -63,6 +64,7 @@ export function ClientForm({ client, onChange }: Props) {
         <h2>目標與風險</h2>
         <div className="stack">
           <GoalsEditor goals={client.goals} onChange={(goals) => onChange({ goals })} />
+          <NeedsAnalysisPanel client={client} onChange={onChange} />
           <div className="grid">
             <NumberInput
               label="幾年後需要用錢"

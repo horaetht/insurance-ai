@@ -2,6 +2,7 @@
   "case_id": "synthetic-005",
   "synthetic": true,
   "scenarios": ["short_term_liquidity"],
+  "sex": null,
   "age": 29,
   "residence": "HK",
   "occupation_summary": "虛構案例：資訊科技工程師，計劃兩年內買樓",
@@ -12,6 +13,7 @@
   "total_debt": 0,
   "liquid_assets": 400000,
   "annual_premium_budget": 12000,
+  "existing_coverage_status": "some",
   "existing_coverage": [
     {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
   ],
@@ -49,3 +51,4 @@
     ]
   }
 }
+

@@ -6,6 +6,7 @@ import {
   GOAL_OPTIONS,
   addGoal,
   clientTopics,
+  coverageLabel,
   emergencyMonths,
   formatMoney,
   isModified,
@@ -52,6 +53,7 @@ describe("unknown handling", () => {
     expect(needsFlags(client).map((f) => f.text)).toContain("現有保障未確認，不能視為沒有保障。");
 
     client.existing_coverage = [];
+    client.existing_coverage_status = "none";
     expect(missingFields(client)).not.toContain("現有保障");
     expect(needsFlags(client).map((f) => f.text)).toContain("客戶已確認目前沒有任何保障。");
   });
@@ -124,7 +126,7 @@ describe("client-facing wording", () => {
     const topics = clientTopics(byId("synthetic-009"));
     expect(topics).toContain("您現有的保險，包括公司提供的保障");
     expect(topics).toContain("您每月大約的收入");
-    expect(clientTopics(byId("synthetic-010"))).toEqual([]);
+    expect(clientTopics(byId("synthetic-010"))).toEqual(["您的性別（按投保文件所需資料確認）"]);
   });
 });
 
@@ -141,5 +143,42 @@ describe("goals", () => {
 
   it("keeps existing non-canonical goals when adding", () => {
     expect(addGoal(["置業首期"], "醫療保障")).toEqual(["置業首期", "醫療保障"]);
+  });
+});
+
+
+
+describe("coverage state and sex", () => {
+  it("does not equate known coverage without details to none", () => {
+    const client = byId("synthetic-001");
+    client.existing_coverage_status = "some";
+    client.existing_coverage = [];
+    expect(coverageLabel(client)).toBe("有保障，詳情待補");
+    expect(missingFields(client)).toContain("現有保障詳情");
+    expect(needsFlags(client).map((f) => f.id)).toContain("coverage_details_missing");
+    expect(needsFlags(client).map((f) => f.id)).not.toContain("coverage_none");
+    expect(clientTopics(client)).toContain("您已有保障的類型及來源");
+  });
+
+  it("shows recorded coverage types and distinguishes all states", () => {
+    const client = byId("synthetic-001");
+    expect(coverageLabel(client)).toBe("待確認");
+    client.existing_coverage_status = "none";
+    client.existing_coverage = [];
+    expect(coverageLabel(client)).toBe("確認沒有保障");
+    client.existing_coverage_status = "some";
+    client.existing_coverage = [{ coverage_type: "虛構醫療保障", source: "personal", sum_assured: null, currency: "HKD" }];
+    expect(coverageLabel(client)).toBe("虛構醫療保障");
+    expect(missingFields(client)).not.toContain("現有保障詳情");
+  });
+
+  it("keeps fixture sex unknown and detects a manual edit", () => {
+    for (const client of cases) expect(client.sex).toBeNull();
+    const client = byId("synthetic-001");
+    expect(missingFields(client)).toContain("性別");
+    const edited = { ...client, sex: "female" as const };
+    expect(missingFields(edited)).not.toContain("性別");
+    expect(isModified(client, edited)).toBe(true);
+    expect(monthlyBudget(edited)).toBe(monthlyBudget(client));
   });
 });

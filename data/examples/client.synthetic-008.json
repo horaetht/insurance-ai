@@ -2,6 +2,7 @@
   "case_id": "synthetic-008",
   "synthetic": true,
   "scenarios": ["low_risk", "non_guaranteed_sensitive"],
+  "sex": null,
   "age": 41,
   "residence": "HK",
   "occupation_summary": "虛構案例：公務員，表示不接受回報不確定",
@@ -12,6 +13,7 @@
   "total_debt": 1200000,
   "liquid_assets": 500000,
   "annual_premium_budget": 36000,
+  "existing_coverage_status": "some",
   "existing_coverage": [
     {"coverage_type": "個人人壽", "source": "personal", "sum_assured": 2000000, "currency": "HKD"},
     {"coverage_type": "公務員醫療福利", "source": "employer", "sum_assured": null, "currency": "HKD"}
@@ -50,3 +52,4 @@
     ]
   }
 }
+

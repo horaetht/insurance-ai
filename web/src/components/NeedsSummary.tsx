@@ -1,5 +1,5 @@
 import type { Client } from "../domain/client";
-import { emergencyMonths, formatMoney, missingFields, monthlyBudget, monthlySurplus, needsFlags } from "../domain/client";
+import { SEX_LABELS, coverageLabel, emergencyMonths, formatMoney, missingFields, monthlyBudget, monthlySurplus, needsFlags } from "../domain/client";
 import { DraftBadge, StaleNotice } from "./DraftBadge";
 
 export function NeedsSummary({ client, stale, invalidFields }: { client: Client; stale: boolean; invalidFields: string[] }) {
@@ -12,6 +12,7 @@ export function NeedsSummary({ client, stale, invalidFields }: { client: Client;
     <div className="stack">
       <section className="card">
         <h2>收支概況</h2>
+        <p className="card-note">性別：{client.sex === null ? "未知" : SEX_LABELS[client.sex]}・現有保障：{coverageLabel(client)}</p>
         <p className="card-note">只根據客戶提供的數字計算，未知項目不會當作 0。</p>
         {invalidFields.length > 0 && (
           <p className="field-error" role="alert">
@@ -112,3 +113,4 @@ function Metric({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+

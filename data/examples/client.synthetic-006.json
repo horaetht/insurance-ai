@@ -2,6 +2,7 @@
   "case_id": "synthetic-006",
   "synthetic": true,
   "scenarios": ["family_responsibility"],
+  "sex": null,
   "age": 35,
   "residence": "HK",
   "occupation_summary": "虛構案例：家庭唯一經濟支柱，從事物流管理",
@@ -12,6 +13,7 @@
   "total_debt": 2500000,
   "liquid_assets": 150000,
   "annual_premium_budget": 30000,
+  "existing_coverage_status": "some",
   "existing_coverage": [
     {"coverage_type": "團體人壽", "source": "employer", "sum_assured": null, "currency": "HKD"},
     {"coverage_type": "團體住院醫療", "source": "employer", "sum_assured": null, "currency": "HKD"}
@@ -52,3 +54,4 @@
     ]
   }
 }
+

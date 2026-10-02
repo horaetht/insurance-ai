@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Client, Coverage } from "../domain/client";
-import { GOAL_OPTIONS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
+import { GOAL_OPTIONS, SEX_LABELS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
 import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
 import { NeedsAnalysisPanel } from "./NeedsAnalysisPanel";
 
@@ -19,6 +19,13 @@ export function ClientForm({ client, onChange }: Props) {
         <h2>基本情況</h2>
         <div className="grid">
           <NumberInput label="年齡" unit="歲" value={client.age} onChange={(age) => onChange({ age })} />
+          <Choice
+            label="性別"
+            value={client.sex}
+            options={Object.entries(SEX_LABELS).map(([value, label]) => ({ value: value as Exclude<Client["sex"], null>, label }))}
+            hint="按投保文件所需資料確認；未了解時保留未知。"
+            onChange={(sex) => onChange({ sex })}
+          />
           <NumberInput label="受養人數目" unit="人" value={client.dependents} onChange={(dependents) => onChange({ dependents })} />
           <TextInput label="居住地" value={client.residence} onChange={(residence) => onChange({ residence })} />
           <TextInput
@@ -109,35 +116,37 @@ export function ClientForm({ client, onChange }: Props) {
 
 function CoverageEditor({ client, onChange }: Props) {
   const coverage = client.existing_coverage;
-  const state = coverage === null ? "unknown" : coverage.length === 0 ? "none" : "some";
+  const state = client.existing_coverage_status;
   const [draft, setDraft] = useState<{ type: string; source: Coverage["source"] }>({ type: "", source: "personal" });
 
   const add = () => {
     if (!draft.type.trim()) return;
     const item: Coverage = { coverage_type: draft.type.trim(), source: draft.source, sum_assured: null, currency: client.currency };
-    onChange({ existing_coverage: [...(coverage ?? []), item] });
+    onChange({ existing_coverage_status: "some", existing_coverage: [...(coverage ?? []), item] });
     setDraft({ type: "", source: draft.source });
   };
 
   return (
     <div className="stack-sm">
       <div className="segmented" role="radiogroup" aria-label="現有保障狀態">
-        <button type="button" role="radio" aria-checked={state === "unknown"} onClick={() => onChange({ existing_coverage: null })}>
+        <button type="button" role="radio" aria-checked={state === "unknown"} onClick={() => onChange({ existing_coverage_status: "unknown", existing_coverage: null })}>
           未確認
         </button>
-        <button type="button" role="radio" aria-checked={state === "none"} onClick={() => onChange({ existing_coverage: [] })}>
+        <button type="button" role="radio" aria-checked={state === "none"} onClick={() => onChange({ existing_coverage_status: "none", existing_coverage: [] })}>
           確認沒有保障
         </button>
         <button
           type="button"
           role="radio"
           aria-checked={state === "some"}
-          onClick={() => state !== "some" && onChange({ existing_coverage: [] })}
+          onClick={() => state !== "some" && onChange({ existing_coverage_status: "some", existing_coverage: [] })}
         >
           有保障
         </button>
       </div>
       <p className="field-hint">「未確認」與「確認沒有保障」不同；未確認時需要補問。</p>
+
+      {state === "some" && !coverage?.length && <p className="field-hint">已記錄有保障；請補充保障類型及來源。</p>}
 
       {coverage && coverage.length > 0 && (
         <ul className="coverage-list">
@@ -162,7 +171,7 @@ function CoverageEditor({ client, onChange }: Props) {
         </ul>
       )}
 
-      {coverage !== null && (
+      {state === "some" && (
         <div className="inline-add">
           <input
             type="text"
@@ -239,3 +248,4 @@ function GoalsEditor({ goals, onChange }: { goals: string[]; onChange: (goals: s
     </div>
   );
 }
+

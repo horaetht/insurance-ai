@@ -2,6 +2,7 @@
   "case_id": "synthetic-009",
   "synthetic": true,
   "scenarios": ["insufficient_data"],
+  "sex": null,
   "age": null,
   "residence": "HK",
   "occupation_summary": null,
@@ -12,6 +13,7 @@
   "total_debt": null,
   "liquid_assets": null,
   "annual_premium_budget": null,
+  "existing_coverage_status": "unknown",
   "existing_coverage": null,
   "goals": ["想了解有甚麼保險適合自己"],
   "years_until_funds_needed": null,
@@ -42,3 +44,4 @@
     ]
   }
 }
+

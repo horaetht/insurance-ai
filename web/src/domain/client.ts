@@ -30,6 +30,7 @@ export interface Client {
   synthetic: true;
   scenarios: string[];
   age: number | null;
+  sex: "male" | "female" | null;
   residence: string | null;
   occupation_summary: string | null;
   dependents: number | null;
@@ -39,6 +40,7 @@ export interface Client {
   total_debt: number | null;
   liquid_assets: number | null;
   annual_premium_budget: number | null;
+  existing_coverage_status: "unknown" | "none" | "some";
   existing_coverage: Coverage[] | null;
   goals: string[];
   years_until_funds_needed: number | null;
@@ -94,6 +96,16 @@ export const LEVEL_LABELS: Record<Exclude<Level, null>, string> = { low: "低", 
 
 export const SMOKING_LABELS: Record<string, string> = { non_smoker: "不吸煙", smoker: "吸煙" };
 
+export const SEX_LABELS = { male: "男", female: "女" } as const;
+
+export function coverageLabel(client: Client): string {
+  if (client.existing_coverage_status === "unknown") return "待確認";
+  if (client.existing_coverage_status === "none") return "確認沒有保障";
+  return client.existing_coverage?.length
+    ? client.existing_coverage.map((c) => c.coverage_type).join("、")
+    : "有保障，詳情待補";
+}
+
 export const SOURCE_LABELS: Record<Coverage["source"], string> = { personal: "個人", employer: "僱主" };
 
 export const DRAFT_LABEL = "草稿，待經理覆核";
@@ -101,6 +113,7 @@ export const DRAFT_LABEL = "草稿，待經理覆核";
 // Fields that must be known before a needs summary is meaningful; label is the follow-up wording.
 export const REQUIRED_FIELDS: { key: keyof Client; label: string }[] = [
   { key: "age", label: "年齡" },
+  { key: "sex", label: "性別" },
   { key: "occupation_summary", label: "職業概況" },
   { key: "dependents", label: "受養人數目" },
   { key: "monthly_income", label: "每月收入" },
@@ -116,6 +129,7 @@ export const REQUIRED_FIELDS: { key: keyof Client; label: string }[] = [
 
 export function missingFields(client: Client): string[] {
   const missing = REQUIRED_FIELDS.filter(({ key }) => client[key] === null).map(({ label }) => label);
+  if (client.existing_coverage_status === "some" && client.existing_coverage?.length === 0) missing.push("現有保障詳情");
   if (client.goals.length === 0) missing.push("保障或財務目標");
   return missing;
 }
@@ -146,19 +160,26 @@ export interface Flag {
 // Each rule carries separate advisor and client wording so the client view never shows internal notes.
 export function needsFlags(client: Client): Flag[] {
   const flags: Flag[] = [];
-  if (client.existing_coverage === null) {
+  if (client.existing_coverage_status === "unknown") {
     flags.push({
       id: "coverage_unknown",
       tone: "warn",
       text: "現有保障未確認，不能視為沒有保障。",
       clientText: "我們會先了解您現有的保障，避免重複投保。",
     });
-  } else if (client.existing_coverage.length === 0) {
+  } else if (client.existing_coverage_status === "none") {
     flags.push({
       id: "coverage_none",
       tone: "info",
       text: "客戶已確認目前沒有任何保障。",
       clientText: "您表示目前沒有任何保險保障。",
+    });
+  } else if (!client.existing_coverage?.length) {
+    flags.push({
+      id: "coverage_details_missing",
+      tone: "warn",
+      text: "客戶表示已有保障，保障類型及來源尚待補充。",
+      clientText: "您表示已有保險保障，我們會再了解保障的內容。",
     });
   } else if (client.existing_coverage.some((c) => c.source === "employer")) {
     flags.push({
@@ -224,6 +245,7 @@ export function needsFlags(client: Client): Flag[] {
 // Plain-language topics for missing fields, used only on the client presentation screen.
 const CLIENT_TOPICS: Partial<Record<keyof Client, string>> = {
   age: "您的年齡",
+  sex: "您的性別（按投保文件所需資料確認）",
   occupation_summary: "您的工作情況",
   dependents: "有沒有需要您照顧或供養的家人",
   monthly_income: "您每月大約的收入",
@@ -240,6 +262,7 @@ export function clientTopics(client: Client): string[] {
   const topics = REQUIRED_FIELDS.filter(({ key }) => client[key] === null && CLIENT_TOPICS[key]).map(
     ({ key }) => CLIENT_TOPICS[key]!,
   );
+  if (client.existing_coverage_status === "some" && !client.existing_coverage?.length) topics.push("您已有保障的類型及來源");
   if (client.goals.length === 0) topics.unshift("您最希望先處理的保障或財務目標");
   return topics;
 }
@@ -264,3 +287,4 @@ export function formatValue(value: string | number | null, suffix = ""): string 
 export function formatLevel(value: Level): string {
   return value === null ? "未知" : LEVEL_LABELS[value];
 }
+

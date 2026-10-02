@@ -55,7 +55,34 @@ class ContractTests(unittest.TestCase):
         validate_client(self.client)
         self.assertIsNone(self.client["existing_coverage"])
         self.client["existing_coverage"] = []
+        self.client["existing_coverage_status"] = "none"
         validate_client(self.client)
+
+    def test_sex_enum_and_required_fields(self):
+        for sex in [None, "male", "female"]:
+            self.client["sex"] = sex
+            validate_client(self.client)
+        self.client["sex"] = "guessed"
+        with self.assertRaisesRegex(ValueError, "sex"):
+            validate_client(self.client)
+        del self.client["sex"]
+        with self.assertRaisesRegex(ValueError, "Missing fields"):
+            validate_client(self.client)
+
+    def test_coverage_state_consistency(self):
+        for status, coverage in [("unknown", None), ("none", []), ("some", [])]:
+            self.client.update(existing_coverage_status=status, existing_coverage=coverage)
+            validate_client(self.client)
+        for status, coverage in [("unknown", []), ("none", None), ("some", None),
+                                 ("none", [{"coverage_type": "虛構醫療", "source": "personal",
+                                            "sum_assured": None, "currency": "HKD"}]),
+                                 ("other", [])]:
+            self.client.update(existing_coverage_status=status, existing_coverage=coverage)
+            with self.assertRaisesRegex(ValueError, "Coverage status|existing_coverage_status"):
+                validate_client(self.client)
+        del self.client["existing_coverage_status"]
+        with self.assertRaisesRegex(ValueError, "Missing fields"):
+            validate_client(self.client)
 
     def test_real_client_marker_rejected(self):
         self.client["synthetic"] = False
@@ -123,3 +150,4 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

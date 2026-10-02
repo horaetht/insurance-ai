@@ -2,6 +2,7 @@
   "case_id": "synthetic-010",
   "synthetic": true,
   "scenarios": ["no_suitable_candidate", "low_budget", "retirement"],
+  "sex": null,
   "age": 68,
   "residence": "HK",
   "occupation_summary": "虛構案例：已退休，靠積蓄和子女家用生活",
@@ -12,6 +13,7 @@
   "total_debt": 0,
   "liquid_assets": 300000,
   "annual_premium_budget": 5000,
+  "existing_coverage_status": "none",
   "existing_coverage": [],
   "goals": ["新增人壽保障留給子女"],
   "years_until_funds_needed": null,
@@ -44,3 +46,4 @@
     ]
   }
 }
+

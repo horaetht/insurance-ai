@@ -20,7 +20,9 @@
 
 ## Client（目前只允許虛構案例）
 
-使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`existing_coverage=null` 表示未確認；`[]` 才表示確認沒有保障。`health_summary=null` 表示未收集，不能當成健康或可承保。`existing_coverage` 每項需有 `coverage_type`、`source`（personal / employer）、`sum_assured` 及 `currency`；保額未知填 null。
+使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`sex` 為 male（男）、female（女）或 null（未知），只手動記錄，不推斷、不用於生成保費或核保結論。按正式投保文件所需資料確認，不能直接以稱謂或外觀代填。
+
+`existing_coverage_status` 明確記錄 unknown（未確認）、none（確認沒有保障）或 some（有保障）。unknown 必須配合 `existing_coverage=null`；none 必須配合 `[]`；some 必須配合清單，可暫為 `[]`，這時表示「有保障、詳情待補」，不可當成沒有保障。移除最後一項只清空明細，仍保留 some；需要經理另行選擇狀態。切換至 unknown 或 none 會清除明細。所有摘要及展示必須同時讀取狀態及明細。`health_summary=null` 表示未收集，不能當成健康或可承保。`existing_coverage` 每項需有 `coverage_type`、`source`（personal / employer）、`sum_assured` 及 `currency`；保額未知填 null。
 
 `scenarios` 標記案例用來測試的情境，只可使用 `scripts/validate_data.py` 列出的標籤。`draft_analysis` 只可包含 status、label、reviewed_by、reviewed_at、follow_up_questions、needs_priority、candidate_directions、not_suitable_directions 及 open_items。status=draft 時 label 必須是「草稿，待經理覆核」且不可填核對人；manager_reviewed 必須填核對人與日期。候選方向只寫產品類別和理由，不可寫保費、回報或百分比。
 
@@ -33,3 +35,4 @@
 ## 目前驗證範圍
 
 `scripts/validate_data.py` 檢查範本必要欄位、ID 唯一性、來源關係、頁碼定位、審核狀態、未知值與虛構個案標記，以及至少 10 個案例、情境覆蓋和草稿分析格式。尚不是正式 schema 驗證、完整適合性評估、PII 掃描或產品內容審核。
+

@@ -14,7 +14,7 @@
 | Build Command | npm --prefix web run build |
 | Output Directory | web/dist |
 | Node.js | 24.x |
-| Environment Variables | 此原型不需要 |
+| Environment Variables | 預設不需要。AI 分析需求要另設 `AI_PROVIDER`、`ANTHROPIC_API_KEY`（伺服器端，不可用 `VITE_` 前綴）；啟用前須確認供應商資料政策 |
 
 根目錄的 vercel.json 固定建置命令。web/src 會讀取 data/examples，因此整個 repo 必須可供建置使用。公開輸出僅為 web/dist。10 個虛構案例會打包到瀏覽器 JS；未來不能把真實客戶資料放進 fixtures。
 

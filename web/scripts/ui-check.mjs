@@ -1,8 +1,9 @@
 // Run `npm run build` first. Starts the dev server (fresh dependency cache) and checks the app
 // renders without console or page errors, then serves dist/ in Chromium and checks, on desktop
 // and iPad sizes: no horizontal overflow, a real 44×44px hit area for every visible control,
-// regression flows for stale drafts, number input, blocked presentation and client wording;
-// then saves screenshots for PR review.
+// regression flows for stale drafts, number input, blocked presentation, goals, AI needs review
+// and client wording; then saves screenshots for PR review. AI responses are stubbed with
+// page.route, so no model or provider is ever called.
 // Only synthetic fixtures are rendered. Exits non-zero on any failure.
 import { readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +22,7 @@ const cases = readdirSync(examplesDir)
 const DRAFT = "草稿，待經理覆核";
 const STALE = "基於原始案例，未隨修改更新";
 const MIN_HIT = 44;
+const AI_PATH = "/api/needs-analysis";
 
 const viewports = {
   desktop: { width: 1440, height: 900, hasTouch: false },
@@ -46,8 +48,10 @@ async function open(browser, viewport, caseId, base = url) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
-  page.on("console", (m) => ["error", "warning"].includes(m.type()) && failures.push(`${viewport}: console ${m.type()} ${m.text()}`));
-  page.on("response", (r) => r.status() >= 400 && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
+  // Error replies from the stubbed AI endpoint are deliberate; everything else must succeed.
+  const expected = (u) => u.includes(AI_PATH);
+  page.on("console", (m) => ["error", "warning"].includes(m.type()) && !expected(m.location().url) && failures.push(`${viewport}: console ${m.type()} ${m.text()}`));
+  page.on("response", (r) => r.status() >= 400 && !expected(r.url()) && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
   await page.goto(base, { waitUntil: "networkidle" });
   if (caseId) await page.selectOption(".case-select select", caseId);
   return page;
@@ -243,6 +247,189 @@ async function regressions(browser) {
     await page.getByRole("button", { name: /明白/ }).click();
     const shown = await page.locator(".presentation").innerText();
     check(shown.includes("危疾保障") && shown.includes("子女教育") && !shown.includes("置業首期"), `${viewport}: presentation goals not updated`);
+    await page.close();
+  }
+
+  // 6. AI needs analysis is a proposal: nothing changes before 確認套用, cancel changes nothing,
+  //    duplicates and legacy goals are safe, structured fields change only when ticked, and every
+  //    failure leaves the client as it was. Keyboard-only confirm; iPad and phone layouts.
+  for (const viewport of ["ipad-portrait", "phone"]) {
+    const page = await open(browser, viewport, "synthetic-005"); // goals 置業首期 (legacy), 醫療保障; age 29; dependents 0
+    const replies = [];
+    let calls = 0;
+    await page.route(`**${AI_PATH}`, async (route) => {
+      calls += 1;
+      const next = replies.shift();
+      await (next ? next(route) : route.fulfill({ status: 500, json: { status: "error", error: "provider_error" } }));
+    });
+    const reply = (status, json, delay = 0) =>
+      replies.push(async (route) => {
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        await route.fulfill({ status, json });
+      });
+    const ok = (result, delay) => reply(200, { status: "ok", result }, delay);
+    const context = { age: 30, dependents: null, has_children: true, years_until_funds_needed: null, risk_tolerance: null };
+    const needs = { income_protection: true, debt_protection: null, medical_protection: true, critical_illness: true };
+    const aiResult = {
+      goals: [
+        { type: "家庭保障", priority: 1, confidence: 0.97, reason: "希望發生意外時家人仍然有收入" },
+        { type: "醫療保障", priority: 2, confidence: 0.9, reason: "希望補足醫療保障" },
+        { type: "危疾保障", priority: 3, confidence: 0.85, reason: "希望補足危疾保障" },
+      ],
+      extracted_context: context,
+      needs,
+      unknowns: ["子女人數", "現有保障"],
+    };
+
+    const panel = page.locator(".needs-analysis");
+    const textarea = panel.locator("textarea");
+    const analyze = panel.locator(".analysis-actions button");
+    const alert = panel.locator(".field-error");
+    const review = panel.locator(".analysis-review");
+    const confirm = review.getByRole("button", { name: "確認套用" });
+    const goalsField = page.locator(".field", { has: page.locator('label:text-is("目標（按優先次序）")') });
+    const goals = async () =>
+      (await goalsField.locator(".chips li").allInnerTexts()).map((t) => t.replace(/\s+|×/g, "").replace(/^\d+/, ""));
+    const age = () => field(page, "年齡").locator("input").inputValue();
+    const focusedLabel = () =>
+      page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim());
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const unchanged = async (step) => {
+      const now = await goals();
+      check(same(now, ["置業首期", "醫療保障"]) && (await age()) === "29", `${viewport}/ai: client changed ${step}: ${now} age ${await age()}`);
+    };
+    const runAnalysis = async () => {
+      await analyze.click();
+      return eventually(() => review.isVisible(), 3000);
+    };
+
+    // Empty input is handled locally.
+    await analyze.click();
+    check((await textOf(alert)).includes("請先輸入"), `${viewport}/ai: empty input not reported`);
+    check(calls === 0, `${viewport}/ai: empty input reached the API`);
+
+    // Loading, then review; nothing is applied yet.
+    await textarea.fill("我剛有小朋友，希望如果我發生意外，家人仍然有收入，同時想補足醫療和危疾保障。");
+    check((await alert.count()) === 0, `${viewport}/ai: empty-input error not cleared after typing`);
+    ok(aiResult, 600);
+    await analyze.click();
+    check(
+      await eventually(async () => (await analyze.isDisabled()) && (await analyze.innerText()).includes("分析中")),
+      `${viewport}/ai: no loading state`,
+    );
+    check(await eventually(() => review.isVisible(), 3000), `${viewport}/ai: review not shown`);
+    check(
+      await eventually(() => page.evaluate(() => document.activeElement?.closest(".analysis-review") != null)),
+      `${viewport}/ai: focus not moved to review`,
+    );
+    const reviewText = await review.innerText();
+    for (const text of ["家庭保障", "危疾保障", "已在目標中", "有子女", "希望保障家庭收入", "受養人數目記錄為 0 人", "與現有記錄不同", "子女人數"]) {
+      check(reviewText.includes(text), `${viewport}/ai: review lacks "${text}"`);
+    }
+    await unchanged("before confirmation");
+
+    if (viewport === "phone") {
+      const right = await panel.evaluate(
+        (el) => Math.max(...[el, ...el.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - document.documentElement.clientWidth,
+      );
+      check(right <= 0, `phone/ai: review overflows by ${right}px`);
+      const small = await panel.evaluate(
+        (el, min) =>
+          [...el.querySelectorAll("button:not(:disabled), textarea")]
+            .filter((b) => {
+              const r = b.getBoundingClientRect();
+              return r.width < min || r.height < min;
+            })
+            .map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
+        MIN_HIT,
+      );
+      check(small.length === 0, `phone/ai: controls under ${MIN_HIT}px: ${small.join(", ")}`);
+    } else {
+      await checkLayout(page, `${viewport}/ai-review`);
+    }
+    await mkdir(outDir, { recursive: true });
+    await review.screenshot({ path: `${outDir}${viewport}-ai-review.png` });
+
+    // Cancel leaves the client unchanged and returns focus to the text.
+    await review.getByRole("button", { name: "取消" }).click();
+    check((await review.count()) === 0, `${viewport}/ai: review still shown after cancel`);
+    check(await textarea.evaluate((el) => el === document.activeElement), `${viewport}/ai: focus not returned after cancel`);
+    await unchanged("after cancel");
+
+    // Editing the text after analysis blocks confirmation until it is analysed again.
+    ok(aiResult);
+    check(await runAnalysis(), `${viewport}/ai: re-analysis did not show review`);
+    await textarea.fill("我剛有小朋友，想補足醫療保障。");
+    check(await review.locator(".stale-notice").isVisible(), `${viewport}/ai: no stale notice after editing`);
+    check(await confirm.isDisabled(), `${viewport}/ai: confirm enabled for stale result`);
+    ok(aiResult);
+    await analyze.click();
+    check(
+      await eventually(async () => (await review.locator(".stale-notice").count()) === 0 && (await confirm.isEnabled())),
+      `${viewport}/ai: re-analysis did not clear stale state`,
+    );
+
+    // Keyboard only: untick 危疾保障, tick the age change, confirm.
+    const tabTo = async (label) => {
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press("Tab");
+        if ((await focusedLabel()) === label) return true;
+      }
+      return false;
+    };
+    await review.locator("h3").focus();
+    check(await tabTo("加入 AI 識別目標 危疾保障"), `${viewport}/ai: cannot tab to 危疾保障`);
+    await page.keyboard.press("Space");
+    const critical = review.getByRole("checkbox", { name: "加入 AI 識別目標 危疾保障" });
+    check((await critical.getAttribute("aria-checked")) === "false", `${viewport}/ai: Space did not untick goal`);
+    check(await tabTo("以描述更新 年齡"), `${viewport}/ai: cannot tab to age change`);
+    await page.keyboard.press("Space");
+    check(await tabTo("確認套用"), `${viewport}/ai: cannot tab to 確認套用`);
+    await page.keyboard.press("Enter");
+    check(same(await goals(), ["置業首期", "醫療保障", "家庭保障"]), `${viewport}/ai: confirmed goals ${await goals()}`);
+    check((await age()) === "30", `${viewport}/ai: ticked age change not applied (${await age()})`);
+    const notice = await textOf(panel.locator(".analysis-notice"));
+    check(notice.includes("新增 1 個目標、更新 1 項資料"), `${viewport}/ai: applied notice "${notice}"`);
+    check(await textarea.evaluate((el) => el === document.activeElement), `${viewport}/ai: focus not returned after confirm`);
+
+    // Goals already present are never added twice; legacy 置業首期 stays first.
+    ok(aiResult);
+    check(await runAnalysis(), `${viewport}/ai: third analysis did not show review`);
+    await confirm.click();
+    const settled = ["置業首期", "醫療保障", "家庭保障", "危疾保障"];
+    check(same(await goals(), settled), `${viewport}/ai: after second confirm ${await goals()}`);
+    ok(aiResult);
+    check(await runAnalysis(), `${viewport}/ai: fourth analysis did not show review`);
+    check(await confirm.isDisabled(), `${viewport}/ai: confirm enabled with nothing new to apply`);
+    await review.getByRole("button", { name: "取消" }).click();
+
+    // Every failure is reported and leaves the client untouched.
+    const failure = async (setup, message, label) => {
+      setup();
+      await analyze.click();
+      check(
+        await eventually(async () => (await textOf(alert)).includes(message), 3000),
+        `${viewport}/ai: ${label} not reported: ${await textOf(alert)}`,
+      );
+      check((await review.count()) === 0 && same(await goals(), settled), `${viewport}/ai: ${label} changed the client`);
+    };
+    await failure(() => reply(502, { status: "error", error: "provider_error" }), "暫時未能完成", "provider error");
+    await failure(() => reply(503, { status: "error", error: "not_configured" }), "未啟用 AI 分析", "not configured");
+    await failure(
+      () => ok({ ...aiResult, goals: [{ type: "投資相連保障", priority: 1, confidence: 0.9, reason: "" }] }),
+      "不在選項內",
+      "non-canonical goal",
+    );
+    await failure(() => ok({ goals: "家庭保障" }), "格式不符合要求", "malformed result");
+    await failure(() => replies.push((route) => route.abort()), "暫時未能完成", "network error");
+
+    // No recognisable need: shown as such, nothing to confirm.
+    const nulls = (obj) => Object.fromEntries(Object.keys(obj).map((k) => [k, null]));
+    ok({ goals: [], extracted_context: nulls(context), needs: nulls(needs), unknowns: ["保障需要"] });
+    check(await runAnalysis(), `${viewport}/ai: no-need result not shown`);
+    check((await review.innerText()).includes("未能從描述中識別保險需要"), `${viewport}/ai: no-need message missing`);
+    check(await confirm.isDisabled(), `${viewport}/ai: confirm enabled with no need`);
+    check(same(await goals(), settled), `${viewport}/ai: no-need result changed goals`);
     await page.close();
   }
 

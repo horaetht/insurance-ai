@@ -1057,6 +1057,13 @@ button:disabled {
 }
 
 @media (max-width: 600px) {
+  .case-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel-stats {
+    grid-row: auto;
+    grid-column: auto;
+  }
   .topbar-actions {
     flex-wrap: wrap;
   }

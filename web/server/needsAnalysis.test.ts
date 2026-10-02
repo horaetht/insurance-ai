@@ -148,6 +148,17 @@ describe("request body limit", () => {
     expect(counter.pulled).toBeLessThanOrEqual(MAX_BODY_BYTES + 2 * CHUNK);
   });
 
+  it("leaves the request stream open for the platform to close after an oversized body", async () => {
+    // Mirrors Vercel's runtime bridge, which calls close() when the upload ends, without checking
+    // whether the stream was cancelled. A cancel here crashed the Preview function instance.
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+    for (let i = 0; i < 20; i++) controller.enqueue(new TextEncoder().encode("x".repeat(CHUNK)));
+    const response = await handleNeedsAnalysisRequest(streamed(stream), fixed(validOutput));
+    expect(response.status).toBe(413);
+    expect(() => controller.close()).not.toThrow();
+  });
+
   it("accepts a body exactly at the limit", async () => {
     const base = JSON.stringify({ text: "想要醫療保障", pad: "" });
     const body = JSON.stringify({ text: "想要醫療保障", pad: "p".repeat(MAX_BODY_BYTES - new TextEncoder().encode(base).length) });

@@ -6,7 +6,15 @@ import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_BODY_BYTES, analyzeInsuranceNeeds, handleNeedsAnalysisRequest, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
 import { buildUserMessage, NEEDS_ANALYSIS_JSON_SCHEMA, SYSTEM_PROMPT } from "./prompt.ts";
-import { ANTHROPIC_MAX_RETRIES, ANTHROPIC_TIMEOUT_MS, createProviderFromEnv, createStubProvider } from "./providers.ts";
+import {
+  DEFAULT_OPENAI_MODEL,
+  OPENAI_BASE_URL,
+  PROVIDER_MAX_RETRIES,
+  PROVIDER_TIMEOUT_MS,
+  azureV1BaseURL,
+  createProviderFromEnv,
+  createStubProvider,
+} from "./providers.ts";
 import { createNeedsAnalysisMiddleware, readNodeBody } from "./vitePlugin.ts";
 import { GOAL_OPTIONS } from "../src/domain/client.ts";
 
@@ -24,6 +32,21 @@ vi.mock("@anthropic-ai/sdk", () => {
     }
   }
   return { default: Anthropic };
+});
+
+const openaiSdk = vi.hoisted(() => ({ create: vi.fn(), options: [] as unknown[] }));
+vi.mock("openai", () => {
+  class APIError extends Error {
+    status = 500;
+  }
+  class OpenAI {
+    static APIError = APIError;
+    responses = { create: openaiSdk.create };
+    constructor(options: unknown) {
+      openaiSdk.options.push(options);
+    }
+  }
+  return { default: OpenAI };
 });
 
 const CHUNK = 1024;
@@ -260,6 +283,10 @@ describe("providers", () => {
     expect(createProviderFromEnv({ AI_PROVIDER: "openai", ANTHROPIC_API_KEY: "k" })).toBeNull();
     expect(createProviderFromEnv({ AI_PROVIDER: "stub" })?.name).toBe("stub");
     expect(createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k" })?.name).toBe("anthropic");
+    expect(createProviderFromEnv({ OPENAI_API_KEY: "k" })).toBeNull(); // a key alone never switches AI on
+    expect(createProviderFromEnv({ AI_PROVIDER: "openai" })).toBeNull();
+    expect(createProviderFromEnv({ AI_PROVIDER: "anthropic", OPENAI_API_KEY: "k" })).toBeNull();
+    expect(createProviderFromEnv({ AI_PROVIDER: "openai", OPENAI_API_KEY: "k" })?.name).toBe("openai");
   });
 
   it("maps the form's example sentence to canonical goals (stub rules)", async () => {
@@ -282,12 +309,22 @@ describe("providers", () => {
     expect(JSON.parse(readFileSync(new URL("../../api/package.json", import.meta.url), "utf8")).type).toBe("module");
   });
 
-  it("fits the SDK timeout and retries inside the Vercel function budget", () => {
+  it("fits every SDK's timeout and retries inside the Vercel function budget", () => {
     createProviderFromEnv({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" });
-    expect(sdk.options.at(-1)).toMatchObject({ timeout: ANTHROPIC_TIMEOUT_MS, maxRetries: ANTHROPIC_MAX_RETRIES });
+    createProviderFromEnv({ AI_PROVIDER: "openai", OPENAI_API_KEY: "test-key" });
+    const openaiOptions = openaiSdk.options.at(-1);
+    createProviderFromEnv({
+      AI_PROVIDER: "azure_openai",
+      AZURE_OPENAI_API_KEY: "test-key",
+      AZURE_OPENAI_ENDPOINT: "https://example-res.openai.azure.com/",
+      AZURE_OPENAI_DEPLOYMENT: "needs-analysis",
+    });
+    for (const options of [sdk.options.at(-1), openaiOptions, openaiSdk.options.at(-1)]) {
+      expect(options).toMatchObject({ timeout: PROVIDER_TIMEOUT_MS, maxRetries: PROVIDER_MAX_RETRIES });
+    }
     const vercel = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8"));
     const budgetMs = vercel.functions["api/needs-analysis.ts"].maxDuration * 1000;
-    const worstCaseMs = ANTHROPIC_TIMEOUT_MS * (ANTHROPIC_MAX_RETRIES + 1);
+    const worstCaseMs = PROVIDER_TIMEOUT_MS * (PROVIDER_MAX_RETRIES + 1);
     expect(worstCaseMs + 5_000).toBeLessThanOrEqual(budgetMs); // leave time to validate and respond
   });
 
@@ -319,5 +356,236 @@ describe("providers", () => {
     expect(await analyzeInsuranceNeeds("x", provider)).toEqual({ ok: false, error: "provider_error" });
     create.mockResolvedValueOnce({ stop_reason: "end_turn", content: [{ type: "text", text: "家庭保障" }] });
     expect(await analyzeInsuranceNeeds("x", provider)).toEqual({ ok: false, error: "malformed" });
+  });
+});
+
+describe("OpenAI provider", () => {
+  const openai = (env: Record<string, string> = {}) =>
+    createProviderFromEnv({ AI_PROVIDER: "openai", OPENAI_API_KEY: "test-key", ...env })!;
+  // Shape of a Responses API result; output_text is the SDK's join of the output_text parts.
+  const reply = (text: string, overrides: Record<string, unknown> = {}) => ({
+    status: "completed",
+    incomplete_details: null,
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] }],
+    output_text: text,
+    ...overrides,
+  });
+  const create = openaiSdk.create;
+  afterEach(() => create.mockReset());
+
+  it("meets OpenAI strict-mode schema rules: closed objects with every property required", () => {
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (typeof node !== "object" || node === null) return;
+      const schema = node as { type?: unknown; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: unknown };
+      if (schema.type === "object") {
+        expect(schema.additionalProperties).toBe(false);
+        expect([...(schema.required ?? [])].sort()).toEqual(Object.keys(schema.properties ?? {}).sort());
+      }
+      Object.values(schema).forEach(visit);
+    };
+    visit(NEEDS_ANALYSIS_JSON_SCHEMA);
+  });
+
+  it("sends a strict json_schema Responses request that is not stored, and validates the reply", async () => {
+    create.mockResolvedValue(reply(JSON.stringify(validOutput)));
+    const controller = new AbortController();
+    const outcome = await analyzeInsuranceNeeds("我剛有小朋友", openai(), controller.signal);
+    expect(outcome).toMatchObject({ ok: true, result: { goals: [{ type: "家庭保障" }] } });
+    const [params, options] = create.mock.calls[0];
+    expect(params).toEqual({
+      model: DEFAULT_OPENAI_MODEL,
+      instructions: SYSTEM_PROMPT,
+      input: [{ role: "user", content: buildUserMessage("我剛有小朋友") }],
+      text: { format: { type: "json_schema", name: "needs_analysis", schema: NEEDS_ANALYSIS_JSON_SCHEMA, strict: true } },
+      reasoning: { effort: "low" },
+      max_output_tokens: 4000,
+      store: false,
+    });
+    expect(options).toEqual({ signal: controller.signal });
+  });
+
+  it("uses AI_MODEL when set", async () => {
+    create.mockResolvedValue(reply(JSON.stringify(validOutput)));
+    await analyzeInsuranceNeeds("x", openai({ AI_MODEL: "gpt-6-luna" }));
+    expect(create.mock.calls[0][0]).toMatchObject({ model: "gpt-6-luna" });
+  });
+
+  it("treats refusal, incomplete, failed and API errors as provider errors", async () => {
+    const valid = JSON.stringify(validOutput);
+    const refusal = {
+      output: [{ type: "message", role: "assistant", content: [{ type: "refusal", refusal: "I can't help with that." }] }],
+      output_text: "",
+    };
+    // A refusal is unusable even if some output_text came back alongside it.
+    const mixed = {
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [
+            { type: "output_text", text: valid, annotations: [] },
+            { type: "refusal", refusal: "no" },
+          ],
+        },
+      ],
+    };
+    const cases = [
+      reply("", refusal),
+      reply(valid, mixed),
+      reply("{\"goals\":[", { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }),
+      reply(valid, { status: "incomplete", incomplete_details: { reason: "content_filter" } }),
+      reply("", { status: "failed", error: { code: "server_error", message: "x" } }),
+    ];
+    for (const response of cases) {
+      create.mockResolvedValueOnce(response);
+      expect(await analyzeInsuranceNeeds("x", openai())).toEqual({ ok: false, error: "provider_error" });
+    }
+    create.mockRejectedValueOnce(new Error("429 rate limited"));
+    expect(await analyzeInsuranceNeeds("x", openai())).toEqual({ ok: false, error: "provider_error" });
+  });
+
+  it("rejects malformed and non-canonical output, logging fixed codes only", async () => {
+    create.mockResolvedValueOnce(reply("家庭保障 機密描述"));
+    expect(await analyzeInsuranceNeeds("機密描述", openai())).toEqual({ ok: false, error: "malformed" });
+    const offList = { ...validOutput, goals: [{ type: "機密描述", priority: 1, confidence: 1, reason: "" }] };
+    create.mockResolvedValueOnce(reply(JSON.stringify(offList)));
+    expect(await analyzeInsuranceNeeds("機密描述", openai())).toEqual({ ok: false, error: "non_canonical_goal" });
+    create.mockResolvedValueOnce(reply("", { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }));
+    await analyzeInsuranceNeeds("機密描述", openai());
+    expect(vi.mocked(console.error).mock.calls).toEqual([
+      ["needs-analysis error=malformed"],
+      ["needs-analysis error=non_canonical_goal"],
+      ["needs-analysis error=provider_error"],
+    ]);
+  });
+});
+
+describe("Azure OpenAI provider", () => {
+  const ENDPOINT = "https://example-res.openai.azure.com/";
+  const azureEnv = (env: Record<string, string | undefined> = {}) => ({
+    AI_PROVIDER: "azure_openai",
+    AZURE_OPENAI_API_KEY: "azure-test-key",
+    AZURE_OPENAI_ENDPOINT: ENDPOINT,
+    AZURE_OPENAI_DEPLOYMENT: "needs-analysis-prod",
+    ...env,
+  });
+  const azure = (env: Record<string, string | undefined> = {}) => createProviderFromEnv(azureEnv(env))!;
+  const reply = (text: string, overrides: Record<string, unknown> = {}) => ({
+    status: "completed",
+    incomplete_details: null,
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] }],
+    output_text: text,
+    ...overrides,
+  });
+  const create = openaiSdk.create;
+  afterEach(() => create.mockReset());
+
+  it.each([
+    ["https://example-res.openai.azure.com", "https://example-res.openai.azure.com/openai/v1/"],
+    ["https://example-res.openai.azure.com/", "https://example-res.openai.azure.com/openai/v1/"],
+    ["https://example-res.openai.azure.com/openai/v1", "https://example-res.openai.azure.com/openai/v1/"],
+    [" https://example-res.openai.azure.com/openai/v1/ ", "https://example-res.openai.azure.com/openai/v1/"],
+    ["https://example-res.services.ai.azure.com/", "https://example-res.services.ai.azure.com/openai/v1/"],
+  ])("normalises endpoint %s to the v1 base URL", (endpoint, expected) => {
+    expect(azureV1BaseURL(endpoint)).toBe(expected);
+  });
+
+  it.each([
+    ["http (not https)", "http://example-res.openai.azure.com/"],
+    ["non-Azure host", "https://example-res.openai.azure.com.evil.example/"],
+    ["direct OpenAI host", "https://api.openai.com/v1"],
+    ["other path", "https://example-res.openai.azure.com/openai/deployments/x"],
+    ["query string", "https://example-res.openai.azure.com/?api-version=2024-10-21"],
+    ["credentials in URL", "https://user:pass@example-res.openai.azure.com/"],
+    ["custom port", "https://example-res.openai.azure.com:8443/"],
+    ["not a URL", "example-res"],
+  ])("refuses endpoint with %s", (_label, endpoint) => {
+    expect(azureV1BaseURL(endpoint)).toBeNull();
+  });
+
+  it("stays off unless key, endpoint and deployment are all valid, logging fixed codes only", () => {
+    expect(createProviderFromEnv({ AZURE_OPENAI_API_KEY: "k", AZURE_OPENAI_ENDPOINT: ENDPOINT, AZURE_OPENAI_DEPLOYMENT: "d" })).toBeNull();
+    for (const missing of ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT"]) {
+      expect(createProviderFromEnv(azureEnv({ [missing]: undefined }))).toBeNull();
+    }
+    // The direct OpenAI key never enables Azure, and the Azure key never enables direct OpenAI.
+    expect(createProviderFromEnv(azureEnv({ AZURE_OPENAI_API_KEY: undefined, OPENAI_API_KEY: "k" }))).toBeNull();
+    expect(createProviderFromEnv({ ...azureEnv(), AI_PROVIDER: "openai" })).toBeNull();
+    expect(createProviderFromEnv(azureEnv({ AZURE_OPENAI_ENDPOINT: "https://secret-host.example/" }))).toBeNull();
+    expect(createProviderFromEnv(azureEnv({ AZURE_OPENAI_DEPLOYMENT: "bad name/../x" }))).toBeNull();
+    expect(createProviderFromEnv(azureEnv({ AZURE_OPENAI_REASONING_EFFORT: "turbo" }))).toBeNull();
+    expect(createProviderFromEnv({ AI_PROVIDER: "azure-openai-typo" })).toBeNull();
+    expect(createProviderFromEnv(azureEnv())?.name).toBe("azure_openai");
+    const logged = vi.mocked(console.error).mock.calls.map((call) => call.join(" "));
+    expect(new Set(logged)).toEqual(
+      new Set(["needs-analysis config_error=azure_openai", "needs-analysis config_error=openai", "needs-analysis config_error=unknown_provider"]),
+    );
+    expect(logged.join(" ")).not.toMatch(/secret-host|azure-test-key|bad name|turbo|typo/);
+  });
+
+  it("calls the v1 endpoint with the API key, never the direct OpenAI base URL", () => {
+    const before = process.env.OPENAI_BASE_URL;
+    process.env.OPENAI_BASE_URL = "https://attacker.example/v1"; // the SDK would otherwise read this
+    try {
+      azure();
+      expect(openaiSdk.options.at(-1)).toMatchObject({
+        apiKey: "azure-test-key",
+        baseURL: "https://example-res.openai.azure.com/openai/v1/",
+        timeout: PROVIDER_TIMEOUT_MS,
+        maxRetries: PROVIDER_MAX_RETRIES,
+      });
+      createProviderFromEnv({ AI_PROVIDER: "openai", OPENAI_API_KEY: "k" });
+      expect(openaiSdk.options.at(-1)).toMatchObject({ baseURL: OPENAI_BASE_URL });
+    } finally {
+      if (before === undefined) delete process.env.OPENAI_BASE_URL;
+      else process.env.OPENAI_BASE_URL = before;
+    }
+  });
+
+  it("sends a strict json_schema Responses request to the deployment, not stored", async () => {
+    create.mockResolvedValue(reply(JSON.stringify(validOutput)));
+    const controller = new AbortController();
+    const outcome = await analyzeInsuranceNeeds("我剛有小朋友", azure({ AI_MODEL: "ignored-for-azure" }), controller.signal);
+    expect(outcome).toMatchObject({ ok: true, result: { goals: [{ type: "家庭保障" }] } });
+    const [params, options] = create.mock.calls[0];
+    expect(params).toEqual({
+      model: "needs-analysis-prod",
+      instructions: SYSTEM_PROMPT,
+      input: [{ role: "user", content: buildUserMessage("我剛有小朋友") }],
+      text: { format: { type: "json_schema", name: "needs_analysis", schema: NEEDS_ANALYSIS_JSON_SCHEMA, strict: true } },
+      reasoning: { effort: "low" },
+      max_output_tokens: 4000,
+      store: false,
+    });
+    expect(options).toEqual({ signal: controller.signal });
+  });
+
+  it("lets the deployment choose a reasoning effort, or omit it for non-reasoning models", async () => {
+    create.mockResolvedValue(reply(JSON.stringify(validOutput)));
+    await analyzeInsuranceNeeds("x", azure({ AZURE_OPENAI_REASONING_EFFORT: "medium" }));
+    expect(create.mock.calls[0][0]).toMatchObject({ reasoning: { effort: "medium" } });
+    await analyzeInsuranceNeeds("x", azure({ AZURE_OPENAI_REASONING_EFFORT: "omit" }));
+    expect(create.mock.calls[1][0]).not.toHaveProperty("reasoning");
+  });
+
+  it("treats refusal, content filtering, incomplete, failed and API errors as provider errors", async () => {
+    const valid = JSON.stringify(validOutput);
+    const cases = [
+      reply("", { output: [{ type: "message", role: "assistant", content: [{ type: "refusal", refusal: "no" }] }], output_text: "" }),
+      reply(valid, { status: "incomplete", incomplete_details: { reason: "content_filter" } }),
+      reply("{\"goals\":[", { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }),
+      reply("", { status: "failed", error: { code: "server_error", message: "x" } }),
+    ];
+    for (const response of cases) {
+      create.mockResolvedValueOnce(response);
+      expect(await analyzeInsuranceNeeds("x", azure())).toEqual({ ok: false, error: "provider_error" });
+    }
+    create.mockRejectedValueOnce(new Error("401 invalid key"));
+    expect(await analyzeInsuranceNeeds("x", azure())).toEqual({ ok: false, error: "provider_error" });
+    create.mockResolvedValueOnce(reply("not json 機密描述"));
+    expect(await analyzeInsuranceNeeds("機密描述", azure())).toEqual({ ok: false, error: "malformed" });
+    const logged = vi.mocked(console.error).mock.calls.flat().join(" ");
+    expect(logged).not.toContain("機密描述");
   });
 });

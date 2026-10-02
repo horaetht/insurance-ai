@@ -17,6 +17,10 @@
 
 目前沒有登入、速率限制或審計紀錄；端點只受部署層的存取保護。
 
+## 產品目錄資料庫（Phase 1 基礎）
+
+`supabase/migrations/` 定義 insurers → products → product_versions／product_documents／product_sources，啟用 RLS 且預設拒絕瀏覽器存取；尚未套用到任何遠端 project。官方網站只用於發現，官方文件才是權威來源，人工覆核是發佈關卡。產品目錄與使用者身份資料分開，沒有擁有關係。詳見 [PRODUCT_CATALOG.md](PRODUCT_CATALOG.md)。
+
 ## 上線前需要落實的控制
 
 登入、伺服器端角色／客戶分配權限、敏感資料隔離、保留與刪除政策、加密、審計紀錄、模型供應商資料政策及產品文件使用權。以上為設計要求，不代表此 repo 已具備控制。

@@ -1,0 +1,276 @@
+// Runs every supabase/migrations/*.sql file, plus the dev seed, against an in-process Postgres (PGlite)
+// and checks the Product Catalog constraints and access rules. The anon / authenticated / service_role
+// roles that Supabase provides are created first so grants and RLS behave as they would there.
+import { readFileSync, readdirSync } from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+import { beforeAll, describe, expect, it } from "vitest";
+
+const supabaseDir = new URL("../../supabase/", import.meta.url);
+const migrationsDir = new URL("migrations/", supabaseDir);
+const migrations = readdirSync(migrationsDir)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => ({ name, sql: readFileSync(new URL(name, migrationsDir), "utf8") }));
+const seed = readFileSync(new URL("seed.sql", supabaseDir), "utf8");
+
+const CATALOG_TABLES = ["insurers", "products", "product_versions", "product_documents", "product_sources"];
+const SHA = "a".repeat(64);
+
+let db: PGlite;
+let counter = 0;
+const unique = (prefix: string) => `${prefix}-${++counter}`;
+
+async function sqlError(statement: Promise<unknown>): Promise<string> {
+  try {
+    await statement;
+  } catch (error) {
+    return (error as { code?: string }).code ?? "unknown";
+  }
+  throw new Error("expected the statement to fail");
+}
+
+async function insertInsurer(): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    "insert into insurers (slug, name_en) values ($1, 'Synthetic Insurer') returning id",
+    [unique("insurer")],
+  );
+  return rows[0].id;
+}
+
+async function insertProduct(insurerId?: string): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    "insert into products (insurer_id, slug) values ($1, $2) returning id",
+    [insurerId ?? (await insertInsurer()), unique("product")],
+  );
+  return rows[0].id;
+}
+
+async function insertVersion(productId: string): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    "insert into product_versions (product_id, version_label) values ($1, $2) returning id",
+    [productId, unique("v")],
+  );
+  return rows[0].id;
+}
+
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    create role service_role nologin bypassrls;
+    grant usage on schema public to anon, authenticated, service_role;
+    -- Supabase's default privileges: new public tables are fully granted to all three API roles.
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  `);
+  for (const migration of migrations) await db.exec(migration.sql);
+  await db.exec(seed);
+}, 60_000);
+
+describe("catalog migrations", () => {
+  it("only create objects: no drop, truncate, or auth schema changes", () => {
+    for (const { name, sql } of migrations) {
+      const code = sql.replace(/--.*$/gm, "");
+      expect(code, name).not.toMatch(/\b(drop|truncate)\b/i);
+      expect(code, name).not.toMatch(/\bauth\./i);
+      expect(code, name).not.toMatch(/\balter\s+table\s+(?!public\.(insurers|products|product_\w+)\b)/i);
+    }
+  });
+
+  it("seed is idempotent and only adds the Manulife Hong Kong insurer", async () => {
+    await db.exec(seed);
+    const { rows } = await db.query("select slug, name_en, name_zh_hk from insurers where slug = 'manulife-hk'");
+    expect(rows).toEqual([{ slug: "manulife-hk", name_en: "Manulife Hong Kong", name_zh_hk: "宏利香港" }]);
+  });
+
+  it("enables RLS on every catalog table", async () => {
+    const { rows } = await db.query<{ relname: string; relrowsecurity: boolean }>(
+      "select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname = any($1)",
+      [CATALOG_TABLES],
+    );
+    expect(rows.map((row) => row.relname).sort()).toEqual([...CATALOG_TABLES].sort());
+    expect(rows.every((row) => row.relrowsecurity)).toBe(true);
+  });
+});
+
+describe("foreign keys", () => {
+  const missing = "00000000-0000-0000-0000-000000000000";
+
+  it("product requires an existing insurer", async () => {
+    expect(await sqlError(db.query("insert into products (insurer_id, slug) values ($1, 'x')", [missing]))).toBe("23503");
+  });
+
+  it("version, document and source require an existing product", async () => {
+    expect(await sqlError(db.query("insert into product_versions (product_id) values ($1)", [missing]))).toBe("23503");
+    expect(
+      await sqlError(db.query("insert into product_documents (product_id, source_url) values ($1, 'https://x.test/a.pdf')", [missing])),
+    ).toBe("23503");
+    expect(
+      await sqlError(
+        db.query("insert into product_sources (product_id, source_type, source_url) values ($1, 'manual', 'note')", [missing]),
+      ),
+    ).toBe("23503");
+  });
+
+  it("a document's version must belong to the same product", async () => {
+    const productA = await insertProduct();
+    const productB = await insertProduct();
+    const versionA = await insertVersion(productA);
+    await db.query(
+      "insert into product_documents (product_id, product_version_id, source_url) values ($1, $2, 'https://x.test/a.pdf')",
+      [productA, versionA],
+    );
+    expect(
+      await sqlError(
+        db.query(
+          "insert into product_documents (product_id, product_version_id, source_url) values ($1, $2, 'https://x.test/b.pdf')",
+          [productB, versionA],
+        ),
+      ),
+    ).toBe("23503");
+  });
+
+  it("deleting a referenced insurer or product is restricted", async () => {
+    const insurerId = await insertInsurer();
+    const productId = await insertProduct(insurerId);
+    await insertVersion(productId);
+    expect(await sqlError(db.query("delete from insurers where id = $1", [insurerId]))).toBe("23001");
+    expect(await sqlError(db.query("delete from products where id = $1", [productId]))).toBe("23001");
+  });
+});
+
+describe("constraints", () => {
+  it("rejects a duplicate product slug within one insurer but allows it across insurers", async () => {
+    const insurerId = await insertInsurer();
+    await db.query("insert into products (insurer_id, slug) values ($1, 'same-slug')", [insurerId]);
+    expect(await sqlError(db.query("insert into products (insurer_id, slug) values ($1, 'same-slug')", [insurerId]))).toBe("23505");
+    await db.query("insert into products (insurer_id, slug) values ($1, 'same-slug')", [await insertInsurer()]);
+  });
+
+  it("rejects a duplicate insurer slug and malformed slugs", async () => {
+    expect(await sqlError(db.query("insert into insurers (slug, name_en) values ('manulife-hk', 'Dup')"))).toBe("23505");
+    expect(await sqlError(db.query("insert into insurers (slug, name_en) values ('Has Spaces', 'Bad')"))).toBe("23514");
+  });
+
+  it("accepts known document types, defaults to other, and rejects unknown types", async () => {
+    const productId = await insertProduct();
+    for (const type of ["product_brochure", "policy_provisions", "premium_table", "hospital_list", "other"]) {
+      await db.query("insert into product_documents (product_id, document_type, source_url) values ($1, $2, $3)", [
+        productId,
+        type,
+        `https://x.test/${type}.pdf`,
+      ]);
+    }
+    const { rows } = await db.query<{ document_type: string }>(
+      "insert into product_documents (product_id, source_url) values ($1, 'https://x.test/unlabelled.pdf') returning document_type",
+      [productId],
+    );
+    expect(rows[0].document_type).toBe("other");
+    expect(
+      await sqlError(
+        db.query("insert into product_documents (product_id, document_type, source_url) values ($1, 'marketing', 'https://x.test/m.pdf')", [
+          productId,
+        ]),
+      ),
+    ).toBe("23514");
+  });
+
+  it("rejects malformed sha256 values and non-https document URLs", async () => {
+    const productId = await insertProduct();
+    expect(
+      await sqlError(
+        db.query("insert into product_documents (product_id, source_url, sha256) values ($1, 'https://x.test/a.pdf', 'ABC')", [productId]),
+      ),
+    ).toBe("23514");
+    expect(
+      await sqlError(db.query("insert into product_documents (product_id, source_url) values ($1, 'http://x.test/a.pdf')", [productId])),
+    ).toBe("23514");
+  });
+
+  it("keeps one active row per document URL but allows inactive history", async () => {
+    const productId = await insertProduct();
+    const url = "https://x.test/history.pdf";
+    await db.query("insert into product_documents (product_id, source_url, sha256, active) values ($1, $2, $3, false)", [
+      productId,
+      url,
+      SHA,
+    ]);
+    await db.query("insert into product_documents (product_id, source_url, sha256) values ($1, $2, $3)", [productId, url, "b".repeat(64)]);
+    expect(await sqlError(db.query("insert into product_documents (product_id, source_url) values ($1, $2)", [productId, url]))).toBe(
+      "23505",
+    );
+  });
+
+  it("rejects unknown product, version and source statuses", async () => {
+    const productId = await insertProduct();
+    expect(await sqlError(db.query("update products set status = 'retired' where id = $1", [productId]))).toBe("23514");
+    expect(await sqlError(db.query("insert into product_versions (product_id, status) values ($1, 'live')", [productId]))).toBe("23514");
+    expect(
+      await sqlError(
+        db.query("insert into product_sources (product_id, source_type, source_url, status) values ($1, 'manual', 'n', 'stale')", [
+          productId,
+        ]),
+      ),
+    ).toBe("23514");
+    expect(
+      await sqlError(db.query("insert into product_sources (product_id, source_type, source_url) values ($1, 'scraper', 'n')", [productId])),
+    ).toBe("23514");
+  });
+
+  it("only publishes a version with a recorded approval", async () => {
+    const versionId = await insertVersion(await insertProduct());
+    expect(await sqlError(db.query("update product_versions set status = 'published' where id = $1", [versionId]))).toBe("23514");
+    await db.query(
+      "update product_versions set status = 'published', approved_by = gen_random_uuid(), approved_at = now() where id = $1",
+      [versionId],
+    );
+  });
+
+  it("rejects an effective_to before effective_from", async () => {
+    const productId = await insertProduct();
+    expect(
+      await sqlError(
+        db.query("insert into product_versions (product_id, effective_from, effective_to) values ($1, '2026-02-01', '2026-01-01')", [
+          productId,
+        ]),
+      ),
+    ).toBe("23514");
+  });
+
+  it("updates updated_at on change", async () => {
+    const productId = await insertProduct();
+    await db.query("update products set updated_at = '2000-01-01' where id = $1", [productId]);
+    await db.query("update products set category = 'synthetic' where id = $1", [productId]);
+    const { rows } = await db.query<{ recent: boolean }>("select updated_at > now() - interval '1 minute' as recent from products where id = $1", [
+      productId,
+    ]);
+    expect(rows[0].recent).toBe(true);
+  });
+});
+
+describe("access", () => {
+  async function asRole<T>(role: string, statement: string): Promise<T | string> {
+    await db.exec(`set role ${role}`);
+    try {
+      return (await db.query(statement)).rows as T;
+    } catch (error) {
+      return (error as { code?: string }).code ?? "unknown";
+    } finally {
+      await db.exec("reset role");
+    }
+  }
+
+  it.each(["anon", "authenticated"])("%s cannot read, write or truncate any catalog table", async (role) => {
+    for (const table of CATALOG_TABLES) {
+      expect(await asRole(role, `select * from ${table}`), table).toBe("42501");
+      expect(await asRole(role, `delete from ${table}`), table).toBe("42501");
+      expect(await asRole(role, `truncate ${table}`), table).toBe("42501");
+    }
+    expect(await asRole(role, "insert into insurers (slug, name_en) values ('x', 'x')")).toBe("42501");
+  });
+
+  it("service_role (server-side only) can read", async () => {
+    const rows = await asRole<{ slug: string }[]>("service_role", "select slug from insurers where slug = 'manulife-hk'");
+    expect(rows).toEqual([{ slug: "manulife-hk" }]);
+  });
+});

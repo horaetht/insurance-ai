@@ -29,10 +29,12 @@
 
 ## 本地驗證
 
-需要 Python 3.12 或以上，無第三方依賴：
+需要 Python 3.12 或以上。資料驗證不需第三方套件；宏利 PDF importer 及其測試需要 `requirements.txt` 的 pypdf（未安裝時這些測試會略過）：
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 scripts/validate_data.py
+python3 -m scripts.product_ingestion.manulife.manifest data/import/manulife/manifest.json
 python3 -m unittest discover -s tests -v
 ```
 

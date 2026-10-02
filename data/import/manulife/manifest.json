@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "insurer": {
+    "slug": "manulife-hk",
+    "name_en": "Manulife Hong Kong",
+    "name_zh_hk": "宏利香港"
+  },
+  "products": [
+    {
+      "product_name_zh_hk": "精選定期壽險",
+      "product_name_en_hk": "ManuTerm",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": null,
+      "documents": [
+        {
+          "filename": "manu-term.pdf",
+          "document_type": "product_brochure",
+          "source_url": null
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "優越終身保",
+      "product_name_en_hk": "ManuPremier Protector",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/manupremier-protector.html",
+      "documents": [
+        {
+          "filename": "manupremier-protector.pdf",
+          "document_type": "product_brochure",
+          "source_url": null
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "萬用壽險",
+      "product_name_en_hk": "Universal Life",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": null,
+      "documents": [
+        {
+          "filename": "universal-life.pdf",
+          "document_type": "product_brochure",
+          "source_url": null
+        }
+      ]
+    }
+  ]
+}

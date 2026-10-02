@@ -38,7 +38,15 @@ _RULES = (
     ("service_terms", ("服務條款", "service terms", "service-terms", "terms of service")),
     ("supplementary_leaflet", ("補充單張", "補充文件", "補充資料", "supplementary", "supplement")),
     ("regulatory_document", ("重要資料聲明書", "重要事實說明書", "重要事實陳述", "important facts statement", "key facts statement")),
-    ("product_brochure", ("產品小冊子", "產品冊", "產品單張", "產品概覽", "小冊子", "單張", "brochure", "leaflet")),
+    ("product_brochure", ("產品小冊子", "產品冊", "產品手冊", "產品單張", "產品概覽", "小冊子", "單張", "brochure", "leaflet")),
+)
+
+# A document naming itself ("本產品單張內…", "this brochure") identifies its own type wherever it appears.
+# References to other documents ("請參閱保單條款") are deliberately not rules.
+_SELF_REFERENCES = (
+    ("product_brochure", ("本產品單張", "本產品手冊", "本產品冊子", "本產品小冊子", "this product brochure",
+                          "this brochure", "this product leaflet", "this leaflet")),
+    ("policy_provisions", ("本保單條款", "these policy provisions")),
 )
 
 _BLOCKS = frozenset({"li", "p", "td", "th", "dd", "dt", "div", "section", "article", "tr"})
@@ -70,6 +78,19 @@ def classify_texts(sources):
                 if keyword in (lowered if keyword.isascii() else compact):
                     return document_type, f"{source}:{keyword}"
     return "other", None
+
+
+def self_reference_types(text):
+    """{document_type: phrase} for every self-referencing phrase found in text."""
+    lowered = (text or "").lower()
+    compact = re.sub(r"\s+", "", lowered)
+    spaced = re.sub(r"\s+", " ", lowered)
+    found = {}
+    for document_type, phrases in _SELF_REFERENCES:
+        for phrase in phrases:
+            if phrase in (spaced if phrase.isascii() else compact):
+                found.setdefault(document_type, phrase)
+    return found
 
 
 def classify_document(anchor_text, url, context=None):

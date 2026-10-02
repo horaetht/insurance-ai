@@ -22,3 +22,5 @@ customer-data/
 data/import/manulife/*.pdf
 data/import/manulife/*
 !data/import/manulife/README.md
+# The manifest holds public official URLs and classifications only (#25); it is committed.
+!data/import/manulife/manifest.json

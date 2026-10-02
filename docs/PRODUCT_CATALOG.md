@@ -94,30 +94,54 @@ python -m scripts.product_ingestion.manulife.discover --live --output data/raw/m
 
 **已知限制**：2026-10-02 檢查時，官網（包括 robots.txt）對自動請求回應 Akamai HTTP 403（PR #14 亦有相同記錄），因此 live 模式目前只會得到 `robots_unavailable:403`。工具不會嘗試繞過。解析規則依 PR #14 記錄的網址格式及合成 fixtures 建立，尚未以真實網頁驗證；若產品清單由 JavaScript 載入，目錄頁會沒有產品連結，輸出會提示 `index_has_no_product_links`。
 
-## 本地官方 PDF 匯入（#25）
+## 本地官方 PDF 匯入（#25，importer v2）
 
-因官網拒絕自動存取，官方 PDF 由人手下載到 `data/import/manulife/`（該資料夾除 README 外全部被 Git 忽略），再執行：
+因官網拒絕自動存取，官方 PDF 由人手下載到 `data/import/manulife/`，並在同一資料夾的 `manifest.json` 記錄官網上的資料（該資料夾除 README 及 manifest 外全部被 Git 忽略）：
 
 ```sh
+pip install -r requirements.txt   # pypdf
+python -m scripts.product_ingestion.manulife.manifest data/import/manulife/manifest.json --import-dir data/import/manulife
 python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/manulife
-# 預設輸出 data/staging/manulife-import/import-results.json 及 import-summary.json；--max-file-mb 預設 100
+# 輸出 data/staging/manulife-import/import-results.json 及 import-summary.json
 ```
 
-只用 Python 標準庫（`scripts/product_ingestion/pdf.py` 為唯讀的精簡 PDF 解析器），完全本機執行：不連網、不上傳、不呼叫 AI、不寫資料庫；PDF 內的 JavaScript／launch action／連結只會被計數及提示，不會執行或開啟。壞檔、超大檔或超出解壓上限的檔案只會成為 `status: error` 的記錄，不影響其他檔案。
+### 責任分工
 
-| 欄位 | 判斷方法（全部附 `*_basis`） | 無法可靠判斷時 |
+| 來源 | 負責 | 地位 |
 | --- | --- | --- |
-| `sha256`／重複 | 整個檔案的 SHA-256；相同 hash 只輸出一筆，其他檔名列於 `duplicate_filenames` 及 summary `duplicate_files` | — |
-| 產品名稱 | 候選來源：PDF metadata Title／XMP title、第一頁像名稱的短行（以「計劃／保障／年金／醫保／危疾保／壽險」等結尾、非句子）、檔名。第一頁與 metadata 或檔名一致 → `high`；只有一個 metadata 或第一頁候選 → `medium`；只有檔名、或多個不同候選 → `unknown`（候選仍列於 `candidates`） | `zh_hk`／`en_hk` 為 null，`confidence: unknown` |
-| 文件類型 | 依次檢查 metadata Title／Subject、檔名、第一頁頭 6 行的關鍵字（與網頁發現工具共用規則；中文關鍵字忽略空格）。不看第一頁正文，避免產品冊子內「請參閱保單條款」被誤判 | `other` |
-| 文件編號 | `MKT…` 格式（例：`MKTPP136C`、`MKTPP135C_HK`）及隨後的 `(MM/YYYY)`；查 metadata、第一頁、最後一頁（封底）、檔名，亦檢查倒序文字（PR #14 記錄 Safari 列印檔的文字倒序）。出現多個不同編號 → null 並警告 | null |
-| 語言 | 第一頁及最後一頁文字的中英字元比例；中文再以繁簡差異字判斷。繁體 → `zh-HK`，英文 → `en-HK`；簡體、中英混合或文字不足 → null（不使用 `zh-Hant`） | null |
+| 官網 → `manifest.json` | 產品中英文名稱、category、subcategory、產品頁網址、PDF 下載網址、文件類型 | **canonical** |
+| 官方 PDF | SHA-256、大小、頁數、文件編號及年月、語言；核對 manifest 的名稱及文件類型 | 驗證及補充 metadata |
 
-每筆記錄 `status` 都是 `needs_review`（讀不到的檔案為 `error`）；summary 的 `needs_review` 是可讀取的記錄數，`unrecognized_products` 是未能辨認產品名稱的數目。
+優先次序：manifest 明確提供的資料 → PDF 只作核對或（未列入 manifest 時）後備推斷 → 無法確認即 `needs_review`。兩者不一致時不會自動選擇或修改 manifest：
 
-對應 #24 的表：`sha256`、`document.type`、`document.language` → `product_documents`；`document.document_version` → `product_versions.version_label`；產品名稱 → `products.name_zh_hk`／`name_en`（人工確認後）。`product_documents.source_url` 必須填寫，但 PDF 本身不含下載網址，所以 `document.source_url` 一律為 null，需由下載的人補上。`document_date` 只有年月，不會自行補日子寫入 `published_date`。
+- `product.identity_check.status`：`match`（manifest 提供的名稱全部在 PDF 封面／首 3 頁找到）、`partial_match`（只找到其中一種語言）、`mismatch`（找不到 manifest 名稱，而封面有另一個產品名稱）、`unverified`（沒有可讀文字作證據，例如封面是圖片）。名稱後緊接數字（如「萬用壽險 2」）而沒有其他不帶數字的出現位置時，不算找到，因為可能是另一代產品。
+- `document.type` 直接採用 manifest；`document.inferred_type` 是 PDF 推斷，只看 metadata、檔名、**真正封面（第 1 頁）的短標題行**，以及文件自稱（「本產品單張」「本產品手冊」「this brochure」等）。正文提及其他文件（「請參閱保單條款」「與保單條款所定義的詞彙具有相同涵義」）不會影響類型。兩者不同 → `type_check: conflict` 及 `document_type_conflict` 警告。
+- 文件編號：在所有已讀取頁面找 `MKT…` 編號及 `(MM/YYYY)`，正常文字優先，找不到才檢查倒序文字（舊 Safari 列印檔）。
+- 語言：以中文字數對英文**詞數**比較（先移除網址），所以中文產品冊子上的英文品牌名稱不會令結果變成 unknown。繁體 → `zh-HK`，英文 → `en-HK`；簡體或真正中英混合 → null。
 
-**限制**：加密 PDF（只限制列印／複製也算）不會解密，只用檔名判斷；掃描檔沒有文字層，不做 OCR；字型沒有 Unicode 對照時無法取得文字；尚未以真實宏利 PDF 驗證。
+即使全部 match，每筆記錄仍是 `needs_review`：所有真實產品資料都須人工覆核。`source_url` 為 null 的文件在寫入 `product_documents` 前必須補上。
+
+### 分類 taxonomy（`scripts/product_ingestion/manulife/taxonomy.py`）
+
+資料庫存英文 code，中文只是顯示標籤：
+
+| category | 標籤 | subcategory |
+| --- | --- | --- |
+| `life` | 人壽 | `life_protection`（人壽保障） |
+| `wealth` | 累積財富 | `savings`（儲蓄）、`retirement`（退休） |
+| `health` | 健康 | `vhis`（自願醫保計劃）、`critical_illness`（危疾保障）、`medical`（醫療保障）、`accident`（意外保障）、`disability`（傷殘保障） |
+| `mpf_or_orso` | 未定 | `individual_mpf`、`occupational_retirement`（標籤未定） |
+| `manulifemove`、`investment`、`investment_linked_life`、`tax_deductible` | 未定 | — |
+
+不能清楚對應時用 `other` 或 null，validator 會發出警告；不會自行新增 code。manifest 的分類亦會與產品頁網址路徑核對（例：`/life/life-protection/` → `life`／`life_protection`）。
+
+### PDF 讀取（`scripts/product_ingestion/pdf_extract.py`）
+
+使用 pypdf（`requirements.txt` 固定版本，純 Python、無其他依賴）。真實檔案證明 v1 的標準庫解析器不足（`universal-life.pdf` 完全取不到文字），故不再擴充自製解析器。安全限制：檔案大小上限（預設 100 MB）、pypdf 內建解壓上限（每個 stream 75 MB）、最多讀 60 頁文字、物件走訪上限、**每份 PDF 在獨立 process 執行並有 timeout（預設 60 秒）**；JavaScript／launch action／連結只計數，不執行亦不開啟；不連網、不上傳、不呼叫 AI、不寫資料庫。加密 PDF 只會以空白使用者密碼開啟（與一般閱讀器相同），AES 加密需要額外套件，會回報而不會另行安裝。
+
+**限制**：不做 OCR，封面／封底為圖片的頁面沒有文字（例：`universal-life.pdf` 第 1、16 頁，故其英文名稱 "Universal Life" 無法從 PDF 核對）；文件編號只支援 `MKT…` 格式；manifest 目前由人手填寫，官網仍未自動抓取。
+
+對應 #24 的表：manifest 的名稱、分類及產品頁網址 → `products`；`sha256`、`document.type`、`document.language`、`document.source_url` → `product_documents`；`document.document_version` → `product_versions.version_label`。`document_date` 只有年月，不會自行補日子寫入 `published_date`。
 
 ## 與 S01–S10（PR #14 待整理區）的對接路徑
 
@@ -130,7 +154,7 @@ PR #14 的 `data/staging/source-manifest.json` 及 `data/staging/products/*.json
 | `document_version`（例：`MKTPP136C (02/2026)`） | `product_versions.version_label`；文件的配對鍵 | 只有年月，`published_date` 不可自行補日子，暫留 null |
 | `sha256`、`original_filename` | 本地檔案記錄為 `product_sources`（source_type `manual`） | 這批 PDF 是 iOS Safari 列印成 PDF，與官方下載檔的 SHA-256 **不會相同**，不能用 hash 配對 |
 | `document_type`（product_brochure） | `product_documents.document_type` | 名稱一致 |
-| `language`（`zh-Hant`） | `product_documents.language` | 待決定統一用 `zh-Hant` 或 `zh-HK` |
+| `language`（`zh-Hant`） | `product_documents.language` | 統一用 `zh-HK`／`en-HK`；匯入時把 `zh-Hant` 轉為 `zh-HK` |
 | `facts` | 暫不入庫 | 待 benefit／eligibility schema 設計 |
 
 建議次序：取得官方文件下載檔 → 以文件編號（MKTPP…）及產品配對 S01–S10 → 人手確認 → 以官方檔案的 SHA-256 建立 `product_documents`。

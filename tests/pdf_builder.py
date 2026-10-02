@@ -64,7 +64,9 @@ def build_pdf(pages, *, title=None, subject=None, xmp_title=None, compress=True,
     objects[1] = catalog + " >>"
     objects[2] = f"<< /Type /Pages /Kids [{' '.join(f'{n} 0 R' for n in page_nums)}] /Count {len(page_nums)} >>"
     objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-    objects[5] = "<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-H /ToUnicode 6 0 R >>"
+    objects[5] = ("<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-H /ToUnicode 6 0 R "
+                  "/DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Synthetic /DW 1000 "
+                  "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >>")
     cmap = ["/CIDInit /ProcSet findresource begin 12 dict begin begincmap",
             "1 begincodespacerange <0000> <FFFF> endcodespacerange",
             f"{len(cids)} beginbfchar"] + [f"<{cid:04X}> <{_utf16(char)}>" for char, cid in cids.items()] + \
@@ -106,11 +108,20 @@ def build_pdf(pages, *, title=None, subject=None, xmp_title=None, compress=True,
         trailer += " /Encrypt << /Filter /Standard /V 1 /R 2 /O <00> /U <00> /P -4 >>"
     size = max(offsets) + 2
     if object_stream:  # cross-reference stream instead of a classic trailer (PDF 1.5+)
-        xref_num = max([*offsets, *page_nums, *(n for n in range(1, 9))]) + 1
+        xref_num = max([*offsets, *compressible]) + 1
         size = xref_num + 1
         start = len(out)
-        out += (f"{xref_num} 0 obj\n<< /Type /XRef /Size {size} {trailer} /W [1 4 1] /Length 0 >>\n"
-                "stream\n\nendstream\nendobj\n").encode()
+        offsets[xref_num] = start
+        rows = bytearray()
+        for num in range(size):  # type 1: byte offset; type 2: (object stream 7, index); type 0: free
+            if num in offsets:
+                rows += bytes([1]) + offsets[num].to_bytes(4, "big") + (0).to_bytes(2, "big")
+            elif num in compressible:
+                rows += bytes([2]) + (7).to_bytes(4, "big") + compressible.index(num).to_bytes(2, "big")
+            else:
+                rows += bytes([0]) + (0).to_bytes(4, "big") + (65535 if num == 0 else 0).to_bytes(2, "big")
+        out += (f"{xref_num} 0 obj\n<< /Type /XRef /Size {size} {trailer} /W [1 4 2] /Length {len(rows)} >>\n"
+                "stream\n").encode() + bytes(rows) + b"\nendstream\nendobj\n"
         out += f"startxref\n{start}\n%%EOF\n".encode()
     else:
         start = len(out)

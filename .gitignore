@@ -17,3 +17,8 @@ customer-data/
 *.docx
 *.pem
 *.key
+
+# Manually downloaded insurer PDFs (#25): never commit the files, only the README.
+data/import/manulife/*.pdf
+data/import/manulife/*
+!data/import/manulife/README.md

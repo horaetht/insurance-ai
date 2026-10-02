@@ -94,6 +94,31 @@ python -m scripts.product_ingestion.manulife.discover --live --output data/raw/m
 
 **已知限制**：2026-10-02 檢查時，官網（包括 robots.txt）對自動請求回應 Akamai HTTP 403（PR #14 亦有相同記錄），因此 live 模式目前只會得到 `robots_unavailable:403`。工具不會嘗試繞過。解析規則依 PR #14 記錄的網址格式及合成 fixtures 建立，尚未以真實網頁驗證；若產品清單由 JavaScript 載入，目錄頁會沒有產品連結，輸出會提示 `index_has_no_product_links`。
 
+## 本地官方 PDF 匯入（#25）
+
+因官網拒絕自動存取，官方 PDF 由人手下載到 `data/import/manulife/`（該資料夾除 README 外全部被 Git 忽略），再執行：
+
+```sh
+python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/manulife
+# 預設輸出 data/staging/manulife-import/import-results.json 及 import-summary.json；--max-file-mb 預設 100
+```
+
+只用 Python 標準庫（`scripts/product_ingestion/pdf.py` 為唯讀的精簡 PDF 解析器），完全本機執行：不連網、不上傳、不呼叫 AI、不寫資料庫；PDF 內的 JavaScript／launch action／連結只會被計數及提示，不會執行或開啟。壞檔、超大檔或超出解壓上限的檔案只會成為 `status: error` 的記錄，不影響其他檔案。
+
+| 欄位 | 判斷方法（全部附 `*_basis`） | 無法可靠判斷時 |
+| --- | --- | --- |
+| `sha256`／重複 | 整個檔案的 SHA-256；相同 hash 只輸出一筆，其他檔名列於 `duplicate_filenames` 及 summary `duplicate_files` | — |
+| 產品名稱 | 候選來源：PDF metadata Title／XMP title、第一頁像名稱的短行（以「計劃／保障／年金／醫保／危疾保／壽險」等結尾、非句子）、檔名。第一頁與 metadata 或檔名一致 → `high`；只有一個 metadata 或第一頁候選 → `medium`；只有檔名、或多個不同候選 → `unknown`（候選仍列於 `candidates`） | `zh_hk`／`en_hk` 為 null，`confidence: unknown` |
+| 文件類型 | 依次檢查 metadata Title／Subject、檔名、第一頁頭 6 行的關鍵字（與網頁發現工具共用規則；中文關鍵字忽略空格）。不看第一頁正文，避免產品冊子內「請參閱保單條款」被誤判 | `other` |
+| 文件編號 | `MKT…` 格式（例：`MKTPP136C`、`MKTPP135C_HK`）及隨後的 `(MM/YYYY)`；查 metadata、第一頁、最後一頁（封底）、檔名，亦檢查倒序文字（PR #14 記錄 Safari 列印檔的文字倒序）。出現多個不同編號 → null 並警告 | null |
+| 語言 | 第一頁及最後一頁文字的中英字元比例；中文再以繁簡差異字判斷。繁體 → `zh-HK`，英文 → `en-HK`；簡體、中英混合或文字不足 → null（不使用 `zh-Hant`） | null |
+
+每筆記錄 `status` 都是 `needs_review`（讀不到的檔案為 `error`）；summary 的 `needs_review` 是可讀取的記錄數，`unrecognized_products` 是未能辨認產品名稱的數目。
+
+對應 #24 的表：`sha256`、`document.type`、`document.language` → `product_documents`；`document.document_version` → `product_versions.version_label`；產品名稱 → `products.name_zh_hk`／`name_en`（人工確認後）。`product_documents.source_url` 必須填寫，但 PDF 本身不含下載網址，所以 `document.source_url` 一律為 null，需由下載的人補上。`document_date` 只有年月，不會自行補日子寫入 `published_date`。
+
+**限制**：加密 PDF（只限制列印／複製也算）不會解密，只用檔名判斷；掃描檔沒有文字層，不做 OCR；字型沒有 Unicode 對照時無法取得文字；尚未以真實宏利 PDF 驗證。
+
 ## 與 S01–S10（PR #14 待整理區）的對接路徑
 
 PR #14 的 `data/staging/source-manifest.json` 及 `data/staging/products/*.json` 未修改，亦未合併到 main；本階段只提出對接方法：

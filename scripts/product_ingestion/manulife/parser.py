@@ -38,7 +38,7 @@ _RULES = (
     ("service_terms", ("服務條款", "service terms", "service-terms", "terms of service")),
     ("supplementary_leaflet", ("補充單張", "補充文件", "補充資料", "supplementary", "supplement")),
     ("regulatory_document", ("重要資料聲明書", "重要事實說明書", "重要事實陳述", "important facts statement", "key facts statement")),
-    ("product_brochure", ("產品小冊子", "產品冊子", "產品單張", "小冊子", "單張", "brochure", "leaflet")),
+    ("product_brochure", ("產品小冊子", "產品冊", "產品單張", "產品概覽", "小冊子", "單張", "brochure", "leaflet")),
 )
 
 _BLOCKS = frozenset({"li", "p", "td", "th", "dd", "dt", "div", "section", "article", "tr"})
@@ -57,16 +57,25 @@ def path_language(url):
     return None
 
 
+def classify_texts(sources):
+    """sources: [(label, text)] in priority order. Returns (document_type, "label:keyword") or ("other", None).
+
+    CJK keywords are matched with whitespace removed, since PDF text extraction often splits characters.
+    """
+    for source, text in sources:
+        lowered = (text or "").lower()
+        compact = re.sub(r"\s+", "", lowered)
+        for document_type, keywords in _RULES:
+            for keyword in keywords:
+                if keyword in (lowered if keyword.isascii() else compact):
+                    return document_type, f"{source}:{keyword}"
+    return "other", None
+
+
 def classify_document(anchor_text, url, context=None):
     """Return (document_type, basis). Unrecognised documents are 'other' with basis None."""
     filename = unquote(PurePosixPath(urlsplit(url).path).name)
-    for source, text in (("anchor_text", anchor_text), ("filename", filename), ("surrounding_text", context)):
-        lowered = (text or "").lower()
-        for document_type, keywords in _RULES:
-            for keyword in keywords:
-                if keyword in lowered:
-                    return document_type, f"{source}:{keyword}"
-    return "other", None
+    return classify_texts((("anchor_text", anchor_text), ("filename", filename), ("surrounding_text", context)))
 
 
 class _PageParser(HTMLParser):

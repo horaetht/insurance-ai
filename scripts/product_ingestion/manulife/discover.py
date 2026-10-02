@@ -14,11 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scripts.product_ingestion.fetch import HttpFetcher, OfflineFetcher
+from scripts.product_ingestion.manulife import INSURER
 from scripts.product_ingestion.manulife.parser import DOCUMENT_TYPES, INDEX_URL, parse_index, parse_product_page
 from scripts.product_ingestion.urls import is_allowed
 
 SCHEMA_VERSION = 1
-INSURER = {"slug": "manulife-hk", "name_en": "Manulife Hong Kong", "name_zh_hk": "宏利香港"}
 NOTICE = ("Discovery output only: names, URLs and document links for human review. Not verified product "
           "facts; marketing copy is not captured. Document types are keyword guesses (see classification_basis).")
 

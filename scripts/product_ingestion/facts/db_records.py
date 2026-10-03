@@ -38,13 +38,14 @@ def fact_id(slug, version_label, item):
 
 def _documents(manifest, batch):
     """filename → {product_slug, source_url, document_type, version_label} for documents in the batch."""
-    batch_urls = {(product["slug"], document["source_url"]): product
+    batch_urls = {(product["slug"], document["source_url"]): (product, document)
                   for product in batch["products"] for document in product["documents"]}
     found = {}
     for filename, (_product, document) in manifest.documents().items():
-        for (slug, url), product in batch_urls.items():
+        for (slug, url), (product, batch_document) in batch_urls.items():
             if url == document.get("source_url"):
-                found[filename] = {"product_slug": slug, "source_url": url, "document_type": document["document_type"],
+                found[filename] = {"product_slug": slug, "source_url": url, "sha256": batch_document.get("sha256"),
+                                   "document_type": document["document_type"],
                                    "version_label": product["version_label"]}
     return found
 
@@ -71,7 +72,8 @@ def transform(product_docs, manifest, batch):
                                 for item in doc["facts"]]
             continue
         counts = products.setdefault(slug, {"facts": 0, "evidence": 0, "version_label": document["version_label"]})
-        reference = {"product_slug": slug, "source_url": document["source_url"]}
+        # Natural key of the product_documents row: same product, same official URL, same file (SHA-256).
+        reference = {"product_slug": slug, "source_url": document["source_url"], "sha256": document["sha256"]}
         for item in doc["facts"]:
             try:
                 conditions, aspect, metadata = normalise_conditions(item["conditions"])
@@ -129,6 +131,17 @@ def conflict_groups(records):
     return [{"slot": json.loads(slot), "fact_ids": sorted(ids)} for slot, ids in sorted(slots.items()) if len(ids) > 1]
 
 
+def load_product_docs(facts_dir, skip=("summary.json", "db-records.json", "writer-batch.json")):
+    """slug → per-product facts document (extract.py output) from the staging directory."""
+    product_docs = {}
+    for path in sorted(Path(facts_dir).glob("*.json")):
+        if path.name in skip:
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        product_docs[doc["product"]["slug"]] = doc
+    return product_docs
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--facts", type=Path, default=DEFAULT_FACTS)
@@ -141,13 +154,8 @@ def main(argv=None):
         print("invalid manifest:\n" + "\n".join(manifest.errors), file=sys.stderr)
         return 2
     batch = json.loads(args.catalog_batch.read_text(encoding="utf-8"))
-    product_docs = {}
-    for path in sorted(args.facts.glob("*.json")):
-        if path.name in ("summary.json", args.output.name):
-            continue
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        product_docs[doc["product"]["slug"]] = doc
-    result = transform(product_docs, manifest, batch)
+    result = transform(load_product_docs(args.facts, skip=("summary.json", "writer-batch.json", args.output.name)),
+                       manifest, batch)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     report = result["report"]
     print(f"facts in {report['facts_in']}, records {report['facts_out']}, evidence rows {report['evidence_rows']}, "

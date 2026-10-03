@@ -35,9 +35,11 @@ const record = (match: (fact: FactRecord) => boolean): FactRecord => {
 };
 const byType = (type: string) => synthetic.facts.filter((fact) => fact.fact_type === type);
 
-/** A fresh copy of a fixture record with a new id (so it can be inserted again). */
+/** A fresh copy of a fixture record with a new id and a distinct value: the same statement twice in one
+ * version is refused by the semantic fingerprint (#32), so each copy must be a different fact. */
 function variant(base: FactRecord, changes: Partial<FactRecord> = {}): FactRecord {
-  return { ...structuredClone(base), id: randomUUID(), ...changes };
+  const id = randomUUID();
+  return { ...structuredClone(base), id, value_jsonb: { ...(base.value_jsonb as object), variant: id }, ...changes };
 }
 
 const service = <T>(statement: string, params: unknown[] = []) =>

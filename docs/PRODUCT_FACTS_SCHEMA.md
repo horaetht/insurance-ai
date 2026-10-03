@@ -286,3 +286,65 @@ python -m scripts.product_ingestion.facts.load_vocabulary --preflight-only | --d
 - 公式運算元的計算語義：只保存結構，不執行計算。
 - 覆核者身份：暫不設 FK。
 - 證據的檔案雜湊：屬於 `product_documents.sha256`，不在證據表重複。
+
+## 16. Development 事實寫入器（#32）
+
+```text
+staging 事實 JSON ─→ db_records.transform（唯一的轉換路徑）─→ write_facts 本地 preflight
+        ─→ public.product_facts_plan_import(batch)   STABLE，只讀
+        ─→ public.product_facts_apply_import(batch)  同一交易：鎖、重新解析、有阻擋就拒絕、寫入、即時執行延遲檢查
+```
+
+- Migration：`20261007120000_product_facts_import_functions.sql`。不修改 20261006120000。
+- CLI 指令：`python -m scripts.product_ingestion.facts.write_facts --preflight-only | --dry-run | --apply`。
+  - 必須指定一個模式。
+  - preflight 不需要 key，也不連網；本地檢查有任何問題，就不會連線。
+  - 遠端模式沿用 catalog writer 的 Development 防護，key 只從環境讀取，不會輸出。
+- `--batch-output` 可以把 RPC 批次寫成檔案，以便檢查。
+
+### 事實身份：`semantic_fingerprint`
+
+- 新增欄位 `semantic_fingerprint`，計算方式是對下列內容的 JSONB 標準文字取 sha256：
+
+  ```text
+  [fact_type, category, fact_aspect, value_jsonb, conditions_jsonb]
+  ```
+
+- **由觸發器在每次插入及更新時計算**，不接受呼叫者提供的值。
+- 唯一約束是 `(product_version_id, semantic_fingerprint)`：同一版本內，同一句陳述只會有一行。
+- 數值、條件或面向不同，就是不同的事實。所以真正的衝突（同類型、同條件、不同數值）仍然可以並存。
+- 刻意不納入指紋的欄位：覆核欄位、信心度、備註、規則範圍、抽取方法。用另一條規則重新抽到同一句陳述，仍然是同一項事實。
+- 標準化規則（即 PostgreSQL jsonb 的文字輸出）：
+  - object 的鍵會去重，並按長度、再按位元組排序，所以 `{"a":1,"b":2}` 與 `{"b":2,"a":1}` 是同一項事實；
+  - **array 保留次序**（例如選項清單、公式運算元），不會被排序；
+  - 數字不會改寫：`1` 與 `1.0` 不同。抽取器對整數只輸出整數。
+- 碰撞處理：指紋相同但內容不同時，列為阻擋項 `fingerprint_collision`，不會合併。批次的 id 已被另一項不同的事實使用時，列為 `fact_id_conflict`。
+
+### 寫入規則
+
+- 新事實一律是 `needs_review`，沒有覆核者、備註或 supersedes 連結。批次若要求其他狀態或帶有這些欄位，就是阻擋項。
+- **已存在的事實（同一版本、同一指紋）會被重用，而且完全不會更新。** 已核准、駁回或被取代的事實，重新匯入後狀態不變，覆核紀錄亦不變。
+- 語義改變（新指紋）會成為一項新的 needs_review 事實，舊事實不受影響。**寫入器不會自動取代任何事實**，取代由人手決定。
+- 證據只補上缺少的片段（文件、頁碼、原文完全相同才算已存在）：同頁的多個片段都會保留，已有的原文不會被覆寫。
+- 來源權威：批次的 `source_authority` 必須等於證據文件支持的等級；已有事實的權威不會因匯入而改變。不一致就是阻擋項 `authority_mismatch`。冊子事實永遠是 `product_summary`。
+- 只寫入 `product_facts` 及 `product_fact_evidence`。
+
+### 阻擋項
+
+只要有任何一項，整批都不會寫入，即全有或全無：
+
+| 阻擋項 | 意思 |
+| --- | --- |
+| `unresolved_insurer`、`unresolved_product`、`unresolved_version`、`unresolved_document` | 找不到保險公司、產品、版本或文件（文件以產品、URL、SHA-256 及 active 識別） |
+| `document_product_mismatch`、`document_version_mismatch` | 證據文件屬於另一產品或另一版本 |
+| `unknown_fact_type`、`invalid_condition_key` | 事實類型不在 active 詞彙中；條件鍵不是 active 的業務鍵 |
+| `invalid_fact` | 欄位形態或允許值不符 |
+| `invalid_review_state` | 要求非 needs_review 狀態，或帶有覆核欄位 |
+| `no_evidence`、`invalid_evidence` | 沒有證據；頁碼、原文、metadata 不符，或片段重複 |
+| `duplicate_fact_in_batch`、`fingerprint_collision`、`fact_id_conflict` | 身份衝突（見上一節） |
+| `authority_mismatch` | 權威等級與證據不符 |
+
+### 原子性
+
+- apply 先取得 advisory lock，然後在同一交易內重新解析；有阻擋就拒絕；寫入後執行 `set constraints all immediate`，令延遲的證據及權威檢查在函式內完成。
+- 任何錯誤，包括最後一行才失敗，都會令整批回滾。

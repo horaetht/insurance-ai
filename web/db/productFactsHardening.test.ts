@@ -26,7 +26,9 @@ describe("facts and evidence", () => {
     asServiceRole(db, async (tx) => (await tx.query<T>(statement, params)).rows);
   const template = (type: string) => synthetic.facts.find((fact) => fact.fact_type === type)!;
   const fresh = async (type = "income_start"): Promise<FactRecord> => {
-    const fact = { ...structuredClone(template(type)), id: randomUUID() };
+    // a distinct value per copy: the semantic fingerprint (#32) refuses the same statement twice in one version
+    const id = randomUUID();
+    const fact = { ...structuredClone(template(type)), id, value_jsonb: { ...(template(type).value_jsonb as object), variant: id } };
     await asServiceRole(db, (tx) => insertFact(tx, fact));
     return fact;
   };
@@ -126,7 +128,7 @@ describe("facts and evidence", () => {
         await tx.query(
           `insert into public.product_facts (id, product_version_id, fact_type, category, value_jsonb, conditions_jsonb, value_shape,
              confidence, extraction_method, source_authority)
-           select $1, product_version_id, fact_type, category, value_jsonb, conditions_jsonb, value_shape, 'high', 'manual',
+           select $1::uuid, product_version_id, fact_type, category, value_jsonb || jsonb_build_object('variant', $1::uuid::text), conditions_jsonb, value_shape, 'high', 'manual',
              'pricing_reference' from public.product_facts where id = $2`,
           [id, base.id],
         );

@@ -1,0 +1,1250 @@
+{
+  "schema_version": 1,
+  "insurer_slug": "manulife-hk",
+  "facts": [
+    {
+      "id": "224e9771-6443-5111-80e7-e82bace70302",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "entry_age",
+      "category": "eligibility",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "min": {
+          "value": 15,
+          "unit": "days"
+        },
+        "max": {
+          "value": 70,
+          "unit": "years"
+        }
+      },
+      "conditions_jsonb": {
+        "issue_region": "HK",
+        "premium_payment_term": "5_years"
+      },
+      "value_shape": "range",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "HK5_years投保年齡15日-70歲",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1061cd9b-5809-5c92-98cc-0ae09dc8833c",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "entry_age",
+      "category": "eligibility",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "min": {
+          "value": 15,
+          "unit": "days"
+        },
+        "max": {
+          "value": 65,
+          "unit": "years"
+        }
+      },
+      "conditions_jsonb": {
+        "issue_region": "HK",
+        "premium_payment_term": "25_years"
+      },
+      "value_shape": "range",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "HK25_years投保年齡15日-65歲",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "149c1c67-6f12-5b68-b00b-c5af59fb96fe",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "entry_age",
+      "category": "eligibility",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "min": {
+          "value": 15,
+          "unit": "days"
+        },
+        "max": {
+          "value": 60,
+          "unit": "years"
+        }
+      },
+      "conditions_jsonb": {
+        "issue_region": "MO",
+        "premium_payment_term": "5_years"
+      },
+      "value_shape": "range",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "MO5_years投保年齡15日-60歲",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7f4af657-7ddf-5e0f-9b54-021922689551",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "entry_age",
+      "category": "eligibility",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "min": {
+          "value": 15,
+          "unit": "days"
+        },
+        "max": {
+          "value": 50,
+          "unit": "years"
+        }
+      },
+      "conditions_jsonb": {
+        "issue_region": "MO",
+        "premium_payment_term": "25_years"
+      },
+      "value_shape": "range",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "MO25_years投保年齡15日-50歲",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "1feffe15-ef59-5576-b678-02c551915465",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "annual_benefit_limit",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "amount": 1000000,
+        "currency": "HKD",
+        "per": "policy_year"
+      },
+      "conditions_jsonb": {
+        "plan_option": "甲"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 4,
+          "source_section": null,
+          "evidence_text": "甲計劃：每保單年度1,000,000港元",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "4751b2b2-aed5-5143-8cb7-76e1e182c19a",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "annual_benefit_limit",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "amount": 3000000,
+        "currency": "HKD",
+        "per": "policy_year"
+      },
+      "conditions_jsonb": {
+        "plan_option": "乙"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 4,
+          "source_section": null,
+          "evidence_text": "乙計劃：每保單年度3,000,000港元",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "0cb0fded-d866-5911-bb0b-8ca551f6447d",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "deductible_options",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          {
+            "amount": 0,
+            "currency": "HKD"
+          },
+          {
+            "amount": 10000,
+            "currency": "HKD"
+          }
+        ],
+        "per": "policy_year"
+      },
+      "conditions_jsonb": {
+        "plan_option": "甲"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 4,
+          "source_section": null,
+          "evidence_text": "甲計劃：自付費",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "6a2b4bf7-14f9-5d99-b722-d5b3fa07bbd0",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "deductible_options",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          {
+            "amount": 0,
+            "currency": "HKD"
+          },
+          {
+            "amount": 20000,
+            "currency": "HKD"
+          },
+          {
+            "amount": 40000,
+            "currency": "HKD"
+          }
+        ],
+        "per": "policy_year"
+      },
+      "conditions_jsonb": {
+        "plan_option": "乙"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 4,
+          "source_section": null,
+          "evidence_text": "乙計劃：自付費",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "d1dd5a23-ac46-5b02-9b38-06d2c33910ed",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "benefit_item_limit",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "amount": 500,
+        "currency": "HKD",
+        "per_zh": "每連續24小時"
+      },
+      "conditions_jsonb": {
+        "plan_option": "乙",
+        "benefit_item": "示例現金保障"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 5,
+          "source_section": null,
+          "evidence_text": "(iv)示例現金保障每連續24小時500港元",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "3bbd292c-3be6-5100-8484-242af3ca1524",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "benefit_item_limit",
+      "category": "health_benefits",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "not_applicable": true
+      },
+      "conditions_jsonb": {
+        "plan_option": "甲",
+        "benefit_item": "示例現金保障"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 5,
+          "source_section": null,
+          "evidence_text": "(iv)示例現金保障不適用",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "5d21a777-0a81-5d79-ab9e-38a5e90296d9",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "multiple_claims",
+      "category": "illness_claims",
+      "fact_aspect": "total",
+      "value_jsonb": {
+        "total_up_to": {
+          "percent": 300,
+          "of": "nominal_amount"
+        }
+      },
+      "conditions_jsonb": {},
+      "value_shape": "textual_rule",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 6,
+          "source_section": null,
+          "evidence_text": "保障高達名義金額的300%",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "original_conditions": {
+              "aspect": "total"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ae9b6824-0baf-588a-9465-2e9b2ccba26d",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "multiple_claims",
+      "category": "illness_claims",
+      "fact_aspect": "per_claim",
+      "value_jsonb": {
+        "percent_of_nominal_each": 100,
+        "until_insured_age": 85
+      },
+      "conditions_jsonb": {},
+      "value_shape": "textual_rule",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 6,
+          "source_section": null,
+          "evidence_text": "每次為名義金額的100%",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "original_conditions": {
+              "aspect": "per_claim"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cb001498-c535-51fa-8c56-4dcf36642f39",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "covered_condition_count",
+      "category": "illness_claims",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "up_to": 88
+      },
+      "conditions_jsonb": {},
+      "value_shape": "object",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 2,
+          "source_section": null,
+          "evidence_text": "涵蓋多達88種危疾及疾病",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "180ff2d1-9f71-5029-aaa1-64d5fdab7cb6",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "premium_payment_term",
+      "category": "premium",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          "10_years",
+          "20_years"
+        ]
+      },
+      "conditions_jsonb": {},
+      "value_shape": "list",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 2,
+          "source_section": null,
+          "evidence_text": "選擇10年或20年的保費繳付期",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "9cba84a6-ce96-5561-9176-a937570be458",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "premium_payment_term",
+      "category": "premium",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "to_age": 75
+      },
+      "conditions_jsonb": {},
+      "value_shape": "list",
+      "confidence": "low",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": "decoded table; column binding by order",
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "保費繳付期至75歲",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7e529f24-78ec-52c8-95b3-32e96df32b5d",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "grace_period",
+      "category": "risks_conditions",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "value": 31,
+        "unit": "days"
+      },
+      "conditions_jsonb": {},
+      "value_shape": "duration",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 7,
+          "source_section": null,
+          "evidence_text": "31天寬限期",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        },
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 7,
+          "source_section": null,
+          "evidence_text": "寬限期：31天",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "duplicate"
+          }
+        },
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 8,
+          "source_section": null,
+          "evidence_text": "您可獲31天寬限期",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "duplicate"
+          }
+        },
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 9,
+          "source_section": "重要事項",
+          "evidence_text": "寬限期為31天",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "duplicate"
+          }
+        }
+      ]
+    },
+    {
+      "id": "93152626-a4da-5a30-8c05-7b8f48e7ba6a",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "death_benefit",
+      "category": "coverage",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "higher_of": [
+          "guaranteed_cash_value",
+          {
+            "percent": 105,
+            "of": "single_premium_paid",
+            "less": [
+              "guaranteed_monthly_income_paid"
+            ]
+          }
+        ],
+        "plus": [
+          "terminal_bonus",
+          "accumulated_amounts_with_interest"
+        ]
+      },
+      "conditions_jsonb": {},
+      "value_shape": "formula",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "generic",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 8,
+          "source_section": null,
+          "evidence_text": "並加上以下之較高者",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "7fdcbe1f-772f-50df-b591-c15ee6c521ab",
+      "product_slug": "synthetic-protector",
+      "version_label": "MKTPP901C (02/2026)",
+      "fact_type": "death_benefit",
+      "category": "coverage",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "components_zh": [
+          "100%名義金額",
+          "任何終期紅利"
+        ],
+        "operators": "not_in_text_layer"
+      },
+      "conditions_jsonb": {},
+      "value_shape": "formula",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "pilot_v1",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-protector",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "100%名義金額任何終期紅利",
+          "extraction_metadata": {
+            "source_filename": "synthetic-protector.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "source_table": "plan_summary",
+            "original_conditions": {
+              "source_table": "plan_summary"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "83dcae51-e66e-54b9-93b7-8d566dbbd911",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "minimum_premium",
+      "category": "premium",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          {
+            "amount": 3500,
+            "currency": "USD"
+          },
+          {
+            "amount": 30000,
+            "currency": "HKD"
+          },
+          {
+            "amount": 25000,
+            "currency": "CNY"
+          }
+        ]
+      },
+      "conditions_jsonb": {
+        "premium_payment_term": "3_years",
+        "payment_frequency": "annual"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "layout",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 2,
+          "source_section": null,
+          "evidence_text": "每年3,500美元／30,000港元",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "323730fe-0a51-5ec9-932b-1094922e815a",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "minimum_premium",
+      "category": "premium",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          {
+            "amount": 315,
+            "currency": "USD"
+          },
+          {
+            "amount": 2700,
+            "currency": "HKD"
+          }
+        ]
+      },
+      "conditions_jsonb": {
+        "premium_payment_term": "3_years",
+        "payment_frequency": "monthly"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "layout",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 2,
+          "source_section": null,
+          "evidence_text": "每月315美元／2,700港元",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "65a934a1-785c-5f09-8b4e-7795ecf6c91d",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "minimum_premium",
+      "category": "premium",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "options": [
+          {
+            "amount": 6500,
+            "currency": "USD"
+          }
+        ]
+      },
+      "conditions_jsonb": {
+        "premium_payment_term": "single"
+      },
+      "value_shape": "conditional_matrix",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "layout",
+      "notes": "printed in the 每年 row, frequency not applicable",
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 2,
+          "source_section": null,
+          "evidence_text": "6,500美元（整付保費）",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "2ef308ae-48d8-502f-978e-413623c7227e",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "income_start",
+      "category": "income",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "from_policy_monthiversary": 1
+      },
+      "conditions_jsonb": {},
+      "value_shape": "duration",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "於第1個保單月結日起",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8efdb55c-47ac-5d6a-8cc8-f16662a2d90e",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "income_frequency",
+      "category": "income",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "value": "monthly"
+      },
+      "conditions_jsonb": {},
+      "value_shape": "enum",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "保證每月入息",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "773027eb-0e28-5547-ad26-2fbe22be7138",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "income_guarantee",
+      "category": "income",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "guaranteed": true,
+        "level": "fixed",
+        "while": "insured_alive"
+      },
+      "conditions_jsonb": {},
+      "value_shape": "scalar",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 3,
+          "source_section": null,
+          "evidence_text": "這份入息將保證不變",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "8794a6f0-f217-5357-beb4-6b32aa2f4f16",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "non_guaranteed_income_option",
+      "category": "income",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "frequency_options": [
+          "monthly",
+          "annual"
+        ],
+        "guaranteed": false
+      },
+      "conditions_jsonb": {},
+      "value_shape": "object",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "category",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 4,
+          "source_section": null,
+          "evidence_text": "非保證入息按月或按年派發",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary"
+          }
+        }
+      ]
+    },
+    {
+      "id": "f3e066a0-9595-5e46-9dc9-62e98a445cf1",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "key_exclusions",
+      "category": "risks_conditions",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "items_zh": [
+          "甲項",
+          "乙項"
+        ],
+        "count": 2
+      },
+      "conditions_jsonb": {
+        "benefit_scope": [
+          {
+            "code": null,
+            "label_zh_hk": "示例預支保障"
+          }
+        ]
+      },
+      "value_shape": "list",
+      "confidence": "medium",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "generic",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 5,
+          "source_section": null,
+          "evidence_text": "下列情況下將不符合示例預支保障資格",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "original_conditions": {
+              "applies_to": "示例預支保障"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "8c17b3a8-91e7-5013-b4a0-11075c04c19f",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "waiting_period",
+      "category": "risks_conditions",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "value": 2,
+        "unit": "years"
+      },
+      "conditions_jsonb": {
+        "person_role": "policyholder"
+      },
+      "value_shape": "duration",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "generic",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 5,
+          "source_section": null,
+          "evidence_text": "保單持有人之緩接期",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "original_conditions": {
+              "applies_to": "policyholder"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "d93a5e0f-fca2-545f-bbed-6fe92894706e",
+      "product_slug": "synthetic-saver",
+      "version_label": "MKTPP902C (03/2026)",
+      "fact_type": "waiting_period",
+      "category": "risks_conditions",
+      "fact_aspect": null,
+      "value_jsonb": {
+        "value": 90,
+        "unit": "days"
+      },
+      "conditions_jsonb": {
+        "benefit_scope": [
+          {
+            "code": "specified_illness_benefit",
+            "label_zh_hk": null
+          }
+        ]
+      },
+      "value_shape": "duration",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extraction_method": "deterministic",
+      "rule_scope": "generic",
+      "notes": null,
+      "source_authority": "product_summary",
+      "evidence": [
+        {
+          "document": {
+            "product_slug": "synthetic-saver",
+            "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "page_number": 5,
+          "source_section": null,
+          "evidence_text": "緩接期是指…起計90天內",
+          "extraction_metadata": {
+            "source_filename": "synthetic-saver.pdf",
+            "extraction_method": "deterministic",
+            "role": "primary",
+            "original_conditions": {
+              "applies_to": "specified_illness_benefit"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

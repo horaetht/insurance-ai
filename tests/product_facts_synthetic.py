@@ -2,12 +2,13 @@
 cases the schema must carry without flattening (entry-age matrix, VHIS plan matrices, multiple-claim aspects,
 currency × term × frequency matrix, annuity income, a conflict, multi-page evidence, a formula).
 
-    python -m tests.product_facts_synthetic --write    # regenerate tests/fixtures/product-facts/db-records.json
+    python -m tests.product_facts_synthetic --write    # regenerate tests/fixtures/product-facts/*.json
 
 The fixture is what scripts/product_ingestion/facts/db_records.py produces from these documents, so the
 database tests (web/db/productFacts*.test.ts) and the Python transformer share one contract.
 """
 import argparse
+import copy
 import json
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from scripts.product_ingestion.manulife.manifest import load_manifest
 
 FIXTURES = Path("tests/fixtures")
 OUTPUT = FIXTURES / "product-facts" / "db-records.json"
+WRITER_OUTPUT = FIXTURES / "product-facts" / "writer-batch.json"
 CATEGORY = {"entry_age": "eligibility", "premium_payment_term": "premium", "death_benefit": "coverage",
             "annual_benefit_limit": "health_benefits", "deductible_options": "health_benefits",
             "benefit_item_limit": "health_benefits", "multiple_claims": "illness_claims",
@@ -116,7 +118,9 @@ SAVER = [
 
 def documents():
     def doc(slug, filename, version, facts):
-        return {"product": {"slug": slug, "filename": filename, "document_version": version}, "facts": facts}
+        # fresh copies: callers (tests) may mutate what they get
+        return {"product": {"slug": slug, "filename": filename, "document_version": version},
+                "facts": copy.deepcopy(facts)}
     return {"synthetic-protector": doc("synthetic-protector", "synthetic-protector.pdf", "MKTPP901C (02/2026)", PROTECTOR),
             "synthetic-saver": doc("synthetic-saver", "synthetic-saver.pdf", "MKTPP902C (03/2026)", SAVER)}
 
@@ -133,16 +137,24 @@ def render():
     return json.dumps(records(), ensure_ascii=False, indent=2) + "\n"
 
 
+def render_writer_batch():
+    """The RPC batch the facts writer sends (write_facts.build_payload over the same records)."""
+    from scripts.product_ingestion.facts.write_facts import build_payload
+    return json.dumps(build_payload(records()), ensure_ascii=False, indent=2) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args(argv)
+    outputs = ((OUTPUT, render()), (WRITER_OUTPUT, render_writer_batch()))
     if args.write:
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        OUTPUT.write_text(render(), encoding="utf-8", newline="\n")
-        print(f"wrote {OUTPUT}")
+        for path, text in outputs:
+            path.write_text(text, encoding="utf-8", newline="\n")
+            print(f"wrote {path}")
         return 0
-    return 0 if OUTPUT.exists() and OUTPUT.read_text(encoding="utf-8") == render() else 1
+    return 0 if all(path.exists() and path.read_text(encoding="utf-8") == text for path, text in outputs) else 1
 
 
 if __name__ == "__main__":

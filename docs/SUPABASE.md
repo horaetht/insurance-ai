@@ -66,7 +66,7 @@ npx supabase@2.117.0 migration up # 只套用未執行的 migration
 
 `cd web && npm test` 會在 PGlite 中執行 `supabase/migrations/*.sql`（按時間戳順序）及 `seed.sql`，並模擬 Supabase 的 `anon`／`authenticated`／`service_role` 角色。測試分兩種 project 情況：有及沒有 Supabase 預設 table 權限。
 
-能證明：SQL 可以在 PostgreSQL 17 解析及執行；FK、unique、check、NOT NULL、trigger 及刪除限制；瀏覽器角色無法讀寫或 TRUNCATE；`service_role` 可以讀寫。
+能證明：SQL 可以在 PostgreSQL 17 解析及執行；FK、unique、check、NOT NULL、trigger 及刪除限制；瀏覽器角色無法讀寫或 TRUNCATE；`service_role` 只有 SELECT／INSERT／UPDATE／DELETE（TRUNCATE 被明確撤銷，因為 Supabase project 預設權限可能會自動授予）。
 
 **不能證明**：遠端 project 已有的物件是否衝突、Supabase 平台的實際預設權限、PostgREST／Data API 行為、Supabase advisors 結果、網絡及連線設定。這些只能在 Development project 驗證。
 

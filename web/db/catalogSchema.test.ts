@@ -96,7 +96,8 @@ describe("catalog migrations", () => {
   it("only create objects: no drop, truncate, or auth schema changes", () => {
     for (const { name, sql } of migrations) {
       const code = sql.replace(/--.*$/gm, "");
-      expect(code, name).not.toMatch(/\b(drop|truncate)\b/i);
+      // No DROP or TRUNCATE statements (REVOKE TRUNCATE, a privilege name, is fine).
+      expect(code, name).not.toMatch(/(^|;)\s*(drop|truncate)\b/im);
       expect(code, name).not.toMatch(/\bauth\./i);
       expect(code, name).not.toMatch(/\balter\s+table\s+(?!public\.(insurers|products|product_\w+)\b)/i);
     }
@@ -289,13 +290,35 @@ describe.each([
     database = defaultGrants ? db : await createDatabase(false);
   }, 60_000);
 
+  // The same matrix is checked on the remote Development project (docs/SUPABASE.md).
+  it("grants exactly SELECT/INSERT/UPDATE/DELETE to service_role and nothing to browser roles", async () => {
+    const { rows } = await database.query<{ table: string; role: string; privilege: string; granted: boolean }>(`
+      select c.relname as table, r.role, p.privilege, has_table_privilege(r.role, c.oid, p.privilege) as granted
+      from pg_class c
+      cross join (values ('anon'), ('authenticated'), ('service_role')) r(role)
+      cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) p(privilege)
+      where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'`);
+    expect(rows).toHaveLength(CATALOG_TABLES.length * 3 * 5);
+    for (const row of rows) {
+      const expected = row.role === "service_role" && row.privilege !== "TRUNCATE";
+      expect(row.granted, `${row.role} ${row.privilege} on ${row.table}`).toBe(expected);
+    }
+  });
+
   it.each(["anon", "authenticated"])("%s cannot read, write or truncate any catalog table", async (role) => {
     for (const table of CATALOG_TABLES) {
       expect(await asRole(database, role, `select * from ${table}`), table).toBe("42501");
+      expect(await asRole(database, role, `update ${table} set updated_at = now()`), table).toBe("42501");
       expect(await asRole(database, role, `delete from ${table}`), table).toBe("42501");
       expect(await asRole(database, role, `truncate ${table}`), table).toBe("42501");
     }
     expect(await asRole(database, role, "insert into insurers (slug, name_en) values ('x', 'x')")).toBe("42501");
+  });
+
+  it("service_role cannot truncate any catalog table", async () => {
+    for (const table of CATALOG_TABLES) {
+      expect(await asRole(database, "service_role", `truncate ${table} cascade`), table).toBe("42501");
+    }
   });
 
   it("service_role (server-side only) can read and write every catalog table", async () => {

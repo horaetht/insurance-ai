@@ -166,7 +166,8 @@ PR #14 的 `data/staging/source-manifest.json` 及 `data/staging/products/*.json
 | Migration | 內容 |
 | --- | --- |
 | `20261002120000_product_catalog_foundation.sql` | 五張表、FK、index、check、trigger、RLS；撤銷 `anon`／`authenticated` 權限 |
-| `20261003120000_product_catalog_service_role_grants.sql` | 明確授予 `service_role` select／insert／update／delete。之前依賴 Supabase project 的預設權限；沒有預設權限的 project 中，伺服器會被拒絕存取（#26 以 PGlite 重現）。不授予 TRUNCATE |
+| `20261003120000_product_catalog_service_role_grants.sql` | 明確授予 `service_role` select／insert／update／delete。之前依賴 Supabase project 的預設權限；沒有預設權限的 project 中，伺服器會被拒絕存取（#26 以 PGlite 重現） |
+| `20261004120000_revoke_product_catalog_service_role_truncate.sql` | 明確撤銷 `service_role` 的 TRUNCATE：Supabase project 預設權限可能會自動授予（`insurance-ai-dev` 上確實出現） |
 
 `cd web && npm test` 會在 PGlite 中執行所有 migration 及 seed，分別模擬有及沒有 Supabase 預設權限的 project。套用到任何遠端 project 前：
 

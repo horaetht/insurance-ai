@@ -12,7 +12,8 @@ import json
 import sys
 from pathlib import Path
 
-from scripts.product_ingestion.facts import rules
+from scripts.product_ingestion.facts import category_rules, rules
+from scripts.product_ingestion.facts.profiles import FIELD_PROFILE
 from scripts.product_ingestion.facts.model import CATEGORIES, FIELD_CATEGORY, SCHEMA_VERSION, finalise
 from scripts.product_ingestion.facts.pages import load_cid_map, load_pages
 from scripts.product_ingestion.facts.semantic import DisabledNormalizer, FixtureNormalizer, to_facts
@@ -37,6 +38,7 @@ def extract_product(product, document, pdf_path, *, cid_map=None, normalizer=Non
         "product": {"slug": slug, "name_zh_hk": product.get("product_name_zh_hk"),
                     "name_en_hk": product.get("product_name_en_hk"), "document_code": None, "document_version": None,
                     "document_type": document["document_type"], "filename": document["filename"]},
+        "document_authority": None,
         "facts": [],
         "unsupported_fields": [],
         "warnings": [],
@@ -53,7 +55,13 @@ def extract_product(product, document, pdf_path, *, cid_map=None, normalizer=Non
     output["product"].update(document_code=code, document_version=version)
 
     doc = rules.Document(document["filename"], pages)
+    output["document_authority"] = category_rules.document_authority(doc)
     candidates, warnings = rules.extract(doc)
+    for item in candidates:
+        item.setdefault("rule_scope", "pilot_v1")  # the life-brochure rules of #28
+    more, more_warnings = category_rules.extract_category(doc)
+    candidates += more
+    warnings += more_warnings
     normalizer = normalizer or DisabledNormalizer()
     candidates += to_facts(normalizer.propose(document["filename"], pages), document["filename"])
     facts, finalise_warnings = finalise(candidates, {page.number: page.sources for page in pages})
@@ -64,30 +72,66 @@ def extract_product(product, document, pdf_path, *, cid_map=None, normalizer=Non
     return output
 
 
-def summarise(products):
-    """Cross-product view used for the schema analysis: common, shared, specific and conditional fields."""
+def _scalar_values(value):
+    if isinstance(value, list):
+        return [json.dumps(v, ensure_ascii=False, sort_keys=True) if isinstance(v, (dict, list)) else v for v in value]
+    return [json.dumps(value, ensure_ascii=False, sort_keys=True) if isinstance(value, dict) else value]
+
+
+def summarise(products, groups=None):
+    """Cross-product view for the schema analysis. `groups` maps slug → product group (e.g. subcategory)."""
+    groups = groups or {slug: slug for slug in products}
     fields = {slug: sorted({f["field"] for f in doc["facts"]}) for slug, doc in products.items()}
     all_fields = sorted({field for values in fields.values() for field in values})
     presence = {field: sorted(slug for slug, values in fields.items() if field in values) for field in all_fields}
-    conditional = {}
+    group_names = sorted(set(groups.values()))
+    by_group = {field: sorted({groups[slug] for slug in slugs}) for field, slugs in presence.items()}
+    conditional, condition_keys, scopes = {}, {}, {}
     for slug, doc in products.items():
         for item in doc["facts"]:
-            if item["conditions"]:
-                conditional.setdefault(item["field"], {}).setdefault(slug, sorted(set(item["conditions"])))
+            scopes[item.get("rule_scope", "unknown")] = scopes.get(item.get("rule_scope", "unknown"), 0) + 1
+            if not item["conditions"]:
+                continue
+            keys = conditional.setdefault(item["field"], {}).setdefault(slug, [])
+            for key, value in item["conditions"].items():
+                if key not in keys:
+                    keys.append(key)
+                entry = condition_keys.setdefault(key, {"products": [], "fields": [], "values": []})
+                for target, add in (("products", slug), ("fields", item["field"])):
+                    if add not in entry[target]:
+                        entry[target].append(add)
+                for observed in _scalar_values(value):
+                    if observed not in entry["values"]:
+                        entry["values"].append(observed)
+    for field in conditional.values():
+        for slug in field:
+            field[slug].sort()
+    for entry in condition_keys.values():
+        for key in ("products", "fields"):
+            entry[key].sort()
     counts = {}
     for slug, doc in products.items():
         confidence = {level: sum(f["confidence"] == level for f in doc["facts"]) for level in ("high", "medium", "low")}
         categories = sorted({f["category"] for f in doc["facts"]}, key=list(CATEGORIES).index)
-        counts[slug] = {"facts": len(doc["facts"]), "confidence": confidence, "categories": categories,
-                        "warnings": len(doc["warnings"]), "unsupported_fields": len(doc["unsupported_fields"])}
+        counts[slug] = {"group": groups[slug], "facts": len(doc["facts"]), "confidence": confidence,
+                        "categories": categories, "warnings": len(doc["warnings"]),
+                        "conflicts": sum(w.startswith("conflict") for w in doc["warnings"]),
+                        "gaps": sum(w.startswith("gap") for w in doc["warnings"]),
+                        "governing_document": (doc.get("document_authority") or {}).get("governing_document", "unknown"),
+                        "unsupported_fields": len(doc["unsupported_fields"])}
     total = len(products)
     return {
         "schema_version": SCHEMA_VERSION,
         "products": counts,
+        "totals": {"facts": sum(c["facts"] for c in counts.values()), "fact_types": len(all_fields),
+                   "condition_keys": len(condition_keys), "rule_scopes": dict(sorted(scopes.items()))},
         "common_to_all": [f for f, slugs in presence.items() if len(slugs) == total],
         "shared_by_some": {f: slugs for f, slugs in presence.items() if 1 < len(slugs) < total},
         "product_specific": {f: slugs[0] for f, slugs in presence.items() if len(slugs) == 1},
+        "by_group": {"groups": group_names, "presence": by_group},
         "conditional_fields": conditional,
+        "condition_keys": dict(sorted(condition_keys.items())),
+        "field_profiles": {f: {"shape": FIELD_PROFILE[f][0], "use": FIELD_PROFILE[f][1]} for f in all_fields},
     }
 
 
@@ -111,7 +155,7 @@ def main(argv=None):
     cid_map = load_cid_map(args.cns1_cid_map) if args.cns1_cid_map else None
     normalizer = FixtureNormalizer(args.semantic_fixture) if args.semantic_fixture else DisabledNormalizer()
     args.output.mkdir(parents=True, exist_ok=True)
-    products = {}
+    products, groups = {}, {}
     for product in manifest.manifest["products"]:
         brochures = [d for d in product["documents"] if d["document_type"] == "product_brochure"]
         if not brochures:
@@ -124,9 +168,10 @@ def main(argv=None):
             print(f"skipped {document['filename']}: no slug", file=sys.stderr)
             continue
         products[slug] = result
+        groups[slug] = product.get("subcategory") or product.get("category") or "unclassified"
         _write(args.output / f"{slug}.json", result)
         print(f"{slug}: {len(result['facts'])} facts, {len(result['warnings'])} warnings")
-    _write(args.output / "summary.json", summarise(products))
+    _write(args.output / "summary.json", summarise(products, groups))
     print(f"AI normalisation: {normalizer.name} (no live AI calls). Output: {args.output}")
     return 0
 

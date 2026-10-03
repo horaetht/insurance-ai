@@ -18,28 +18,42 @@ MAX_EVIDENCE_CHARS = 160
 
 # Field catalogue: the prototype's vocabulary, grouped as in the #28 brief. Unknown fields are rejected so a
 # typo cannot silently create a new kind of fact.
+# Fields added by the cross-category validation (#30) are appended, and the new groups (health_benefits,
+# illness_claims, income) come last, so the ordering of earlier output is unchanged.
 CATEGORIES = {
     "identity": ("product_type", "product_nature", "whole_life_or_term", "savings_component", "participating",
-                 "universal_life_indicator"),
+                 "universal_life_indicator", "plan_class", "plan_options"),
     "eligibility": ("entry_age", "age_basis", "issue_region", "smoker_relevance", "gender_relevance", "risk_classes"),
     "coverage": ("coverage_term", "death_benefit", "death_benefit_options", "death_benefit_payment_options",
-                 "minimum_nominal_amount", "conversion_options", "nominal_amount_changes"),
+                 "minimum_nominal_amount", "conversion_options", "nominal_amount_changes",
+                 "maturity_benefit", "accidental_death_benefit", "additional_death_benefit", "congenital_condition_cover"),
     "premium": ("premium_payment_term", "level_premium_period", "premium_frequency", "policy_currency",
                 "payment_currencies", "premium_guarantee", "flexible_premium", "premium_adjustment",
-                "minimum_annual_premium", "maximum_premium"),
+                "minimum_annual_premium", "maximum_premium",
+                "minimum_premium", "premium_discount", "premium_holiday", "premium_waiver", "rider_availability",
+                "underwriting"),
     "savings_value": ("guaranteed_cash_value", "non_guaranteed_bonus", "guaranteed_crediting_rate",
                       "crediting_rate_review", "withdrawals", "policy_loan", "target_asset_mix"),
     "fees": ("premium_charge", "insurance_charge", "nominal_amount_charge", "surrender_charge", "net_loan_cost"),
     "special_features": ("terminal_bonus_lock", "inflation_protection_option", "early_lapse_protection",
                          "change_of_insured", "automatic_premium_loan", "policy_reverse_mortgage_eligibility",
-                         "coverage_beyond_age_100"),
+                         "coverage_beyond_age_100", "currency_conversion_option", "administrative_services"),
     "risks_conditions": ("grace_period", "suicide_clause_period", "cooling_off_period", "termination_conditions",
                          "key_exclusions", "liquidity_risk", "currency_risk", "credit_risk", "inflation_risk",
-                         "early_surrender_risk"),
+                         "early_surrender_risk", "waiting_period", "claim_conditions", "suitability_note"),
+    "health_benefits": ("vhis_certification", "annual_benefit_limit", "lifetime_benefit_limit", "deductible_options",
+                        "deductible_reduction_option", "ward_level", "geographical_coverage", "benefit_item_limit",
+                        "coinsurance", "guaranteed_renewal", "benefit_limit_reset", "pre_existing_condition_cover",
+                        "tax_deductible_premium"),
+    "illness_claims": ("covered_condition_count", "claim_benefit", "aggregate_claim_limit", "multiple_claims",
+                       "survival_period", "icu_benefit", "terminal_cancer_treatment_benefit"),
+    "income": ("annuity_type", "income_start", "income_frequency", "income_duration", "income_guarantee",
+               "income_payout_options", "non_guaranteed_income_option", "long_term_care_annual_benefit"),
 }
 FIELD_CATEGORY = {field: category for category, fields in CATEGORIES.items() for field in fields}
 CATEGORY_ORDER = {category: index for index, category in enumerate(CATEGORIES)}
-CURRENCIES = {"美元": "USD", "港元": "HKD", "澳門幣": "MOP"}
+CURRENCIES = {"美元": "USD", "港元": "HKD", "澳門幣": "MOP", "人民幣": "CNY", "加元": "CAD", "澳元": "AUD",
+              "英鎊": "GBP", "新加坡元": "SGD"}
 
 
 class FactError(ValueError):

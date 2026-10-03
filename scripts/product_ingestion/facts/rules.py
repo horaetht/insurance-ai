@@ -137,7 +137,7 @@ SIMPLE_RULES = (
     ("coverage_term", r"保證保障直至(\d{2,3})歲", "text", "high", lambda m: {"to_age": int(m.group(1))}),
     ("coverage_term", r"保障年期" + _SKIP + r"至(\d{2,3})" + _SKIP + r"歲", "text", "high",
      lambda m: {"to_age": int(m.group(1))}),
-    ("minimum_nominal_amount", r"最低名義金額(" + _NUM + r")(美元|港元)", "both", "high",
+    ("minimum_nominal_amount", r"最低名義金額(" + _NUM + r")(美元|港元)(?![／/]\d)", "both", "high",
      lambda m: money(m.group(1), m.group(2))),
     ("minimum_nominal_amount", r"最低名義金額現時為(" + _NUM + r")(美元|港元)，並且將不時由我們釐定及更改", "text", "high",
      lambda m: ({**money(m.group(1), m.group(2)), "current_value_may_change": True}, {})),
@@ -187,7 +187,7 @@ SIMPLE_RULES = (
     ("premium_frequency", r"保費繳付方式((?:每年|每半年|每季|每月)(?:／(?:每年|每半年|每季|每月))*)", "both", "high",
      lambda m: {"options": [{"每年": "annual", "每半年": "semi_annual", "每季": "quarterly", "每月": "monthly"}[part]
                             for part in m.group(1).split("／")]}),
-    ("policy_currency", r"保單貨幣(美元|港元)(?![／/])", "both", "high", lambda m: {"currency": CURRENCIES[m.group(1)]}),
+    ("policy_currency", r"保單貨幣(美元|港元)(?![／/或])", "both", "high", lambda m: {"currency": CURRENCIES[m.group(1)]}),
     ("policy_currency", r"本計劃以(美元|港元)作為貨幣單位", "text", "high", lambda m: {"currency": CURRENCIES[m.group(1)]}),
     ("policy_currency", r"付款/保單貨幣" + _SKIP + r"(港元)/(美元)", "text", "high",
      lambda m: ({"options": [CURRENCIES[m.group(1)], CURRENCIES[m.group(2)]]}, {}, "payment and policy currency")),

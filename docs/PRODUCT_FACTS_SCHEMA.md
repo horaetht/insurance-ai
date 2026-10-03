@@ -1,0 +1,248 @@
+# Product Facts 資料庫 schema（#31，設計）
+
+狀態：**只有本地 migration 及測試，尚未套用到任何 Supabase 項目。**
+
+- Migration：`supabase/migrations/20261006120000_product_facts_schema.sql`
+- 詞彙種子：`data/catalog/product-fact-vocabulary.json`
+- 轉換原型：`scripts/product_ingestion/facts/db_records.py`
+- 測試：`web/db/productFactsSchema.test.ts`、`web/db/productFactsStaging.test.ts`、`tests/test_product_facts_db.py`
+
+背景請參閱 [PRODUCT_FACTS_ANALYSIS.md](PRODUCT_FACTS_ANALYSIS.md)（#28／#30）及 [PRODUCT_FACT_CONDITIONS.md](PRODUCT_FACT_CONDITIONS.md)。
+
+## 1. 表格關係
+
+```text
+insurers ─ products ─┬─ product_versions ──────────────┐
+                     └─ product_documents ──┐           │
+                                            │           │ product_version_id (RESTRICT)
+product_fact_types ──(fact_type, category)──┼──> product_facts ──┐ supersedes_fact_id（同版本、同類型）
+product_condition_keys ··(觸發器檢查鍵)······┘        ▲   └──────┘
+                                            │        │ product_fact_id (RESTRICT)
+                                            └──> product_fact_evidence
+                                     product_document_id (RESTRICT)
+```
+
+| 表 | 用途 | 正本擁有者 |
+| --- | --- | --- |
+| `product_fact_types` | 事實類型詞彙：類別、分類、預設形態、推薦用途、是否須人工覆核或條款確認 | 版本控制的種子檔，由伺服器端以 service_role 載入 |
+| `product_condition_keys` | `conditions_jsonb` 可用的鍵；非業務鍵亦有記錄，用來說明為何拒絕 | 同上 |
+| `product_facts` | 每項事實一行：數值、條件、面向、形態、信心度、覆核狀態、來源權威 | 抽取管道寫入（只限 `needs_review`），由覆核者更新狀態 |
+| `product_fact_evidence` | 每段證據一行：文件、頁碼、章節、原文、抽取資料 | 抽取管道寫入；不可修改，只可增刪 |
+
+文件身份（URL、SHA-256、文件類型）只存在於 `product_documents`，證據表不重複保存。
+
+## 2. `product_facts`
+
+| 欄位 | 說明 |
+| --- | --- |
+| `id` | uuid。轉換原型以 uuid5 產生固定 id，重複載入時 id 相同 |
+| `product_version_id` | → `product_versions`，ON DELETE RESTRICT |
+| `fact_type`、`category` | 組合 FK → `product_fact_types (fact_type, category)`，確保類別與類型一致 |
+| `fact_aspect` | 同一事實類型的哪個面向，例如 `cap`、`eligibility`、`fee`、`total`、`per_claim`。**屬事實身份，不是業務條件**（見第 5 節） |
+| `value_jsonb` | 正規化數值；必須是非空 object 或 array |
+| `conditions_jsonb` | 業務條件，必須是 object（預設 `{}`）；每個鍵都要是有效的業務條件鍵 |
+| `value_shape` | `scalar`、`range`、`money`、`percentage`、`duration`、`enum`、`list`、`object`、`conditional_matrix`、`formula`、`textual_rule` |
+| `confidence` | `high`、`medium`、`low` |
+| `review_status` | `needs_review`、`approved`、`rejected`、`superseded` |
+| `extraction_method` | `deterministic`、`ai`、`hybrid`、`manual` |
+| `rule_scope` | `pilot_v1`、`generic`、`category`、`layout`、`product`；人手輸入時為 null |
+| `notes` | 抽取備註 |
+| `source_authority` | 證據中最強的權威（見第 7 節），在交易提交時檢查 |
+| `supersedes_fact_id` | 被本事實取代的舊事實（見第 9 節） |
+| `reviewed_by`、`reviewed_at`、`review_note` | 覆核紀錄。`reviewed_by` 暫不設 FK，與 `product_versions.approved_by` 一致：repo 尚無 auth／profiles 設計 |
+| `created_at`、`updated_at` | 時間戳 |
+
+## 3. `product_fact_evidence`
+
+| 欄位 | 說明 |
+| --- | --- |
+| `product_fact_id` | → `product_facts`，RESTRICT |
+| `product_document_id` | → `product_documents`，RESTRICT。文件必須屬於事實所屬的產品；若文件已掛在某個版本，必須是同一版本 |
+| `page_number` | 大於 0 |
+| `source_section` | 章節（如有） |
+| `evidence_text` | 該頁原文（空白除外），1–2000 字 |
+| `extraction_metadata` | 例如 `role`（`primary`／`duplicate`）、`source_filename`、`source_table`、`original_conditions` |
+
+約束與檢查：
+
+- 唯一鍵 `(product_fact_id, product_document_id, page_number)`：同一事實在同一頁只有一行證據。
+- **每項事實最少要有一行證據**，由延遲約束觸發器在交易提交時檢查。因此事實及其證據必須在同一個交易內寫入。
+- 這張表取代原型的 `also_on_pages`。抽取器現在會為每個重複出現的頁面保留該頁自己的原文（`also_found`），不會把第一頁的原文套用到其他頁。
+
+## 4. 數值 JSON 例子（約定，v1 不由資料庫強制）
+
+| 形態 | 例子 |
+| --- | --- |
+| range | `{"min": {"value": 15, "unit": "days"}, "max": {"value": 65, "unit": "years"}}` |
+| money | `{"amount": 5000000, "currency": "HKD", "per": "policy_year"}` |
+| percentage | `{"maximum": {"percent": 80, "of": "nominal_amount"}}` |
+| duration | `{"value": 90, "unit": "days", "from": "latest_of_issue_effective_reinstatement"}` |
+| enum | `{"value": "monthly"}` |
+| list | `{"options": ["single", "3_years", "5_years"]}` |
+| object | `{"from_policy_anniversary": 3, "max_locked": {"percent": 10, "per": "policy_year"}}` |
+| conditional_matrix | 每格一項事實。格的位置寫在 conditions，例如 `{"plan_option": "優選"}` → `{"options": [{"amount": 0, "currency": "HKD"}, …]}` |
+| formula | `{"higher_of": ["guaranteed_cash_value", {"percent": 105, "of": "single_premium_paid", "less": ["guaranteed_monthly_income_paid"]}], "plus": ["terminal_bonus"]}` |
+| textual_rule | `{"items_zh": ["…", "…"], "count": 2}` |
+
+「最多」語義保留為 `up_to`／`total_up_to`；同一數值不會同時當作下限。金額一定連同貨幣保存；多貨幣的值保存為清單。
+
+## 5. 條件
+
+條件例子：
+
+```json
+{"issue_region": "MO", "premium_payment_term": "25_years"}
+{"plan_option": "智選", "benefit_item": "病房及膳食"}
+{"premium_payment_term": "3_years", "payment_frequency": "monthly"}
+{"benefit_scope": [{"code": null, "label_zh_hk": "身心守護預支保障"}]}
+{"person_role": "policyholder"}
+```
+
+#30 原型的條件鍵整理如下：
+
+| 原型鍵 | 處理 | 原因 |
+| --- | --- | --- |
+| `aspect` | 移到 `product_facts.fact_aspect` | 它說明事實的哪個面向，不是適用情況。原本建議放在證據資料中，但這樣做會令同一類型的不同面向（例如危疾多次賠償的每次、總額、次數）看似互相衝突，所以改為事實欄位 |
+| `source_table` | 移到證據的 `extraction_metadata.source_table` | 這是來源資料。移走後，ManuPremier 計劃概覽的身故賠償與內文描述落在同一位置，成為衝突組，交人手處理（第 8 節） |
+| `applies_to` | 已停用，拆成兩個鍵 | 原值混合了英文代碼和中文子保障名稱 |
+| ↳ `insured`、`policyholder` | 改為 `person_role` | |
+| ↳ 其餘英文代碼 | 改為 `benefit_scope: [{"code": "<原代碼>", "label_zh_hk": null}]` | |
+| ↳ 中文名稱 | 改為 `benefit_scope: [{"code": null, "label_zh_hk": "<原文>"}]` | **不會發明代碼**；由人手指定代碼後才填入 |
+
+- 所有被移走或改寫的條件，原值都保存在證據的 `extraction_metadata.original_conditions`，沒有資料遺失。
+- 資料庫觸發器只接受 `product_condition_keys` 中 `business_condition = true` 而且 `active = true` 的鍵。
+- 已見的值見 [PRODUCT_FACT_CONDITIONS.md](PRODUCT_FACT_CONDITIONS.md)。
+
+## 6. 覆核流程
+
+```text
+                 ┌──> approved ──> superseded
+needs_review ────┼──> rejected
+                 └──> superseded
+```
+
+- **新增的事實只可以是 `needs_review`，而且沒有覆核者。** 觸發器拒絕直接插入 approved、rejected 或 superseded 的事實，所以抽取器或寫入程式無法建立已核准的事實。
+- `approved`、`rejected`、`superseded` 必須有 `reviewed_by` 及 `reviewed_at`（CHECK 約束）。`needs_review` 不可以有覆核者。
+- 狀態不能倒退：approved 不能回到 needs_review，rejected 是終點。
+- 一旦作出決定，覆核者及時間不能再改。approved 改為 superseded 後，仍然顯示原本是誰核准的；新事實的覆核紀錄則記錄是誰作出取代。
+- `superseded` 必須有取代它的事實，或者有 `review_note` 說明原因（在交易提交時檢查）。
+- **事實的意思不能改。** 數值、條件、類型、面向、形態、信心度、抽取方法、規則範圍、備註及取代關係一經寫入就不可更新。證據行亦不可修改。
+- `product_versions.status` 不代表事實的覆核狀態：同一版本內可以同時有已覆核及未覆核的事實。
+
+## 7. 來源權威
+
+`product_documents.document_type` 是來源身份。權威等級由文件類型推導（`product_document_source_authority()`），與 `vocabulary.py` 的 `DOCUMENT_AUTHORITY` 一致，並有測試核對兩者：
+
+| document_type | source_authority |
+| --- | --- |
+| policy_provisions | contractual |
+| regulatory_document | regulatory |
+| product_brochure、supplementary_leaflet | product_summary |
+| premium_table | pricing_reference |
+| hospital_list、service_terms | operational_reference |
+| other | unclassified |
+
+- 事實的 `source_authority` 等於其證據中最強的一級，強弱次序依上表由上至下。這個值在交易提交時檢查。
+- 為一項由冊子抽取的事實加入保單條款證據時，要在同一交易內把 `source_authority` 改為 `contractual`。這就是「以條款確認」的資料表示方式。
+- **冊子永遠不是 contractual。** 7 份冊子都聲明「並不構成保單的一部分」。
+- 沒有 `marketing_summary` 一級，因為推廣內容本身就不會被抽取成事實。
+
+## 8. 衝突
+
+- 刻意**沒有**在 `(product_version_id, fact_type, fact_aspect, conditions_jsonb)` 上設唯一約束。這幾欄相同而數值不同的事實會並存，直至覆核者決定。
+- 現有資料有 2 個衝突組：
+  - ManuTerm 的保費繳付期（10／20 年 vs 至 75 歲）
+  - ManuPremier 的身故賠償（計劃概覽 vs 內文）
+- 查找衝突的寫法：
+
+  ```sql
+  group by product_version_id, fact_type, fact_aspect, conditions_jsonb
+  having count(distinct value_jsonb) > 1
+  ```
+
+  實際使用的索引是 `(product_version_id, fact_type)`。
+
+## 9. 取代（supersession）
+
+- v1 只用 `supersedes_fact_id`（新事實指向舊事實）。不另設關係表，因為現有資料沒有多對多的需要。
+- 組合 FK `(supersedes_fact_id, product_version_id, fact_type)`：取代關係只限同一版本、同一事實類型。
+- 部分唯一索引：每項事實最多被取代一次，所以歷史是一條直線。
+- 不強制取代者與舊事實有相同條件。最常見的更正正是條件綁錯了，例如計劃欄位綁錯。
+- 新文件版本是新的 `product_versions` 行及一套新的事實。版本之間的歷史由 product_versions 表達，不使用 supersedes。
+- 舊事實永遠不刪除（FK RESTRICT）。
+
+## 10. 推薦使用閘門
+
+`product_fact_recommendation_gate(review_status, recommendation_use, requires_human_review, requires_policy_confirmation, source_authority)` 是一個純函式，**只回答事實可以作甚麼用途，並不是推薦引擎**。規則由上至下，第一條符合的生效：
+
+1. 未核准（`review_status` 不是 approved）→ `blocked`
+2. 須條款確認，但 `source_authority` 不是 contractual → `blocked`
+3. 須人工覆核（例如價格類）→ `adviser_review_only`：只供顧問參考，不可用於篩選或排序
+4. `explanation_only` → `explanation`
+5. `comparison`，或已有條款確認的 `policy_confirmation_required` → `comparison`
+6. `hard_filter`，而且權威是 contractual、regulatory 或 product_summary → `hard_filter_candidate`
+7. 其他情況 → `blocked`
+
+旗標缺失（null）時當作最嚴格處理。現時 362 項事實全部是 needs_review，所以全部 `blocked`，staging 測試已經驗證這一點。
+
+## 11. 日後：型別化硬性篩選規則（本任務不實作）
+
+```text
+approved fact + 閘門 = hard_filter_candidate
+        ↓ materializer（伺服器端、可重跑、只讀已核准事實）
+typed rules，例如 eligibility_age_rules(product_version_id, issue_region, premium_payment_term,
+                                          min_age_value, min_age_unit, max_age_years, age_basis,
+                                          source_fact_id NOT NULL → product_facts)
+```
+
+- 每條型別化規則都必須有 `source_fact_id`；沒有來源的規則不可存在。
+- 事實被取代或駁回時，materializer 要撤回相關規則。
+- 條件鍵展開成欄位。只有受控的 enum 鍵可以展開；`text_zh` 鍵要先有人手建立的代碼表。
+- 現有 16 種 HARD_FILTER 類型，本任務一種都沒有實體化。
+
+## 12. 索引
+
+| 索引 | 原因 |
+| --- | --- |
+| `product_facts (product_version_id, fact_type)` | 主要查詢：「某版本的某類事實」及衝突分組；亦涵蓋只按版本的查詢 |
+| `product_facts (fact_type, review_status)` | 跨產品查詢，例如 materializer 讀取「所有已核准的 entry_age」 |
+| `product_facts (product_version_id) where review_status = 'needs_review'` | 覆核待辦清單 |
+| `product_facts (supersedes_fact_id)` unique partial | 每項事實只可被取代一次；同時支援 FK 檢查 |
+| `product_fact_evidence (product_fact_id, product_document_id, page_number)` unique | 防止重複證據；亦是按事實查證據的索引 |
+| `product_fact_evidence (product_document_id)` | 文件 RESTRICT 檢查；查詢「這份文件支持哪些事實」 |
+
+不建的索引：
+
+- `category` 及 `source_authority`：選擇性低。
+- `conditions_jsonb`、`value_jsonb` 的 GIN 索引：預期資料量是每版本數十至數百行，查詢一定先按版本或類型縮窄。待 materializer 有實際 `@>` 查詢而且量大時才加。
+
+## 13. 權限與 RLS
+
+與 Product Catalog 相同：
+
+- 4 張表都啟用 RLS，沒有 policy。
+- anon 及 authenticated：撤銷全部權限，包括 TRUNCATE。
+- service_role：明確授予 SELECT／INSERT／UPDATE／DELETE，並明確撤銷 TRUNCATE、REFERENCES 及 TRIGGER，避免 Supabase 預設權限加回。
+- 函式：撤銷 PUBLIC、anon 及 authenticated 的執行權。閘門及權威函式只授予 service_role。
+
+測試在有及沒有 Supabase 預設權限兩種情況下都驗證以上設定。
+
+## 14. 詞彙種子策略
+
+採用 **B：由程式擁有、確定性產生的種子檔**。
+
+- `python -m scripts.product_ingestion.facts.vocabulary --write` 由 `model.CATEGORIES`、`profiles.FIELD_PROFILE` 及 `vocabulary.py` 的分類表產生 JSON，提交到 Git，經 diff 覆核。
+- 測試檢查種子檔是否最新。
+- 不放在 migration 內：詞彙是資料，經常會改；每次改動都寫 migration 會令 schema 歷史混雜資料變更。
+- 不使用 PostgreSQL enum：值要經常增加。enum 不能在交易中隨意加值，亦不能移除或停用；文字鍵加參考表可以標示 `active = false`，舊事實仍然有效。
+- 載入方式：伺服器端以 service_role 寫入。本任務只在 PGlite 測試中載入，**沒有寫入任何遠端資料庫**。
+- `display_name_zh_hk` 暫時留空，由人手撰寫，不由程式產生。
+
+## 15. v1 刻意不正規化的部分
+
+- 數值 JSON 的內部結構：只在本文件及測試中約定，資料庫只檢查是否為非空的 object 或 array。
+- `text_zh` 條件值，例如 `plan_option`、`benefit_item`、`condition_zh`、`region_zh`：要先有人手建立代碼表。
+- `benefit_scope` 的中文名稱：只保存原文，`code` 為 null。
+- 公式運算元的計算語義：只保存結構，不執行計算。
+- 覆核者身份：暫不設 FK。
+- 證據的檔案雜湊：屬於 `product_documents.sha256`，不在證據表重複。

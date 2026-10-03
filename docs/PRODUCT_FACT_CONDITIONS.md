@@ -4,6 +4,16 @@
 
 資料來源是 `python -m scripts.product_ingestion.facts.extract` 產生的 `data/staging/product-facts/summary.json`，其中的 `condition_keys` 部分（輸出已 gitignore）。
 
+> **#31 更新：** 資料庫 schema 不再接受 `aspect`、`source_table` 及 `applies_to` 作為條件，處理方法如下。以下一覽表仍記錄原型的原始鍵，作為來源紀錄。
+>
+> - `aspect` 改為 `product_facts.fact_aspect`。
+> - `source_table` 改為放在證據的 `extraction_metadata`。
+> - `applies_to` 拆成 `person_role` 及 `benefit_scope`：
+>   - `benefit_scope` 的格式是 `[{"code", "label_zh_hk"}]`。
+>   - 原本的中文名稱只保存原文，`code` 為 null。
+>
+> 受控詞彙的正本是 `data/catalog/product-fact-vocabulary.json`，詳情見 [PRODUCT_FACTS_SCHEMA.md](PRODUCT_FACTS_SCHEMA.md) 第 5 節。
+
 ## 規則
 
 - **條件代表「此數值只在該情況下成立」**。同一欄位而條件不同的事實並存，不算衝突。條件相同而數值不同才算衝突，並標示出來交人手核對。

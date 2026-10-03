@@ -160,15 +160,21 @@ def finalise(candidates, pages):
             # Same field, conditions and value: one fact. Keep the better-supported copy, remember the other page.
             kept = seen[key]
             if CONFIDENCE.index(item["confidence"]) < CONFIDENCE.index(kept["confidence"]):
-                item["also_on_pages"] = kept.get("also_on_pages", [])
+                item["also_on_pages"] = kept.pop("also_on_pages", [])
+                item["also_found"] = kept.pop("also_found", [])
                 item, kept = kept, item
                 seen[key] = kept
                 accepted[accepted.index(item)] = kept
             pages_seen = kept.setdefault("also_on_pages", [])
+            found = kept.setdefault("also_found", [])
             if item["source"]["page"] != kept["source"]["page"] and item["source"]["page"] not in pages_seen:
                 pages_seen.append(item["source"]["page"])
+                # The other copy's own words, verified on its own page: one evidence row per page later.
+                found.append({"page": item["source"]["page"], "section": item["source"].get("section"),
+                              "evidence": item["evidence"]})
             if not pages_seen:
                 del kept["also_on_pages"]
+                del kept["also_found"]
             continue
         seen[key] = item
         accepted.append(item)
@@ -184,5 +190,6 @@ def finalise(candidates, pages):
     for item in accepted:
         if "also_on_pages" in item:
             item["also_on_pages"].sort()
+            item["also_found"].sort(key=lambda found: found["page"])
     accepted.sort(key=sort_key)
     return accepted, sorted(set(warnings), key=warnings.index)

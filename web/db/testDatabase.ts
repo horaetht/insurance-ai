@@ -12,6 +12,9 @@ export const migrations = readdirSync(migrationsDir)
   .map((name) => ({ name, sql: readFileSync(new URL(name, migrationsDir), "utf8") }));
 export const seed = readFileSync(new URL("seed.sql", supabaseDir), "utf8");
 export const CATALOG_TABLES = ["insurers", "products", "product_versions", "product_documents", "product_sources"];
+// Product Facts (#31). Every public table must be listed here: the access tests check them all.
+export const FACT_TABLES = ["product_fact_types", "product_condition_keys", "product_facts", "product_fact_evidence"];
+export const PUBLIC_TABLES = [...CATALOG_TABLES, ...FACT_TABLES];
 
 // defaultGrants: Supabase's usual default privileges, where new public tables and functions are granted to all
 // three API roles. A project created without "automatically expose new tables" has none; both must behave the same.

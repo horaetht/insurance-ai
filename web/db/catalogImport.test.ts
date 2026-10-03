@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CATALOG_TABLES, asRole, createDatabase } from "./testDatabase.ts";
+import { CATALOG_TABLES, FACT_TABLES, PUBLIC_TABLES, asRole, createDatabase } from "./testDatabase.ts";
 
 type Batch = {
   insurer: Record<string, string>;
@@ -183,6 +183,11 @@ describe("access", () => {
     const { rows } = await db.query<{ name: string }>(
       "select c.relname as name from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' order by 1",
     );
-    expect(rows.map((row) => row.name)).toEqual([...CATALOG_TABLES].sort());
+    expect(rows.map((row) => row.name)).toEqual([...PUBLIC_TABLES].sort());
+    await call("apply", batch());
+    for (const table of FACT_TABLES) {
+      const { rows: counted } = await db.query<{ n: number }>(`select count(*)::int as n from ${table}`);
+      expect(counted[0].n, table).toBe(0);
+    }
   });
 });

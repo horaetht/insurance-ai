@@ -3,7 +3,7 @@
 // roles that Supabase provides are created first so grants and RLS behave as they would there.
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
-import { CATALOG_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
+import { CATALOG_TABLES, PUBLIC_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
 
 const SHA = "a".repeat(64);
 
@@ -260,7 +260,7 @@ describe.each([
       cross join (values ('anon'), ('authenticated'), ('service_role')) r(role)
       cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) p(privilege)
       where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'`);
-    expect(rows).toHaveLength(CATALOG_TABLES.length * 3 * 5);
+    expect(rows).toHaveLength(PUBLIC_TABLES.length * 3 * 5);
     for (const row of rows) {
       const expected = row.role === "service_role" && row.privilege !== "TRUNCATE";
       expect(row.granted, `${row.role} ${row.privilege} on ${row.table}`).toBe(expected);

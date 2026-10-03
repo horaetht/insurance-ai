@@ -41,7 +41,10 @@ class ManifestTests(unittest.TestCase):
     def test_committed_manifest_is_valid(self):
         result = load_manifest(ROOT / "data/import/manulife/manifest.json")
         self.assertEqual(result.errors, [])
-        self.assertEqual(sorted(result.documents()), ["manu-term.pdf", "manupremier-protector.pdf", "universal-life.pdf"])
+        self.assertEqual(sorted(result.documents()), [
+            "genesis-centurion.pdf", "goldenstart.pdf", "manu-term.pdf", "manulife-bright-care-pro.pdf",
+            "manupremier-protector.pdf", "universal-life.pdf", "vhis-supreme-leaflet.pdf"])  # pilot 3 + #29 cross-category 4
+        self.assertEqual(result.warnings, [])
 
     def test_schema_and_insurer(self):
         bad = manifest()

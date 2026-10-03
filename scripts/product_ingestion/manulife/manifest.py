@@ -14,7 +14,7 @@ from pathlib import Path
 
 from scripts.product_ingestion.manulife import INSURER
 from scripts.product_ingestion.manulife import taxonomy
-from scripts.product_ingestion.manulife.parser import DOCUMENT_TYPES, product_path_info
+from scripts.product_ingestion.manulife.parser import DOCUMENT_TYPES, is_promotional_url, product_path_info
 from scripts.product_ingestion.urls import canonicalize, is_allowed
 
 SCHEMA_VERSION = 1
@@ -126,6 +126,9 @@ def validate_manifest(manifest, import_dir=None):
             if document.get("document_type") not in DOCUMENT_TYPES:
                 result.errors.append(f"{doc_label}: document_type must be one of {list(DOCUMENT_TYPES)}")
             _official_url(document.get("source_url"), f"{doc_label}.source_url", result)
+            if document.get("document_type") == "product_brochure" and is_promotional_url(document.get("source_url")):
+                result.errors.append(f"{doc_label}: a promotional document cannot be the product_brochure "
+                                     f"({document.get('source_url')})")
             if document.get("source_url") is None:
                 result.warnings.append(f"{doc_label}: source_url missing for {filename} (needs manual entry)")
 

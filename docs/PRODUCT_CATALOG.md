@@ -135,6 +135,12 @@ python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/man
 
 不能清楚對應時用 `other` 或 null，validator 會發出警告；不會自行新增 code。manifest 的分類亦會與產品頁網址路徑核對（例：`/life/life-protection/` → `life`／`life_protection`）。
 
+**日後設計 taxonomy 時要考慮（#29）：** 宏瑞終身即期年金保險計劃（GoldenStart）同時出現在官網「儲蓄」及「退休」兩個分類頁，產品頁網址卻在 `/save/savings/` 之下。現行 manifest 每款產品只有一個分類，因此按決定記為 `wealth／retirement`；分類不可單憑網址路徑推斷。官網容許一款產品屬於多個分類，日後若要支援，需要另行設計（例如產品對分類的多對多關係）。
+
+**官方網址規則（#29）：**
+- 產品頁網址的目錄層數不固定（VHIS 產品在 `health/vhis/voluntary-health-insurance-scheme/` 之下）。validator 接受 `/{語言}/individual/products/{分類}/…/{slug}.html`，中間最多再有 3 層目錄；只限 https 及官方網域。
+- `/promotions/` 之下的文件屬推廣資料。分類器一律把它們歸為 `other`（`classification_basis: promotional_path`），manifest 亦不容許以推廣文件作為 `product_brochure`，以免取代正式產品冊子。
+
 ### PDF 讀取（`scripts/product_ingestion/pdf_extract.py`）
 
 使用 pypdf（`requirements.txt` 固定版本，純 Python、無其他依賴）。真實檔案證明 v1 的標準庫解析器不足（`universal-life.pdf` 完全取不到文字），故不再擴充自製解析器。安全限制：檔案大小上限（預設 100 MB）、pypdf 內建解壓上限（每個 stream 75 MB）、最多讀 60 頁文字、物件走訪上限、**每份 PDF 在獨立 process 執行並有 timeout（預設 60 秒）**；JavaScript／launch action／連結只計數，不執行亦不開啟；不連網、不上傳、不呼叫 AI、不寫資料庫。加密 PDF 只會以空白使用者密碼開啟（與一般閱讀器相同），AES 加密需要額外套件，會回報而不會另行安裝。

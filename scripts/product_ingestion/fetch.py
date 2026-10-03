@@ -1,4 +1,4 @@
-"""Polite HTML fetchers. Both return FetchResult and never raise for an unavailable page.
+"""Polite HTML fetchers (and a guarded PDF download). They never raise for an unavailable page.
 
 HttpFetcher: official hosts only (redirects included), robots.txt, User-Agent, timeout, minimum
 interval between requests, bounded retry with backoff, size cap, and each canonical URL at most once
@@ -8,6 +8,7 @@ the run moves on.
 OfflineFetcher: reads pages a person saved from a browser, listed in pages.json as
 {"<page url>": "<file name>"}, so the parser can run when automated access is refused.
 """
+import hashlib
 import json
 import time
 from dataclasses import dataclass
@@ -33,6 +34,20 @@ class FetchResult:
     @property
     def ok(self):
         return self.error is None and self.text is not None
+
+
+@dataclass(frozen=True)
+class DownloadResult:
+    url: str
+    path: str | None = None
+    sha256: str | None = None
+    size: int | None = None
+    status: int | None = None
+    error: str | None = None
+
+    @property
+    def ok(self):
+        return self.error is None
 
 
 class TransportError(Exception):
@@ -100,16 +115,17 @@ class HttpFetcher:
                 self.sleep(remaining)
         self._last_request = self.monotonic()
 
-    def _request(self, url, accept):
+    def _request(self, url, accept, max_bytes=None):
         """Returns (status, headers, body) or (None, {}, error_code) after bounded retries."""
         headers = {"User-Agent": self.user_agent, "Accept": accept}
+        max_bytes = max_bytes or self.max_bytes
         for attempt in range(self.retries + 1):
             if attempt:
                 self.sleep(self.min_interval * 2 ** attempt)
             self._wait_turn()
             self.requests_made += 1
             try:
-                status, response_headers, body = self.transport(url, headers, self.timeout, self.max_bytes)
+                status, response_headers, body = self.transport(url, headers, self.timeout, max_bytes)
             except TransportError as error:
                 result = (None, {}, f"network_error:{error}")
                 continue
@@ -164,6 +180,39 @@ class HttpFetcher:
             return FetchResult(url=url, status=status, text=body.decode(charset, errors="replace"))
         except LookupError:
             return FetchResult(url=url, status=status, text=body.decode("utf-8", errors="replace"))
+
+    def download_pdf(self, url, destination, max_bytes=100_000_000):
+        """Download one official PDF to `destination` (atomic). Never overwrites a different existing file."""
+        canonical = canonicalize(url)
+        if not canonical or not is_allowed(canonical, self.hosts) or not url.startswith("https://"):
+            return DownloadResult(url=url, error="off_domain")
+        allowed, robots_status = self._robots_allows(canonical)
+        if not allowed:
+            return DownloadResult(url=canonical, status=robots_status, error="robots_disallowed")
+        status, headers, body = self._request(canonical, "application/pdf", max_bytes)
+        if status is None:
+            return DownloadResult(url=canonical, error=body if isinstance(body, str) else body.decode())
+        if status != 200:
+            return DownloadResult(url=canonical, status=status, error=f"http_{status}")
+        if not body:
+            return DownloadResult(url=canonical, status=status, error="empty")
+        if len(body) > max_bytes:
+            return DownloadResult(url=canonical, status=status, error="too_large")
+        _, content_type = _charset(headers)
+        if not body.startswith(b"%PDF-"):
+            return DownloadResult(url=canonical, status=status, error=f"not_pdf:{content_type or 'no content-type'}")
+        digest = hashlib.sha256(body).hexdigest()
+        destination = Path(destination)
+        if destination.exists():
+            existing = hashlib.sha256(destination.read_bytes()).hexdigest()
+            if existing != digest:
+                return DownloadResult(url=canonical, path=str(destination), sha256=digest, size=len(body), status=status,
+                                      error=f"exists_with_different_content:{existing}")
+        else:
+            temporary = destination.with_suffix(destination.suffix + ".part")
+            temporary.write_bytes(body)
+            temporary.replace(destination)
+        return DownloadResult(url=canonical, path=str(destination), sha256=digest, size=len(body), status=status)
 
 
 class OfflineFetcher:

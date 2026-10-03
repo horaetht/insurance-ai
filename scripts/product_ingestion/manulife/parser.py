@@ -22,10 +22,19 @@ DOCUMENT_TYPES = (
 
 # /{lang}/individual/products/{category}/[{subcategory}/]{slug}.html. One segment after products/ is a
 # category landing page, not a product.
+# /{lang}/individual/products/{category}/[{subcategory}/][{more}/…]{slug}.html. Depth varies on the official site
+# (VHIS pages sit under health/vhis/voluntary-health-insurance-scheme/), so up to three directories may follow the
+# subcategory. One segment after products/ is a category landing page, not a product.
 _PRODUCT_PATH = re.compile(
     r"^/(?P<lang>zh-hk|en)/individual/products/(?P<category>[a-z0-9-]+)/"
-    r"(?:(?P<subcategory>[a-z0-9-]+)/)?(?P<slug>[a-z0-9-]+)\.html$"
+    r"(?:(?P<subcategory>[a-z0-9-]+)/)?(?:[a-z0-9-]+/){0,3}(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.html$"
 )
+# Documents under these path segments are marketing material (offers, campaigns), never the product brochure.
+PROMOTIONAL_PATH_SEGMENTS = frozenset({"promotions"})
+
+
+def is_promotional_url(url):
+    return any(segment.lower() in PROMOTIONAL_PATH_SEGMENTS for segment in urlsplit(url or "").path.split("/"))
 _PATH_LANGUAGES = {"zh-hk": "zh-HK", "en": "en", "zh-cn": "zh-CN", "sc": "zh-CN", "tc": "zh-HK"}
 
 # Ordered: the first rule whose keyword appears wins. Specific labels come before generic ones
@@ -46,7 +55,9 @@ _RULES = (
 _SELF_REFERENCES = (
     ("product_brochure", ("本產品單張", "本產品手冊", "本產品冊子", "本產品小冊子", "this product brochure",
                           "this brochure", "this product leaflet", "this leaflet")),
-    ("policy_provisions", ("本保單條款", "these policy provisions")),
+    # Not 本保單條款: brochures write 「根據本保單條款給予…賠償」 ("under this policy's provisions"), which refers to
+    # the policy, not to the document itself.
+    ("policy_provisions", ("these policy provisions",)),
 )
 
 _BLOCKS = frozenset({"li", "p", "td", "th", "dd", "dt", "div", "section", "article", "tr"})
@@ -94,7 +105,13 @@ def self_reference_types(text):
 
 
 def classify_document(anchor_text, url, context=None):
-    """Return (document_type, basis). Unrecognised documents are 'other' with basis None."""
+    """Return (document_type, basis). Unrecognised documents are 'other' with basis None.
+
+    The path is checked before the words: a promotional document stays 'other' even when its link says
+    單張 / leaflet, so it can never be picked as the canonical product brochure.
+    """
+    if is_promotional_url(url):
+        return "other", "promotional_path"
     filename = unquote(PurePosixPath(urlsplit(url).path).name)
     return classify_texts((("anchor_text", anchor_text), ("filename", filename), ("surrounding_text", context)))
 
@@ -252,6 +269,7 @@ def parse_product_page(html, page_url, hosts=None):
             "title": text or unquote(PurePosixPath(urlsplit(url).path).name),
             "source_url": url,
             "language": path_language(url),
+            "promotional": is_promotional_url(url),
         })
     if not documents:
         warnings.append("no_documents_found")

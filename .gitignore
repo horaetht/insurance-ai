@@ -31,3 +31,6 @@ supabase/.branches/
 
 # Runtime output of the Manulife PDF importer from real PDFs (#26): regenerate locally, never commit.
 data/staging/manulife-import/
+
+# Product facts prototype output from real PDFs (#28): local review only, never commit.
+data/staging/product-facts/

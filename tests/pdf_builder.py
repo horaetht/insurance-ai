@@ -14,15 +14,29 @@ def _utf16(text):
     return "".join(f"{b:02X}" for b in text.encode("utf-16-be"))
 
 
-def build_pdf(pages, *, title=None, subject=None, xmp_title=None, compress=True, object_stream=False,
-              encrypted=False, javascript=False, reversed_text=False, info_title_bytes=None):
-    """pages: list of pages, each a list of text lines. Returns PDF bytes."""
+CID_BASE = 200  # first CID used for non-ASCII characters (keeps clear of control-character code points)
+
+
+def cid_assignments(pages):
+    """char → CID for every character of every non-ASCII line, in order of first use."""
     cids = {}
     for page in pages:
         for line in page:
             if not line.isascii():
                 for char in line:
-                    cids.setdefault(char, len(cids) + 1)
+                    cids.setdefault(char, CID_BASE + len(cids))
+    return cids
+
+
+def build_pdf(pages, *, title=None, subject=None, xmp_title=None, compress=True, object_stream=False,
+              encrypted=False, javascript=False, reversed_text=False, info_title_bytes=None,
+              cns1_without_unicode=False):
+    """pages: list of pages, each a list of text lines. Returns PDF bytes.
+
+    cns1_without_unicode: draw non-ASCII lines with an Adobe-CNS1 CIDFontType0 font that has no ToUnicode map
+    (like the ManuTerm brochure), so text extraction returns raw CIDs (see cid_assignments).
+    """
+    cids = cid_assignments(pages)
 
     objects = {}  # num → bytes body (without "N 0 obj")
     streams = {}  # num → (dict text, data)
@@ -64,9 +78,14 @@ def build_pdf(pages, *, title=None, subject=None, xmp_title=None, compress=True,
     objects[1] = catalog + " >>"
     objects[2] = f"<< /Type /Pages /Kids [{' '.join(f'{n} 0 R' for n in page_nums)}] /Count {len(page_nums)} >>"
     objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-    objects[5] = ("<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-H /ToUnicode 6 0 R "
-                  "/DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Synthetic /DW 1000 "
-                  "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >>")
+    if cns1_without_unicode:
+        objects[5] = ("<< /Type /Font /Subtype /Type0 /BaseFont /SyntheticCNS /Encoding /Identity-H "
+                      "/DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /SyntheticCNS /DW 1000 "
+                      "/CIDSystemInfo << /Registry (Adobe) /Ordering (CNS1) /Supplement 7 >> >>] >>")
+    else:
+        objects[5] = ("<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /Identity-H /ToUnicode 6 0 R "
+                      "/DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Synthetic /DW 1000 "
+                      "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >>")
     cmap = ["/CIDInit /ProcSet findresource begin 12 dict begin begincmap",
             "1 begincodespacerange <0000> <FFFF> endcodespacerange",
             f"{len(cids)} beginbfchar"] + [f"<{cid:04X}> <{_utf16(char)}>" for char, cid in cids.items()] + \

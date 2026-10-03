@@ -1,0 +1,174 @@
+"""Fact model, validation, de-duplication and ordering (#28).
+
+A fact is a dict:
+  {"field", "category", "value", "conditions", "source": {"filename", "page", "section"},
+   "evidence", "extraction_method", "confidence", "review_status", "notes"}
+
+The central rule: a fact's evidence must appear verbatim (ignoring whitespace) in the text of the page it
+cites. A fact that cannot point at its words in the PDF is not a fact, whoever produced it (rule or AI).
+"""
+import json
+import re
+
+SCHEMA_VERSION = 1
+CONFIDENCE = ("high", "medium", "low")
+METHODS = ("deterministic", "ai", "hybrid")
+REVIEW_STATUS = "needs_review"
+MAX_EVIDENCE_CHARS = 160
+
+# Field catalogue: the prototype's vocabulary, grouped as in the #28 brief. Unknown fields are rejected so a
+# typo cannot silently create a new kind of fact.
+CATEGORIES = {
+    "identity": ("product_type", "product_nature", "whole_life_or_term", "savings_component", "participating",
+                 "universal_life_indicator"),
+    "eligibility": ("entry_age", "age_basis", "issue_region", "smoker_relevance", "gender_relevance", "risk_classes"),
+    "coverage": ("coverage_term", "death_benefit", "death_benefit_options", "death_benefit_payment_options",
+                 "minimum_nominal_amount", "conversion_options", "nominal_amount_changes"),
+    "premium": ("premium_payment_term", "level_premium_period", "premium_frequency", "policy_currency",
+                "payment_currencies", "premium_guarantee", "flexible_premium", "premium_adjustment",
+                "minimum_annual_premium", "maximum_premium"),
+    "savings_value": ("guaranteed_cash_value", "non_guaranteed_bonus", "guaranteed_crediting_rate",
+                      "crediting_rate_review", "withdrawals", "policy_loan", "target_asset_mix"),
+    "fees": ("premium_charge", "insurance_charge", "nominal_amount_charge", "surrender_charge", "net_loan_cost"),
+    "special_features": ("terminal_bonus_lock", "inflation_protection_option", "early_lapse_protection",
+                         "change_of_insured", "automatic_premium_loan", "policy_reverse_mortgage_eligibility",
+                         "coverage_beyond_age_100"),
+    "risks_conditions": ("grace_period", "suicide_clause_period", "cooling_off_period", "termination_conditions",
+                         "key_exclusions", "liquidity_risk", "currency_risk", "credit_risk", "inflation_risk",
+                         "early_surrender_risk"),
+}
+FIELD_CATEGORY = {field: category for category, fields in CATEGORIES.items() for field in fields}
+CATEGORY_ORDER = {category: index for index, category in enumerate(CATEGORIES)}
+CURRENCIES = {"美元": "USD", "港元": "HKD", "澳門幣": "MOP"}
+
+
+class FactError(ValueError):
+    """A fact breaks the model's rules."""
+
+
+def compact(text):
+    """Whitespace-free form used for matching and grounding (PDF text breaks lines and pads CJK with spaces)."""
+    return re.sub(r"\s+", "", text or "")
+
+
+def fact(field, value, *, page, evidence, filename, confidence, conditions=None, section=None,
+         method="deterministic", notes=None):
+    return {
+        "field": field,
+        "category": FIELD_CATEGORY.get(field),
+        "value": value,
+        "conditions": conditions or {},
+        "source": {"filename": filename, "page": page, "section": section},
+        "evidence": evidence,
+        "extraction_method": method,
+        "confidence": confidence,
+        "review_status": REVIEW_STATUS,
+        "notes": notes,
+    }
+
+
+def _check_value(field, value, path="value"):
+    """Numbers stay numbers and money keeps its currency, recursively."""
+    if isinstance(value, dict):
+        if "amount" in value:
+            if not isinstance(value["amount"], (int, float)) or isinstance(value["amount"], bool):
+                raise FactError(f"{field}: {path}.amount must be numeric")
+            if value.get("currency") not in CURRENCIES.values():
+                raise FactError(f"{field}: {path} money needs a currency code")
+        if "percent" in value and (not isinstance(value["percent"], (int, float)) or isinstance(value["percent"], bool)):
+            raise FactError(f"{field}: {path}.percent must be numeric")
+        for key, item in value.items():
+            _check_value(field, item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_value(field, item, f"{path}[{index}]")
+
+
+def validate_fact(item, pages):
+    """Raises FactError. `pages` maps page number → list of texts the evidence may come from."""
+    for key in ("field", "value", "source", "evidence", "extraction_method", "confidence", "review_status"):
+        if key not in item:
+            raise FactError(f"missing {key}")
+    field = item["field"]
+    if field not in FIELD_CATEGORY:
+        raise FactError(f"unknown field {field!r}")
+    if item.get("category") != FIELD_CATEGORY[field]:
+        raise FactError(f"{field}: category must be {FIELD_CATEGORY[field]!r}")
+    if item["confidence"] not in CONFIDENCE:
+        raise FactError(f"{field}: confidence must be one of {CONFIDENCE}")
+    if item["extraction_method"] not in METHODS:
+        raise FactError(f"{field}: extraction_method must be one of {METHODS}")
+    if item["review_status"] != REVIEW_STATUS:
+        raise FactError(f"{field}: review_status must be {REVIEW_STATUS!r}")
+    if not isinstance(item.get("conditions"), dict):
+        raise FactError(f"{field}: conditions must be an object")
+    source = item["source"] or {}
+    if not source.get("filename"):
+        raise FactError(f"{field}: source.filename is required")
+    if not isinstance(source.get("page"), int) or isinstance(source.get("page"), bool) or source["page"] < 1:
+        raise FactError(f"{field}: source.page must be a page number")
+    evidence = item["evidence"]
+    if not isinstance(evidence, str) or not compact(evidence):
+        raise FactError(f"{field}: evidence is required")
+    if len(evidence) > MAX_EVIDENCE_CHARS:
+        raise FactError(f"{field}: evidence longer than {MAX_EVIDENCE_CHARS} characters")
+    if item["value"] in (None, {}, []):
+        raise FactError(f"{field}: an empty value is not a fact (omit it instead)")
+    _check_value(field, item["value"])
+    texts = pages.get(source["page"])
+    if texts is None:
+        raise FactError(f"{field}: page {source['page']} does not exist")
+    if not any(compact(evidence) in compact(text) for text in texts):
+        raise FactError(f"{field}: evidence not found verbatim on page {source['page']}")
+
+
+def _key(item):
+    return json.dumps([item["field"], item["conditions"], item["value"]], ensure_ascii=False, sort_keys=True)
+
+
+def sort_key(item):
+    return (CATEGORY_ORDER[item["category"]], CATEGORIES[item["category"]].index(item["field"]),
+            json.dumps(item["conditions"], ensure_ascii=False, sort_keys=True),
+            item["source"]["page"], item["evidence"])
+
+
+def finalise(candidates, pages):
+    """Validate, drop duplicates, flag conflicts and sort. Returns (facts, warnings); never raises."""
+    accepted, warnings, seen = [], [], {}
+    for item in candidates:
+        try:
+            validate_fact(item, pages)
+        except FactError as error:
+            warnings.append(f"rejected: {error}")
+            continue
+        key = _key(item)
+        if key in seen:
+            # Same field, conditions and value: one fact. Keep the better-supported copy, remember the other page.
+            kept = seen[key]
+            if CONFIDENCE.index(item["confidence"]) < CONFIDENCE.index(kept["confidence"]):
+                item["also_on_pages"] = kept.get("also_on_pages", [])
+                item, kept = kept, item
+                seen[key] = kept
+                accepted[accepted.index(item)] = kept
+            pages_seen = kept.setdefault("also_on_pages", [])
+            if item["source"]["page"] != kept["source"]["page"] and item["source"]["page"] not in pages_seen:
+                pages_seen.append(item["source"]["page"])
+            if not pages_seen:
+                del kept["also_on_pages"]
+            continue
+        seen[key] = item
+        accepted.append(item)
+    by_slot = {}
+    for item in accepted:
+        slot = json.dumps([item["field"], item["conditions"]], ensure_ascii=False, sort_keys=True)
+        by_slot.setdefault(slot, []).append(item)
+    for slot, items in by_slot.items():
+        if len(items) > 1:
+            field = items[0]["field"]
+            warnings.append(f"conflict: {field} {items[0]['conditions'] or ''} has {len(items)} different values "
+                            f"(pages {sorted(i['source']['page'] for i in items)}); kept all for review")
+    for item in accepted:
+        if "also_on_pages" in item:
+            item["also_on_pages"].sort()
+    accepted.sort(key=sort_key)
+    return accepted, sorted(set(warnings), key=warnings.index)

@@ -68,9 +68,10 @@ PROTECTOR = [
          rule_scope="pilot_v1"),
     fact("premium_payment_term", {"to_age": 75}, page=3, evidence="保費繳付期至75歲", confidence="low",
          rule_scope="pilot_v1", notes="decoded table; column binding by order"),
-    # 7. one fact stated on several pages
+    # 7. one fact stated on several pages, twice on its first page
     fact("grace_period", {"value": 31, "unit": "days"}, page=7, evidence="31天寬限期", rule_scope="pilot_v1",
-         also_on_pages=[8, 9], also_found=[{"page": 8, "section": None, "evidence": "您可獲31天寬限期"},
+         also_on_pages=[8, 9], also_found=[{"page": 7, "section": None, "evidence": "寬限期：31天"},
+                                           {"page": 8, "section": None, "evidence": "您可獲31天寬限期"},
                                            {"page": 9, "section": "重要事項", "evidence": "寬限期為31天"}]),
     # 8. structured formula
     fact("death_benefit", {"higher_of": ["guaranteed_cash_value",

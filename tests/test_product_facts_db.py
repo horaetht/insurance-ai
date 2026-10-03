@@ -3,7 +3,9 @@
 The database half is tested in web/db/productFacts*.test.ts (PGlite) against the same committed files.
 """
 import copy
+import io
 import json
+import tempfile
 import re
 import unittest
 from pathlib import Path
@@ -13,7 +15,10 @@ from scripts.product_ingestion.facts.db_records import fact_id, transform
 from scripts.product_ingestion.facts.model import FIELD_CATEGORY, fact, finalise
 from scripts.product_ingestion.facts.vocabulary import (ConditionError, DOCUMENT_AUTHORITY, build_vocabulary,
                                                         normalise_conditions, strongest_authority)
+from scripts.product_ingestion.facts.load_vocabulary import APPLY_FUNCTION, PLAN_FUNCTION
+from scripts.product_ingestion.facts.load_vocabulary import main as load_vocabulary
 from tests import product_facts_synthetic
+from tests.test_catalog_writer import DEV_REF, GOOD_ENV, SECRET, FakeTransport
 
 MIGRATIONS = Path("supabase/migrations")
 
@@ -98,6 +103,82 @@ class FinaliseEvidenceTests(unittest.TestCase):
         self.assertEqual([(f["page"], f["evidence"]) for f in kept["also_found"]], [(2, "寬限期為31天"), (3, "31天寬限期")])
 
 
+    def test_same_page_different_wording_is_a_separate_fragment(self):
+        pages = {1: ["您可獲31天寬限期。寬限期為31天"], 2: ["寬限期為31天"]}
+        facts, _ = finalise([self.grace(1, "您可獲31天寬限期"), self.grace(1, "寬限期為31天"),
+                             self.grace(1, "您可獲 31天寬限期"), self.grace(2, "寬限期為31天")], pages)
+        kept = facts[0]
+        self.assertEqual(kept["also_on_pages"], [2])
+        # the whitespace variant is the same wording; the second wording on page 1 is kept
+        self.assertEqual([(f["page"], f["evidence"]) for f in kept["also_found"]], [(1, "寬限期為31天"), (2, "寬限期為31天")])
+
+    def test_a_better_copy_does_not_repeat_its_own_fragment(self):
+        pages = {1: ["您可獲31天寬限期"], 2: ["您可獲31天寬限期"]}
+        facts, _ = finalise([self.grace(2, "您可獲31天寬限期", "medium"), self.grace(1, "您可獲31天寬限期", "medium"),
+                             self.grace(1, "您可獲31天寬限期")], pages)
+        kept = facts[0]
+        self.assertEqual((kept["source"]["page"], kept["confidence"]), (1, "high"))
+        self.assertEqual(kept["also_on_pages"], [2])
+        self.assertEqual([f["page"] for f in kept["also_found"]], [2])
+
+
+class VocabularyLoaderTests(unittest.TestCase):
+    PLAN = {"fact_types": [{"fact_type": "entry_age", "action": "create"}],
+            "condition_keys": [{"condition_key": "plan_option", "action": "update", "changes": ["description"]}],
+            "unlisted": {"fact_types": ["old_type"], "condition_keys": []}, "blockers": []}
+
+    def run_cli(self, *args, env=GOOD_ENV, transport=None):
+        transport = transport or FakeTransport(body=self.PLAN)
+        out, err = io.StringIO(), io.StringIO()
+        code = load_vocabulary(list(args), env=env, transport=transport, out=out, err=err)
+        return code, out.getvalue() + err.getvalue(), transport
+
+    def test_a_mode_is_required(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+
+    def test_preflight_only_needs_no_credentials_or_network(self):
+        code, output, transport = self.run_cli("--preflight-only", env={})
+        self.assertEqual((code, transport.calls), (0, []))
+        self.assertIn("103 fact types, 27 condition keys", output)
+
+    def test_dry_run_calls_only_the_plan_on_development(self):
+        code, output, transport = self.run_cli("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual([(c[0], c[2]) for c in transport.calls], [(DEV_REF, PLAN_FUNCTION)])
+        body = transport.calls[0][3]["p_vocabulary"]
+        self.assertEqual((len(body["fact_types"]), len(body["condition_keys"])), (103, 27))
+        self.assertNotIn("document_authority", body)
+        self.assertIn("kept, never deleted", output)
+        self.assertIn("Dry run only", output)
+        self.assertNotIn(SECRET, output)
+
+    def test_apply_calls_apply(self):
+        code, output, transport = self.run_cli("--apply")
+        self.assertEqual((code, [c[2] for c in transport.calls]), (0, [APPLY_FUNCTION]))
+
+    def test_guard_refuses_other_projects_before_any_call(self):
+        for env in ({}, {**GOOD_ENV, "SUPABASE_PROJECT_REF": "abcdefghijklmnopqrst"},
+                    {**GOOD_ENV, "EXPECTED_SUPABASE_PROJECT_REF": "abcdefghijklmnopqrst"},
+                    {k: v for k, v in GOOD_ENV.items() if k != "SUPABASE_SECRET_KEY"}):
+            code, _, transport = self.run_cli("--dry-run", env=env)
+            self.assertEqual((code, transport.calls), (2, []))
+
+    def test_blockers_and_stale_files_stop(self):
+        code, output, _ = self.run_cli("--dry-run", transport=FakeTransport(body={**self.PLAN, "blockers": [
+            {"fact_type": "entry_age", "blocker": "reactivation_not_allowed"}]}))
+        self.assertEqual(code, 1)
+        self.assertIn("reactivation_not_allowed", output)
+        with tempfile.TemporaryDirectory() as directory:
+            stale = Path(directory) / "vocabulary.json"
+            data = json.loads(vocabulary.render())
+            data["fact_types"][0]["classification"] = "shared"
+            stale.write_text(json.dumps(data), encoding="utf-8")
+            code, output, transport = self.run_cli("--dry-run", "--vocabulary", str(stale))
+            self.assertEqual((code, transport.calls), (1, []))
+            self.assertIn("not the generated seed", output)
+
+
 class TransformTests(unittest.TestCase):
     def setUp(self):
         self.records = product_facts_synthetic.records()
@@ -113,7 +194,7 @@ class TransformTests(unittest.TestCase):
             self.assertGreaterEqual(len(record["evidence"]), 1)
             self.assertEqual(record["source_authority"], "product_summary")
         grace = next(r for r in self.records["facts"] if r["fact_type"] == "grace_period")
-        self.assertEqual([e["page_number"] for e in grace["evidence"]], [7, 8, 9])
+        self.assertEqual([e["page_number"] for e in grace["evidence"]], [7, 7, 8, 9])
 
     def test_ids_are_deterministic(self):
         self.assertEqual(self.records, product_facts_synthetic.records())

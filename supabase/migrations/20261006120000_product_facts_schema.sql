@@ -13,7 +13,8 @@
 --   * Facts are inserted as needs_review only. Approval / rejection is a later UPDATE by a reviewer.
 --   * source_authority is the strongest authority among the fact's evidence documents (a brochure is a
 --     product_summary, never contractual) and is checked at commit.
---   * Vocabulary rows are data, loaded from data/catalog/product-fact-vocabulary.json by server code. This
+--   * Vocabulary rows are data, loaded from data/catalog/product-fact-vocabulary.json through
+--     product_fact_vocabulary_plan / _apply (scripts/product_ingestion/facts/load_vocabulary.py). This
 --     migration seeds nothing.
 --
 -- Access follows the Product Catalog: RLS on, no policies, no anon / authenticated privileges, service_role
@@ -133,13 +134,17 @@ create table public.product_fact_evidence (
   -- Verbatim wording from that page (whitespace aside). Never the document URL: that is product_documents'.
   evidence_text text not null check (btrim(evidence_text) <> '' and char_length(evidence_text) <= 2000),
   extraction_metadata jsonb not null default '{}' check (jsonb_typeof(extraction_metadata) = 'object'),
-  created_at timestamptz not null default now(),
-  unique (product_fact_id, product_document_id, page_number)
+  created_at timestamptz not null default now()
 );
 
 comment on table public.product_fact_evidence is
-  'Where a fact is stated: one row per document page. Replaces the prototype also_on_pages list.';
+  'Where a fact is stated: one row per evidence fragment (document, page, exact wording). Replaces also_on_pages.';
 
+-- Several fragments on one page may support one fact; only an exact repeat is refused. The exact text is
+-- compared through md5() because a btree entry cannot hold 2000 CJK characters (~6 KB). md5 is a
+-- deduplication key here, not a security control: a collision could only refuse a row loudly, never merge two.
+create unique index product_fact_evidence_fragment_key
+  on public.product_fact_evidence (product_fact_id, product_document_id, page_number, md5(evidence_text));
 create index product_fact_evidence_document_idx on public.product_fact_evidence (product_document_id);
 
 -- ---------------------------------------------------------------------------------------------------
@@ -350,6 +355,165 @@ create trigger product_condition_keys_set_updated_at before update on public.pro
   for each row execute function public.product_catalog_set_updated_at();
 
 -- ---------------------------------------------------------------------------------------------------
+-- Vocabulary load (data/catalog/product-fact-vocabulary.json), service_role only. Same contract as the catalog
+-- import: plan is STABLE (reads only) and says create / update / unchanged per row plus blockers; apply re-plans
+-- in the same transaction, refuses if anything is blocked, then writes. Rules:
+--   * rows are never deleted; rows missing from the file are reported as unlisted and kept;
+--   * an inactive row is never reactivated by a load (blocker); deactivation in the file is an update;
+--   * a fact type's category and a condition key's business_condition are identity, not metadata (blocker);
+--   * a null display name in the file never clears a label already stored (labels may be written later).
+create function public.product_fact_vocabulary_plan(p_vocabulary jsonb)
+returns jsonb
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_item jsonb;
+  v_type public.product_fact_types;
+  v_key public.product_condition_keys;
+  v_changes jsonb;
+  v_field text;
+  v_blockers jsonb := '[]';
+  v_types jsonb := '[]';
+  v_keys jsonb := '[]';
+  v_seen text[] := '{}';
+begin
+  if p_vocabulary ->> 'schema_version' is distinct from '1'
+     or jsonb_typeof(p_vocabulary -> 'fact_types') is distinct from 'array'
+     or jsonb_typeof(p_vocabulary -> 'condition_keys') is distinct from 'array' then
+    raise exception 'vocabulary needs schema_version 1 and fact_types / condition_keys arrays';
+  end if;
+
+  for v_item in select value from jsonb_array_elements(p_vocabulary -> 'fact_types') loop
+    if coalesce(v_item ->> 'fact_type', '') = '' or (v_item ->> 'fact_type') = any (v_seen) then
+      v_blockers := v_blockers || jsonb_build_object('fact_type', v_item ->> 'fact_type', 'blocker', 'missing_or_duplicate');
+      continue;
+    end if;
+    v_seen := v_seen || (v_item ->> 'fact_type');
+    select * into v_type from public.product_fact_types where fact_type = v_item ->> 'fact_type';
+    if not found then
+      v_types := v_types || jsonb_build_object('fact_type', v_item ->> 'fact_type', 'action', 'create');
+      continue;
+    end if;
+    if v_type.category is distinct from v_item ->> 'category' then
+      v_blockers := v_blockers || jsonb_build_object('fact_type', v_type.fact_type, 'blocker', 'category_change');
+    end if;
+    if not v_type.active and (v_item ->> 'active')::boolean then
+      v_blockers := v_blockers || jsonb_build_object('fact_type', v_type.fact_type, 'blocker', 'reactivation_not_allowed');
+    end if;
+    v_changes := '[]';
+    foreach v_field in array array['display_name_zh_hk', 'display_name_en', 'classification', 'default_value_shape',
+                                    'recommendation_use', 'requires_human_review', 'requires_policy_confirmation',
+                                    'active'] loop
+      if v_field like 'display_name_%' and v_item -> v_field = 'null'::jsonb then
+        continue;  -- an empty label in the file keeps what is stored
+      end if;
+      if (to_jsonb(v_type) -> v_field) is distinct from (v_item -> v_field) then
+        v_changes := v_changes || to_jsonb(v_field);
+      end if;
+    end loop;
+    v_types := v_types || jsonb_build_object('fact_type', v_type.fact_type,
+      'action', case when jsonb_array_length(v_changes) > 0 then 'update' else 'unchanged' end, 'changes', v_changes);
+  end loop;
+
+  v_seen := '{}';
+  for v_item in select value from jsonb_array_elements(p_vocabulary -> 'condition_keys') loop
+    if coalesce(v_item ->> 'condition_key', '') = '' or (v_item ->> 'condition_key') = any (v_seen) then
+      v_blockers := v_blockers || jsonb_build_object('condition_key', v_item ->> 'condition_key', 'blocker', 'missing_or_duplicate');
+      continue;
+    end if;
+    v_seen := v_seen || (v_item ->> 'condition_key');
+    select * into v_key from public.product_condition_keys where condition_key = v_item ->> 'condition_key';
+    if not found then
+      v_keys := v_keys || jsonb_build_object('condition_key', v_item ->> 'condition_key', 'action', 'create');
+      continue;
+    end if;
+    if v_key.business_condition is distinct from (v_item ->> 'business_condition')::boolean then
+      v_blockers := v_blockers || jsonb_build_object('condition_key', v_key.condition_key, 'blocker', 'business_condition_change');
+    end if;
+    if not v_key.active and (v_item ->> 'active')::boolean then
+      v_blockers := v_blockers || jsonb_build_object('condition_key', v_key.condition_key, 'blocker', 'reactivation_not_allowed');
+    end if;
+    v_changes := '[]';
+    foreach v_field in array array['description', 'value_kind', 'active'] loop
+      if (to_jsonb(v_key) -> v_field) is distinct from (v_item -> v_field) then
+        v_changes := v_changes || to_jsonb(v_field);
+      end if;
+    end loop;
+    v_keys := v_keys || jsonb_build_object('condition_key', v_key.condition_key,
+      'action', case when jsonb_array_length(v_changes) > 0 then 'update' else 'unchanged' end, 'changes', v_changes);
+  end loop;
+
+  return jsonb_build_object(
+    'fact_types', v_types,
+    'condition_keys', v_keys,
+    'unlisted', jsonb_build_object(
+      'fact_types', coalesce((select jsonb_agg(t.fact_type order by t.fact_type) from public.product_fact_types t
+                              where not exists (select 1 from jsonb_array_elements(p_vocabulary -> 'fact_types') i
+                                                where i ->> 'fact_type' = t.fact_type)), '[]'),
+      'condition_keys', coalesce((select jsonb_agg(k.condition_key order by k.condition_key) from public.product_condition_keys k
+                                  where not exists (select 1 from jsonb_array_elements(p_vocabulary -> 'condition_keys') i
+                                                    where i ->> 'condition_key' = k.condition_key)), '[]')),
+    'blockers', v_blockers);
+end;
+$$;
+
+create function public.product_fact_vocabulary_apply(p_vocabulary jsonb)
+returns jsonb
+language plpgsql
+volatile
+set search_path = ''
+as $$
+declare
+  v_plan jsonb;
+  v_item jsonb;
+begin
+  perform pg_advisory_xact_lock(hashtext('public.product_fact_vocabulary'));
+  v_plan := public.product_fact_vocabulary_plan(p_vocabulary);
+  if jsonb_array_length(v_plan -> 'blockers') > 0 then
+    raise exception using errcode = 'P0001', message = 'product fact vocabulary load blocked',
+      detail = (v_plan -> 'blockers')::text;
+  end if;
+
+  for v_item in select value from jsonb_array_elements(p_vocabulary -> 'fact_types') loop
+    insert into public.product_fact_types as t (fact_type, category, display_name_zh_hk, display_name_en, classification,
+      default_value_shape, recommendation_use, requires_human_review, requires_policy_confirmation, active)
+    values (v_item ->> 'fact_type', v_item ->> 'category', v_item ->> 'display_name_zh_hk', v_item ->> 'display_name_en',
+      v_item ->> 'classification', v_item ->> 'default_value_shape', v_item ->> 'recommendation_use',
+      (v_item ->> 'requires_human_review')::boolean, (v_item ->> 'requires_policy_confirmation')::boolean,
+      (v_item ->> 'active')::boolean)
+    on conflict (fact_type) do update set
+      display_name_zh_hk = coalesce(excluded.display_name_zh_hk, t.display_name_zh_hk),
+      display_name_en = coalesce(excluded.display_name_en, t.display_name_en),
+      classification = excluded.classification,
+      default_value_shape = excluded.default_value_shape,
+      recommendation_use = excluded.recommendation_use,
+      requires_human_review = excluded.requires_human_review,
+      requires_policy_confirmation = excluded.requires_policy_confirmation,
+      active = excluded.active
+    where (t.display_name_zh_hk, t.display_name_en, t.classification, t.default_value_shape, t.recommendation_use,
+           t.requires_human_review, t.requires_policy_confirmation, t.active)
+          is distinct from
+          (coalesce(excluded.display_name_zh_hk, t.display_name_zh_hk), coalesce(excluded.display_name_en, t.display_name_en),
+           excluded.classification, excluded.default_value_shape, excluded.recommendation_use,
+           excluded.requires_human_review, excluded.requires_policy_confirmation, excluded.active);
+  end loop;
+
+  for v_item in select value from jsonb_array_elements(p_vocabulary -> 'condition_keys') loop
+    insert into public.product_condition_keys as k (condition_key, description, value_kind, business_condition, active)
+    values (v_item ->> 'condition_key', v_item ->> 'description', v_item ->> 'value_kind',
+      (v_item ->> 'business_condition')::boolean, (v_item ->> 'active')::boolean)
+    on conflict (condition_key) do update set
+      description = excluded.description, value_kind = excluded.value_kind, active = excluded.active
+    where (k.description, k.value_kind, k.active) is distinct from (excluded.description, excluded.value_kind, excluded.active);
+  end loop;
+
+  return v_plan || jsonb_build_object('applied', true);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------------------------------
 alter table public.product_fact_types enable row level security;
 alter table public.product_condition_keys enable row level security;
 alter table public.product_facts enable row level security;
@@ -369,9 +533,11 @@ revoke truncate, references, trigger on table
 revoke all on function
   public.product_document_source_authority(text), public.product_source_authority_rank(text),
   public.product_fact_recommendation_gate(text, text, boolean, boolean, text),
-  public.product_facts_guard(), public.product_fact_evidence_guard(), public.product_facts_check_commit()
+  public.product_facts_guard(), public.product_fact_evidence_guard(), public.product_facts_check_commit(),
+  public.product_fact_vocabulary_plan(jsonb), public.product_fact_vocabulary_apply(jsonb)
   from public, anon, authenticated;
 grant execute on function
   public.product_document_source_authority(text), public.product_source_authority_rank(text),
-  public.product_fact_recommendation_gate(text, text, boolean, boolean, text)
+  public.product_fact_recommendation_gate(text, text, boolean, boolean, text),
+  public.product_fact_vocabulary_plan(jsonb), public.product_fact_vocabulary_apply(jsonb)
   to service_role;

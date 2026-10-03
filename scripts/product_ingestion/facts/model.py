@@ -160,21 +160,27 @@ def finalise(candidates, pages):
             # Same field, conditions and value: one fact. Keep the better-supported copy, remember the other page.
             kept = seen[key]
             if CONFIDENCE.index(item["confidence"]) < CONFIDENCE.index(kept["confidence"]):
-                item["also_on_pages"] = kept.pop("also_on_pages", [])
-                item["also_found"] = kept.pop("also_found", [])
+                primary = (item["source"]["page"], compact(item["evidence"]))
+                item["also_on_pages"] = [p for p in kept.pop("also_on_pages", []) if p != primary[0]]
+                item["also_found"] = [other for other in kept.pop("also_found", [])
+                                      if (other["page"], compact(other["evidence"])) != primary]
                 item, kept = kept, item
                 seen[key] = kept
                 accepted[accepted.index(item)] = kept
             pages_seen = kept.setdefault("also_on_pages", [])
             found = kept.setdefault("also_found", [])
-            if item["source"]["page"] != kept["source"]["page"] and item["source"]["page"] not in pages_seen:
-                pages_seen.append(item["source"]["page"])
-                # The other copy's own words, verified on its own page: one evidence row per page later.
-                found.append({"page": item["source"]["page"], "section": item["source"].get("section"),
-                              "evidence": item["evidence"]})
-            if not pages_seen:
-                del kept["also_on_pages"]
-                del kept["also_found"]
+            page = item["source"]["page"]
+            if page != kept["source"]["page"] and page not in pages_seen:
+                pages_seen.append(page)
+            # The other copy's own words, verified on its own page. A different wording on the same page is a
+            # separate fragment (one evidence row each later); only the same wording (whitespace aside) is dropped.
+            fragments = [(kept["source"]["page"], compact(kept["evidence"]))]
+            fragments += [(other["page"], compact(other["evidence"])) for other in found]
+            if (page, compact(item["evidence"])) not in fragments:
+                found.append({"page": page, "section": item["source"].get("section"), "evidence": item["evidence"]})
+            for extra in ("also_on_pages", "also_found"):
+                if not kept[extra]:
+                    del kept[extra]
             continue
         seen[key] = item
         accepted.append(item)
@@ -190,6 +196,7 @@ def finalise(candidates, pages):
     for item in accepted:
         if "also_on_pages" in item:
             item["also_on_pages"].sort()
-            item["also_found"].sort(key=lambda found: found["page"])
+        if "also_found" in item:
+            item["also_found"].sort(key=lambda found: (found["page"], found["evidence"]))
     accepted.sort(key=sort_key)
     return accepted, sorted(set(warnings), key=warnings.index)

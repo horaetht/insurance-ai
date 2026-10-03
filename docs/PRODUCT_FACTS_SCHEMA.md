@@ -1,6 +1,6 @@
 # Product Facts 資料庫 schema（#31，設計）
 
-狀態：**只有本地 migration 及測試，尚未套用到任何 Supabase 項目。**
+狀態：#31 設計已批准；#31.5 已完成加固。**只有本地 migration 及測試，尚未套用到任何 Supabase 項目。**
 
 - Migration：`supabase/migrations/20261006120000_product_facts_schema.sql`
 - 詞彙種子：`data/catalog/product-fact-vocabulary.json`
@@ -65,7 +65,9 @@ product_condition_keys ··(觸發器檢查鍵)······┘        ▲   └�
 
 約束與檢查：
 
-- 唯一鍵 `(product_fact_id, product_document_id, page_number)`：同一事實在同一頁只有一行證據。
+- 唯一鍵 `(product_fact_id, product_document_id, page_number, md5(evidence_text))`：同一頁可以有多段不同字眼的證據，只有完全相同的字眼才算重複並被拒絕。
+  - 比較的是原文本身：只差空白的兩段文字在資料庫中算作不同片段。抽取器在產生證據前已經忽略空白差異去重，所以實際上不會出現。
+  - 用 `md5()` 而不直接對原文建唯一索引，是因為 2000 個中文字約 6 KB，超過 btree 索引項目的上限。md5 在這裏只用來去重，不是保安用途：萬一碰撞，只會令插入失敗並報錯，不會把兩段證據合併。
 - **每項事實最少要有一行證據**，由延遲約束觸發器在交易提交時檢查。因此事實及其證據必須在同一個交易內寫入。
 - 這張表取代原型的 `also_on_pages`。抽取器現在會為每個重複出現的頁面保留該頁自己的原文（`also_found`），不會把第一頁的原文套用到其他頁。
 
@@ -86,7 +88,24 @@ product_condition_keys ··(觸發器檢查鍵)······┘        ▲   └�
 
 「最多」語義保留為 `up_to`／`total_up_to`；同一數值不會同時當作下限。金額一定連同貨幣保存；多貨幣的值保存為清單。
 
-## 5. 條件
+## 5. `fact_aspect`（#31.5 確定保留）
+
+`fact_aspect` 表示一項事實在**語義上的組成部分**。它既不是適用條件，也不是抽取資料。
+
+| fact_type | fact_aspect | 意思 |
+| --- | --- | --- |
+| multiple_claims | `per_claim` | 每次賠償金額 |
+| multiple_claims | `claim_counts` | 可索償次數 |
+| multiple_claims | `claim_spacing` | 兩次索償相隔期 |
+| multiple_claims | `total` | 總賠償上限（「高達」→ `total_up_to`） |
+| accidental_death_benefit | `cap` | 跨保單最高總額 |
+| premium_holiday | `fee` | 手續費 |
+
+- 這幾項事實的業務條件可以完全相同，但描述的是同一保障的不同部分。如果把 aspect 放進 `conditions_jsonb`，它會被誤當成適用情況，日後實體化時會變成一個錯誤的篩選欄位。如果放進證據資料，這些事實會看似互相衝突，而且要跨表才能分辨。
+- 衝突的定義因此是：`(product_version_id, fact_type, fact_aspect, conditions_jsonb)` 相同而數值不同。
+- 現有 362 項事實中有 27 項帶有 aspect；已見的值見 PRODUCT_FACT_CONDITIONS.md 的 `aspect` 一行。
+
+## 5a. 條件
 
 條件例子：
 
@@ -208,7 +227,7 @@ typed rules，例如 eligibility_age_rules(product_version_id, issue_region, pre
 | `product_facts (fact_type, review_status)` | 跨產品查詢，例如 materializer 讀取「所有已核准的 entry_age」 |
 | `product_facts (product_version_id) where review_status = 'needs_review'` | 覆核待辦清單 |
 | `product_facts (supersedes_fact_id)` unique partial | 每項事實只可被取代一次；同時支援 FK 檢查 |
-| `product_fact_evidence (product_fact_id, product_document_id, page_number)` unique | 防止重複證據；亦是按事實查證據的索引 |
+| `product_fact_evidence (product_fact_id, product_document_id, page_number, md5(evidence_text))` unique | 防止完全重複的證據片段；亦是按事實查證據的索引 |
 | `product_fact_evidence (product_document_id)` | 文件 RESTRICT 檢查；查詢「這份文件支持哪些事實」 |
 
 不建的索引：
@@ -235,8 +254,29 @@ typed rules，例如 eligibility_age_rules(product_version_id, issue_region, pre
 - 測試檢查種子檔是否最新。
 - 不放在 migration 內：詞彙是資料，經常會改；每次改動都寫 migration 會令 schema 歷史混雜資料變更。
 - 不使用 PostgreSQL enum：值要經常增加。enum 不能在交易中隨意加值，亦不能移除或停用；文字鍵加參考表可以標示 `active = false`，舊事實仍然有效。
-- 載入方式：伺服器端以 service_role 寫入。本任務只在 PGlite 測試中載入，**沒有寫入任何遠端資料庫**。
+- 載入方式見第 14a 節。到目前為止只在 PGlite 測試中載入，**沒有寫入任何遠端資料庫**。
 - `display_name_zh_hk` 暫時留空，由人手撰寫，不由程式產生。
+
+## 14a. 詞彙載入器（#31.5）
+
+```text
+python -m scripts.product_ingestion.facts.load_vocabulary --preflight-only | --dry-run | --apply
+        → public.product_fact_vocabulary_plan(jsonb)   STABLE，只讀
+        → public.product_fact_vocabulary_apply(jsonb)  同一交易內重新規劃，有阻擋就拒絕，否則寫入
+```
+
+- 必須指定一個模式；不加 `--apply` 就不會寫入。
+- `--preflight-only`：只在本機檢查種子檔是否等同程式產生的版本，不需要憑證，不連網。
+- 遠端模式沿用 catalog writer 的 Development 防護：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` 必須等於 `supabase/development-project.json` 的 ref；如 CLI 已 link，亦須相同；`SUPABASE_SECRET_KEY` 只從環境讀取。程式沒有任何 Production 設定。
+- 計劃結果逐行列出 `create`、`update`（並列出更改的欄位）或 `unchanged`，另列出 `unlisted` 及 `blockers`。
+- 規則：
+  - **不會刪除任何詞彙行**。種子檔中沒有的行列為 unlisted，並保留。
+  - **不會重新啟用已停用的行**，這是阻擋項；在種子檔中把行停用則屬一般更新。
+  - 事實類型的 `category` 及條件鍵的 `business_condition` 屬身份，不是 metadata，更改它們是阻擋項。
+  - 種子檔中的顯示名稱為 null 時，不會清除資料庫中已有的名稱，所以中文名稱可以日後另行加入，而不用改動 `fact_type` 鍵。
+  - 任何無效值都會令整個載入回滾。
+  - 重複載入是冪等的：沒有改動的行不會更新 `updated_at`。
+- 兩個函式只授予 service_role。測試在 PGlite 中執行；**到目前為止沒有在 Development 執行**。
 
 ## 15. v1 刻意不正規化的部分
 

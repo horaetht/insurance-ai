@@ -87,6 +87,43 @@ describe.skipIf(!available)("staging facts round-trip (local only)", () => {
     expect(perProduct).toEqual(expected);
   });
 
+  it("resolves every fact type and every condition key against the active vocabulary", async () => {
+    const [types] = await query<{ facts: number; resolved: number; distinct_types: number }>(
+      `select count(*)::int as facts, count(t.fact_type)::int as resolved, count(distinct f.fact_type)::int as distinct_types
+       from public.product_facts f left join public.product_fact_types t on t.fact_type = f.fact_type and t.category = f.category and t.active`,
+    );
+    expect(types.resolved).toBe(types.facts);
+    const keys = await query<{ key: string; uses: number; resolved: boolean }>(
+      `select k.key, count(*)::int as uses,
+         bool_and(exists (select 1 from public.product_condition_keys c where c.condition_key = k.key and c.active and c.business_condition)) as resolved
+       from public.product_facts f cross join lateral jsonb_object_keys(f.conditions_jsonb) as k(key) group by 1 order by 1`,
+    );
+    expect(keys.every((key) => key.resolved)).toBe(true);
+    const used = keys.map((key) => key.key);
+    for (const retired of ["aspect", "source_table", "applies_to"]) expect(used).not.toContain(retired);
+    expect(used).toContain("person_role");
+    expect(used).toContain("benefit_scope");
+    const [scope] = await query<{ entries: number; coded: number; labelled_only: number }>(
+      `select count(*)::int as entries, count(*) filter (where s ->> 'code' is not null)::int as coded,
+         count(*) filter (where s ->> 'code' is null and s ->> 'label_zh_hk' is not null)::int as labelled_only
+       from public.product_facts f cross join lateral jsonb_array_elements(f.conditions_jsonb -> 'benefit_scope') s
+       where f.conditions_jsonb ? 'benefit_scope'`,
+    );
+    expect(scope.coded + scope.labelled_only).toBe(scope.entries);
+    const [aspects] = await query<{ n: number }>("select count(*)::int as n from public.product_facts where fact_aspect is not null");
+    console.info(`staging vocabulary: ${types.distinct_types} fact types, ${keys.length} condition keys ` +
+      `(${used.join(", ")}); benefit_scope ${scope.coded} coded / ${scope.labelled_only} label-only; ${aspects.n} facts with an aspect`);
+  });
+
+  it("counts review states: everything needs review", async () => {
+    const rows = await query<{ review_status: string; n: number }>(
+      "select review_status, count(*)::int as n from public.product_facts group by 1 order by 1",
+    );
+    expect(rows).toEqual([{ review_status: "needs_review", n: records.facts.length }]);
+    console.info(`staging round-trip: ${loaded.facts} facts, ${loaded.evidence} evidence rows, ` +
+      `${records.report.conflict_groups.length} conflict groups, review states ${JSON.stringify(rows)}`);
+  });
+
   it("brochure-only facts are product_summary and blocked from recommendation until reviewed", async () => {
     const [summary] = await query<{ authorities: string[]; usable: number }>(
       `select array_agg(distinct f.source_authority) as authorities,

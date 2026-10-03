@@ -184,12 +184,13 @@ describe("synthetic records round-trip", () => {
     expect(synthetic.report.conflict_groups).toHaveLength(2);
   });
 
-  it("7. stores one evidence row per page for a fact stated on several pages", async () => {
+  it("7. stores one evidence row per fragment: several pages, and two wordings on one page", async () => {
     const evidence = await evidenceOf(byType("grace_period")[0].id);
-    expect(evidence.map((e) => [e.page_number, e.evidence_text, e.extraction_metadata.role])).toEqual([
-      [7, "31天寬限期", "primary"], [8, "您可獲31天寬限期", "duplicate"], [9, "寬限期為31天", "duplicate"],
+    expect(evidence.map((e) => [e.page_number, e.evidence_text, e.extraction_metadata.role]).sort()).toEqual([
+      [7, "31天寬限期", "primary"], [7, "寬限期：31天", "duplicate"], [8, "您可獲31天寬限期", "duplicate"],
+      [9, "寬限期為31天", "duplicate"],
     ]);
-    expect(evidence[2].source_section).toBe("重要事項");
+    expect(evidence.find((e) => e.page_number === 9)!.source_section).toBe("重要事項");
   });
 
   it("8. stores a formula as structured operands", async () => {

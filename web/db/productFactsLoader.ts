@@ -54,25 +54,17 @@ async function asServiceRole<T>(db: PGlite, work: (tx: Transaction) => Promise<T
   }
 }
 
-export async function loadVocabulary(db: PGlite, vocabulary: Vocabulary = readVocabulary()): Promise<void> {
-  await asServiceRole(db, async (tx) => {
-    for (const row of vocabulary.fact_types) {
-      await tx.query(
-        `insert into public.product_fact_types (fact_type, category, display_name_zh_hk, display_name_en, classification,
-           default_value_shape, recommendation_use, requires_human_review, requires_policy_confirmation, active)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [row.fact_type, row.category, row.display_name_zh_hk, row.display_name_en, row.classification,
-          row.default_value_shape, row.recommendation_use, row.requires_human_review, row.requires_policy_confirmation, row.active],
-      );
-    }
-    for (const row of vocabulary.condition_keys) {
-      await tx.query(
-        `insert into public.product_condition_keys (condition_key, description, value_kind, business_condition, active)
-         values ($1, $2, $3, $4, $5)`,
-        [row.condition_key, row.description, row.value_kind, row.business_condition, row.active],
-      );
-    }
-  });
+/** The two tables' rows, as scripts/product_ingestion/facts/load_vocabulary.py sends them. */
+export const vocabularyPayload = (vocabulary: Vocabulary = readVocabulary()) => ({
+  schema_version: 1, fact_types: vocabulary.fact_types, condition_keys: vocabulary.condition_keys,
+});
+
+/** Loads the vocabulary through public.product_fact_vocabulary_apply (the same path as the server loader). */
+export async function loadVocabulary(db: PGlite, vocabulary: Vocabulary = readVocabulary()): Promise<Record<string, unknown>> {
+  return asServiceRole(db, async (tx) =>
+    (await tx.query<{ plan: Record<string, unknown> }>("select public.product_fact_vocabulary_apply($1::jsonb) as plan", [
+      JSON.stringify(vocabularyPayload(vocabulary)),
+    ])).rows[0].plan);
 }
 
 export async function importCatalog(db: PGlite, batch: unknown): Promise<void> {

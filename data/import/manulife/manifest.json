@@ -11,12 +11,12 @@
       "product_name_en_hk": "ManuTerm",
       "category": "life",
       "subcategory": "life_protection",
-      "product_page_url": null,
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/manuterm.html",
       "documents": [
         {
           "filename": "manu-term.pdf",
           "document_type": "product_brochure",
-          "source_url": null
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/manu-term.pdf"
         }
       ]
     },
@@ -30,7 +30,7 @@
         {
           "filename": "manupremier-protector.pdf",
           "document_type": "product_brochure",
-          "source_url": null
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/manupremier-protector.pdf"
         }
       ]
     },
@@ -39,12 +39,12 @@
       "product_name_en_hk": "Universal Life",
       "category": "life",
       "subcategory": "life_protection",
-      "product_page_url": null,
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/universal-life.html",
       "documents": [
         {
           "filename": "universal-life.pdf",
           "document_type": "product_brochure",
-          "source_url": null
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/universal-life.pdf"
         }
       ]
     }

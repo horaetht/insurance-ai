@@ -119,7 +119,7 @@ python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/man
 - 文件編號：在所有已讀取頁面找 `MKT…` 編號及 `(MM/YYYY)`，正常文字優先，找不到才檢查倒序文字（舊 Safari 列印檔）。
 - 語言：以中文字數對英文**詞數**比較（先移除網址），所以中文產品冊子上的英文品牌名稱不會令結果變成 unknown。繁體 → `zh-HK`，英文 → `en-HK`；簡體或真正中英混合 → null。
 
-即使全部 match，每筆記錄仍是 `needs_review`：所有真實產品資料都須人工覆核。`source_url` 為 null 的文件在寫入 `product_documents` 前必須補上。
+即使全部 match，每筆記錄仍是 `needs_review`：所有真實產品資料都須人工覆核。**官方文件必須有官方來源**：`product_documents.source_url` 維持 `NOT NULL`，不會為了 importer 缺資料而改為 nullable。缺少 `source_url` 的記錄可以留在 staging 作 `needs_review`，但必須先在 manifest 補上下載網址，日後的 DB writer 才可寫入。每筆記錄的 `db_import_blockers` 列出自動檢查發現的阻礙（`source_url_missing`、`not_in_manifest`、`identity_mismatch`／`identity_unverified`、`document_type_conflict`、`unreadable_file`）；清單為空亦仍須人工覆核。
 
 ### 分類 taxonomy（`scripts/product_ingestion/manulife/taxonomy.py`）
 
@@ -161,8 +161,15 @@ PR #14 的 `data/staging/source-manifest.json` 及 `data/staging/products/*.json
 
 ## 套用 migration（未執行）
 
-repo 未有 `supabase/config.toml`（尚未執行 `supabase init`）。本地測試：`cd web && npm test` 會在 PGlite（WASM Postgres）中執行所有 migration 及 seed，並模擬 Supabase 的 `anon`／`authenticated`／`service_role`。套用到任何遠端 project 前：
+環境分工、CLI 指令及需要人手完成的步驟見 [SUPABASE.md](SUPABASE.md)。目前 migration 未套用到任何遠端 project。
+
+| Migration | 內容 |
+| --- | --- |
+| `20261002120000_product_catalog_foundation.sql` | 五張表、FK、index、check、trigger、RLS；撤銷 `anon`／`authenticated` 權限 |
+| `20261003120000_product_catalog_service_role_grants.sql` | 明確授予 `service_role` select／insert／update／delete。之前依賴 Supabase project 的預設權限；沒有預設權限的 project 中，伺服器會被拒絕存取（#26 以 PGlite 重現）。不授予 TRUNCATE |
+
+`cd web && npm test` 會在 PGlite 中執行所有 migration 及 seed，分別模擬有及沒有 Supabase 預設權限的 project。套用到任何遠端 project 前：
 
 1. 確認遠端已有的 schema（尤其是否已有同名 `insurers`／`products` 等表或 `product_catalog_set_updated_at` 函數；若有，migration 會失敗而不會覆蓋）。
-2. 先在非 production project 執行，經用戶授權後才處理 production。
-3. `supabase/seed.sql` 只供本地開發，不要在 production 執行。
+2. 先推到 Development project（`db push --dry-run`，再 `db push`），經用戶授權後才處理 production。
+3. `supabase/seed.sql` 只供本地開發（`db reset`），`db push` 不會執行它；不要在 production 執行。

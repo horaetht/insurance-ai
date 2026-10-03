@@ -86,6 +86,20 @@ class ManifestDrivenTests(ImportCase):
         self.assertEqual(record["status"], "needs_review")  # even a full match needs human review
         self.assertIn("source_url_missing: needs manual entry before database import", record["warnings"])
 
+    def test_db_import_blockers(self):
+        url = "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/synthetic.pdf"
+        listed = [{"filename": "synthetic.pdf", "document_type": "product_brochure", "source_url": url}]
+        self.assertEqual(self.import_one(brochure_pages())["db_import_blockers"], ["source_url_missing"])
+        self.assertEqual(self.import_one(brochure_pages(), documents=listed)["db_import_blockers"], [])
+        self.assertEqual(self.import_one(brochure_pages(zh="合成測試另一款保障計劃", en="Another Synthetic Plan"),
+                                         documents=listed)["db_import_blockers"], ["identity_mismatch"])
+        self.assertEqual(self.import_one([[ZH, "保單條款"], [BODY]], documents=listed)["db_import_blockers"],
+                         ["document_type_conflict"])
+        self.add("extra.pdf", build_pdf(brochure_pages()[1:]))
+        self.assertEqual(self.record("extra.pdf")["db_import_blockers"], ["source_url_missing", "not_in_manifest"])
+        _, summary = self.run_import()
+        self.assertEqual(summary["blocked_from_db_import"], 2)
+
     def test_partial_match(self):
         record = self.import_one([[ZH], [ZH, BODY, BODY], ["MKTPP63C (02/2026)"]])
         check = record["product"]["identity_check"]

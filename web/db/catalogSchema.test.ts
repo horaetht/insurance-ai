@@ -53,21 +53,46 @@ async function insertVersion(productId: string): Promise<string> {
   return rows[0].id;
 }
 
-beforeAll(async () => {
-  db = new PGlite();
-  await db.exec(`
+// defaultGrants: Supabase's usual default privileges, where new public tables are fully granted to all three
+// API roles. A project created without "automatically expose new tables" has none; both must behave the same.
+async function createDatabase(defaultGrants: boolean): Promise<PGlite> {
+  const database = new PGlite();
+  await database.exec(`
     create role anon nologin;
     create role authenticated nologin;
     create role service_role nologin bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
-    -- Supabase's default privileges: new public tables are fully granted to all three API roles.
-    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   `);
-  for (const migration of migrations) await db.exec(migration.sql);
-  await db.exec(seed);
+  if (defaultGrants) {
+    await database.exec("alter default privileges in schema public grant all on tables to anon, authenticated, service_role;");
+  }
+  for (const migration of migrations) await database.exec(migration.sql);
+  await database.exec(seed);
+  return database;
+}
+
+async function asRole<T>(database: PGlite, role: string, statement: string): Promise<T | string> {
+  await database.exec(`set role ${role}`);
+  try {
+    return (await database.query(statement)).rows as T;
+  } catch (error) {
+    return (error as { code?: string }).code ?? "unknown";
+  } finally {
+    await database.exec("reset role");
+  }
+}
+
+beforeAll(async () => {
+  db = await createDatabase(true);
 }, 60_000);
 
 describe("catalog migrations", () => {
+  it("are named for the Supabase CLI and applied in timestamp order", () => {
+    const names = migrations.map((migration) => migration.name);
+    for (const name of names) expect(name).toMatch(/^\d{14}_[a-z0-9_]+\.sql$/);
+    expect(new Set(names.map((name) => name.slice(0, 14))).size).toBe(names.length);
+  });
+
   it("only create objects: no drop, truncate, or auth schema changes", () => {
     for (const { name, sql } of migrations) {
       const code = sql.replace(/--.*$/gm, "");
@@ -175,6 +200,13 @@ describe("constraints", () => {
     ).toBe("23514");
   });
 
+  it("requires an official source_url for every document (no NULL, no blank)", async () => {
+    const productId = await insertProduct();
+    expect(await sqlError(db.query("insert into product_documents (product_id) values ($1)", [productId]))).toBe("23502");
+    expect(await sqlError(db.query("insert into product_documents (product_id, source_url) values ($1, null)", [productId]))).toBe("23502");
+    expect(await sqlError(db.query("insert into product_documents (product_id, source_url) values ($1, '')", [productId]))).toBe("23514");
+  });
+
   it("rejects malformed sha256 values and non-https document URLs", async () => {
     const productId = await insertProduct();
     expect(
@@ -248,29 +280,36 @@ describe("constraints", () => {
   });
 });
 
-describe("access", () => {
-  async function asRole<T>(role: string, statement: string): Promise<T | string> {
-    await db.exec(`set role ${role}`);
-    try {
-      return (await db.query(statement)).rows as T;
-    } catch (error) {
-      return (error as { code?: string }).code ?? "unknown";
-    } finally {
-      await db.exec("reset role");
-    }
-  }
+describe.each([
+  ["with Supabase default grants", true],
+  ["without default grants", false],
+])("access in a project %s", (_label, defaultGrants) => {
+  let database: PGlite;
+  beforeAll(async () => {
+    database = defaultGrants ? db : await createDatabase(false);
+  }, 60_000);
 
   it.each(["anon", "authenticated"])("%s cannot read, write or truncate any catalog table", async (role) => {
     for (const table of CATALOG_TABLES) {
-      expect(await asRole(role, `select * from ${table}`), table).toBe("42501");
-      expect(await asRole(role, `delete from ${table}`), table).toBe("42501");
-      expect(await asRole(role, `truncate ${table}`), table).toBe("42501");
+      expect(await asRole(database, role, `select * from ${table}`), table).toBe("42501");
+      expect(await asRole(database, role, `delete from ${table}`), table).toBe("42501");
+      expect(await asRole(database, role, `truncate ${table}`), table).toBe("42501");
     }
-    expect(await asRole(role, "insert into insurers (slug, name_en) values ('x', 'x')")).toBe("42501");
+    expect(await asRole(database, role, "insert into insurers (slug, name_en) values ('x', 'x')")).toBe("42501");
   });
 
-  it("service_role (server-side only) can read", async () => {
-    const rows = await asRole<{ slug: string }[]>("service_role", "select slug from insurers where slug = 'manulife-hk'");
+  it("service_role (server-side only) can read and write every catalog table", async () => {
+    for (const table of CATALOG_TABLES) {
+      expect(await asRole(database, "service_role", `select count(*) from ${table}`), table).not.toBe("42501");
+    }
+    const slug = `grant-check-${defaultGrants}`;
+    expect(await asRole(database, "service_role", `insert into insurers (slug, name_en) values ('${slug}', 'Grant check')`)).toEqual([]);
+    expect(await asRole(database, "service_role", `update insurers set active = false where slug = '${slug}'`)).toEqual([]);
+    expect(await asRole(database, "service_role", `delete from insurers where slug = '${slug}'`)).toEqual([]);
+  });
+
+  it("the seed is present", async () => {
+    const rows = await asRole<{ slug: string }[]>(database, "service_role", "select slug from insurers where slug = 'manulife-hk'");
     expect(rows).toEqual([{ slug: "manulife-hk" }]);
   });
 });

@@ -9,7 +9,9 @@ python -m scripts.product_ingestion.manulife.manifest data/import/manulife/manif
 python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/manulife
 ```
 
-結果寫到 `data/staging/manulife-import/import-results.json` 及 `import-summary.json`，全部為 `needs_review`，須人工核對。
+結果寫到 `data/staging/manulife-import/import-results.json` 及 `import-summary.json`，全部為 `needs_review`，須人工核對。該資料夾是本機產生的輸出，已被 `.gitignore`，不要 commit。
+
+**寫入資料庫前，每份文件的 `source_url`（官方 PDF 下載網址）必須已填在 manifest。** 資料庫要求官方來源（`product_documents.source_url` 不可為 null）；缺少網址的記錄只可留在 staging，`db_import_blockers` 會列出 `source_url_missing`。
 
 - `manifest.json` 決定產品身份、分類及文件類型；PDF 只用來核對名稱及類型，並補上 SHA-256、文件編號、日期、語言及頁數。兩者不一致時會標示 `mismatch`／`document_type_conflict`，不會自動選擇或修改 manifest。
 - PDF 不會進 Git：此資料夾除本 README 及 `manifest.json` 外，所有檔案都被 `.gitignore` 排除。`manifest.json` 只含公開的官方網址及分類，會 commit。

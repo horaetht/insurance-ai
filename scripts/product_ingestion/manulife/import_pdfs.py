@@ -439,6 +439,24 @@ def analyse_pdf(path, sha256, size, *, entry, max_bytes, timeout):
     return record
 
 
+def db_import_blockers(record):
+    """Reasons a future DB writer must not insert this record (docs/SUPABASE.md). Human review is
+    required in addition; an empty list means only that no automatic check failed."""
+    product, document = record["product"], record["document"]
+    blockers = []
+    if record["status"] == "error":
+        blockers.append("unreadable_file")
+    if document["source_url"] is None:
+        blockers.append("source_url_missing")  # product_documents.source_url is NOT NULL: official provenance
+    if product["identity_source"] != "manifest":
+        blockers.append("not_in_manifest")
+    elif product["identity_check"]["status"] in ("mismatch", "unverified"):
+        blockers.append(f"identity_{product['identity_check']['status']}")
+    if document["type_check"] == "conflict":
+        blockers.append("document_type_conflict")
+    return blockers
+
+
 def _recognised(record):
     product = record["product"]
     if product["identity_source"] == "manifest":
@@ -480,6 +498,8 @@ def run_import(input_dir, *, manifest_path=None, max_file_bytes=DEFAULT_MAX_FILE
             if sum(p.name.lower() in listed for p, _ in entries) > 1:
                 record["warnings"].append("identical_file_listed_under_several_manifest_entries")
         records.append(record)
+    for record in records:
+        record["db_import_blockers"] = db_import_blockers(record)
     records.sort(key=lambda r: r["filename"])
 
     readable = [r for r in records if r["status"] != "error"]
@@ -508,6 +528,7 @@ def run_import(input_dir, *, manifest_path=None, max_file_bytes=DEFAULT_MAX_FILE
                                    if r["product"]["identity_source"] == "manifest"]),
         "document_type_conflicts": sum(r["document"]["type_check"] == "conflict" for r in readable),
         "missing_source_urls": sum(r["document"]["source_url"] is None for r in records),
+        "blocked_from_db_import": sum(bool(r["db_import_blockers"]) for r in records),
         "manifest_check": manifest_report,
     }
     results = {"schema_version": SCHEMA_VERSION, "generated_at": stamp, "notice": NOTICE, "records": records}

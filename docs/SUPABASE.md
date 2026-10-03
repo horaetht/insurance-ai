@@ -85,3 +85,20 @@ Vercel：Preview 環境指向 Development project，Production 環境指向 Prod
 - `product_documents.source_url` 必須是官方 https 網址（資料庫 `NOT NULL` 及 check constraint）。Importer 可以產生缺少 `source_url` 的 `needs_review` 記錄，但日後的 DB writer **不得**寫入缺少 `source_url` 的文件；應先在 `data/import/manulife/manifest.json` 補上。不會為了缺資料而把欄位改為 nullable。
 - 每項記錄須經人工覆核；`identity_check` 為 `mismatch`／`unverified` 或有 `document_type_conflict` 的記錄不可寫入，直至覆核解決。
 - 寫入只在伺服器端以 secret key 進行，目標是 Development project。
+
+## Product Catalog draft writer
+
+`scripts/product_ingestion/manulife/write_catalog.py` 把 manifest 及 importer 結果寫入 **Development** project，全部為 draft／needs_review：
+
+```sh
+python -m scripts.product_ingestion.manulife.import_pdfs --input data/import/manulife   # 先重新產生 import 結果
+python -m scripts.product_ingestion.manulife.write_catalog --preflight-only           # 只在本機檢查，不需 key，不連網
+python -m scripts.product_ingestion.manulife.write_catalog --dry-run                  # 在 Development 計劃，不寫入
+python -m scripts.product_ingestion.manulife.write_catalog --apply                    # 寫入 Development
+```
+
+- **必須指定模式**；沒有 `--apply` 不會寫入。
+- **全有或全無 preflight**：任何一筆記錄有問題（缺 `source_url`、identity mismatch／unverified、文件類型衝突、importer 錯誤、manifest 在 import 後改過等），整批不會送出。
+- **Development 關卡**：`SUPABASE_PROJECT_REF` 及 `EXPECTED_SUPABASE_PROJECT_REF` 必須等於 `supabase/development-project.json` 的 ref（亦須與 CLI linked ref 一致）。網址只由該 ref 組成，不接受自訂 URL。repo 不含任何 Production 設定。
+- **`SUPABASE_SECRET_KEY`**：只在本機 shell 環境設定（不要寫入檔案、不要加 `VITE_`、不要 commit）；程式不會輸出它。
+- **資料庫端**：`product_catalog_plan_import` 宣告為 STABLE，PostgreSQL 會拒絕其中任何寫入，所以 dry-run 不會改動資料；`product_catalog_apply_import` 在同一交易內重新計劃，有 blocker 即拒絕，任何錯誤都會整批 rollback。同一 `source_url` 出現不同 SHA-256 時停止並交人工覆核，不會覆蓋或停用舊文件。

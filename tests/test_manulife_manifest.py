@@ -3,6 +3,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from scripts.product_ingestion.manulife import taxonomy
@@ -112,7 +113,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual((result.missing_files, result.unlisted_files), (["synthetic.pdf"], ["unlisted.pdf"]))
         path = directory / "manifest.json"
         path.write_text(json.dumps(manifest()), encoding="utf-8")
-        with unittest.mock.patch("builtins.print"):
+        with mock.patch("builtins.print"):
             self.assertEqual(main([str(path), "--import-dir", str(directory)]), 1)
             (directory / "synthetic.pdf").write_bytes(b"%PDF-1.7")
             self.assertEqual(main([str(path), "--import-dir", str(directory)]), 0)

@@ -1,19 +1,10 @@
 // Runs every supabase/migrations/*.sql file, plus the dev seed, against an in-process Postgres (PGlite)
 // and checks the Product Catalog constraints and access rules. The anon / authenticated / service_role
 // roles that Supabase provides are created first so grants and RLS behave as they would there.
-import { readFileSync, readdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
+import { CATALOG_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
 
-const supabaseDir = new URL("../../supabase/", import.meta.url);
-const migrationsDir = new URL("migrations/", supabaseDir);
-const migrations = readdirSync(migrationsDir)
-  .filter((name) => name.endsWith(".sql"))
-  .sort()
-  .map((name) => ({ name, sql: readFileSync(new URL(name, migrationsDir), "utf8") }));
-const seed = readFileSync(new URL("seed.sql", supabaseDir), "utf8");
-
-const CATALOG_TABLES = ["insurers", "products", "product_versions", "product_documents", "product_sources"];
 const SHA = "a".repeat(64);
 
 let db: PGlite;
@@ -51,35 +42,6 @@ async function insertVersion(productId: string): Promise<string> {
     [productId, unique("v")],
   );
   return rows[0].id;
-}
-
-// defaultGrants: Supabase's usual default privileges, where new public tables are fully granted to all three
-// API roles. A project created without "automatically expose new tables" has none; both must behave the same.
-async function createDatabase(defaultGrants: boolean): Promise<PGlite> {
-  const database = new PGlite();
-  await database.exec(`
-    create role anon nologin;
-    create role authenticated nologin;
-    create role service_role nologin bypassrls;
-    grant usage on schema public to anon, authenticated, service_role;
-  `);
-  if (defaultGrants) {
-    await database.exec("alter default privileges in schema public grant all on tables to anon, authenticated, service_role;");
-  }
-  for (const migration of migrations) await database.exec(migration.sql);
-  await database.exec(seed);
-  return database;
-}
-
-async function asRole<T>(database: PGlite, role: string, statement: string): Promise<T | string> {
-  await database.exec(`set role ${role}`);
-  try {
-    return (await database.query(statement)).rows as T;
-  } catch (error) {
-    return (error as { code?: string }).code ?? "unknown";
-  } finally {
-    await database.exec("reset role");
-  }
 }
 
 beforeAll(async () => {

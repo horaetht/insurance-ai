@@ -348,3 +348,95 @@ staging 事實 JSON ─→ db_records.transform（唯一的轉換路徑）─→
 
 - apply 先取得 advisory lock，然後在同一交易內重新解析；有阻擋就拒絕；寫入後執行 `set constraints all immediate`，令延遲的證據及權威檢查在函式內完成。
 - 任何錯誤，包括最後一行才失敗，都會令整批回滾。
+
+## 17. 人工覆核流程（#33）
+
+Migration：`20261008120000_product_fact_review_functions.sql`。**只在本地，未套用到 Development。**
+
+### 動作
+
+| 動作 | 函式 | 條件 | 結果 |
+| --- | --- | --- | --- |
+| 核准 | `product_fact_review_approve({fact_id, reviewer_id, note?})` | 事實是 needs_review | approved；記錄覆核者、時間及備註（可選） |
+| 駁回 | `product_fact_review_reject({fact_id, reviewer_id, note})` | 事實是 needs_review；**備註必填** | rejected；記錄覆核者、時間及備註 |
+| 更正 | `product_fact_review_correct({fact_id, reviewer_id, note, value_jsonb, conditions_jsonb, fact_aspect?, approve?})` | 事實是 needs_review 或 approved；**備註必填** | 見下文 |
+
+更正是**一個原子的人手動作**：
+
+1. 建立一項新的 manual 事實（`supersedes_fact_id` 指向原事實），並複製原事實的全部證據。
+2. 原事實改為 superseded，其內容完全不變。
+3. 只有 `approve = true` 時，新事實才同時核准；否則新事實是 needs_review。
+
+其他規則：
+
+- 已核准的原事實被取代後，仍保留原本的核准者（觸發器禁止更改）；執行取代的人記錄在審計表。
+- 更正內容與原事實相同，回傳 `no_change`；與同版本另一項事實相同，回傳 `duplicate_fact`。
+- 狀態不能倒退：駁回及被取代是終點，已核准只可以被取代。
+- 每個函式都會以 `FOR UPDATE` 鎖定事實，所以兩位覆核者不能同時對同一事實作決定。任何一步失敗，整個動作回滾。
+
+### 審計：`product_fact_review_events`
+
+- 每個決定寫入一行：approve、reject、create_replacement、supersede，連同覆核者、備註、相關事實及時間。
+- 同一動作的多行事件以 `seq`（identity）排序：它們的 `created_at` 相同，不可以用 id 排序。
+- 只可追加：service_role 只有 SELECT 及 INSERT；觸發器禁止 UPDATE 及 DELETE（包括表擁有者）。
+- 被駁回或被取代的事實永遠不會被刪除。
+
+### 讀取
+
+- `product_fact_review_queue`：預設只列 needs_review。
+  - 可篩選：產品、類別、事實類型、信心度、狀態（或 all）、推薦用途、是否須條款確認。
+  - 排序：hard_filter 先，然後信心度由低至高，再按產品、事實類型、id，結果穩定。
+  - `mode = "hard_filter"` 即 **Hard Filter Review**：needs_review，而且 `product_fact_types.recommendation_use = 'hard_filter'`。名單由詞彙表決定，不是寫死在程式中。
+- `product_fact_review_detail`：事實、產品、版本、詞彙 metadata、閘門結果、`policy_confirmation_pending`、證據及覆核歷史。
+  - 證據包括文件名、類型、頁碼、章節、原文及官方網址。
+  - 不包括 Storage 路徑或本機路徑。
+
+### 覆核者身份
+
+- 系統還沒有登入功能，所以**不建立假的 auth 模型**。
+- `reviewer_id` 是 UUID，由伺服器設定 `PRODUCT_FACT_REVIEWER_ID` 提供，**不接受瀏覽器傳入的值**：請求帶有 `reviewer_id` 會被拒絕（400）。
+- 暫不設指向 `auth.users` 的 FK；接入 Auth 後改為由登入身份提供。
+- 測試使用固定的合成 UUID。
+
+### 伺服器 API（只限本機）
+
+- 檔案：`web/server/productFactReview.ts`，由 `web/server/vitePlugin.ts` 掛載到 Vite dev／preview 伺服器。
+  - **只接受 loopback 連線**。
+  - **不是 Vercel function**，`api/` 及 `vercel.json` 都沒有登記它。
+  - 在接入登入之前不可部署。
+- 路由：
+
+  | 方法 | 路徑 | 請求內容 |
+  | --- | --- | --- |
+  | GET | `/api/product-facts/review/queue` | 只接受固定參數，全部經過驗證 |
+  | GET | `/api/product-facts/review/facts/<uuid>` | — |
+  | POST | `…/facts/<uuid>/approve` | `{note?}` |
+  | POST | `…/facts/<uuid>/reject` | `{note}` |
+  | POST | `…/facts/<uuid>/correct` | `{note, value_jsonb, conditions_jsonb, fact_aspect?, approve?}` |
+
+- 沒有通用 SQL 路由，也沒有更新事實內容的路由。其他方法回覆 405，其他路徑回覆 404。伺服器只會呼叫 5 個固定的資料庫函式。
+- 連線沿用 Development 防護：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` 必須等於 `supabase/development-project.json`，並需要 `SUPABASE_SECRET_KEY`。這些變數只由 `vite.config.ts` 交給伺服器 plugin；瀏覽器 bundle 只會看到 `VITE_*`。缺少設定時，所有路由回覆 503 `not_configured`。
+- 錯誤回應只有固定代碼；日誌只記錄代碼及函式名稱，不記錄事實內容、備註或 key。
+
+### 內部覆核頁
+
+- 在本機 dev／preview 伺服器開啟 `#/review`。這是內部工具，不是客戶介面。
+- 預設顯示 Hard Filter Review 隊列。
+- 每項事實顯示：產品、版本、事實類型、面向、數值、條件、信心度、來源權威、推薦用途、狀態標示（待覆核 NEEDS REVIEW／已核准 APPROVED／已駁回 REJECTED／已被取代 SUPERSEDED）及證據（文件名、頁碼、章節、原文、官方 PDF 連結）。
+- 須條款確認而又沒有 contractual 證據時，顯示警示：「此資料來自產品冊子，尚未與保單條款核對；不可視為合約條款。」以及 *Product brochure information has not yet been confirmed against policy provisions.*
+- 動作：
+  - 核准；
+  - 駁回（備註必填）；
+  - 更正：結構化編輯 value、conditions 及 aspect，備註必填，可選擇同時核准。
+- 原事實永遠不能直接修改。
+
+### 本機使用方法
+
+在 `web/.env.local`（已被 `.env.*` 規則 gitignore）或終端機設定以下變數，然後執行 `npm --prefix web run dev`，再開啟 `http://localhost:5173/#/review`：
+
+- `SUPABASE_PROJECT_REF`
+- `EXPECTED_SUPABASE_PROJECT_REF`
+- `SUPABASE_SECRET_KEY`
+- `PRODUCT_FACT_REVIEWER_ID`（覆核者的 UUID）
+
+**套用這個 migration 及在 Development 實際覆核任何事實，都需要另行批准。**

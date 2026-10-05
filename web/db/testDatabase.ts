@@ -14,7 +14,9 @@ export const seed = readFileSync(new URL("seed.sql", supabaseDir), "utf8");
 export const CATALOG_TABLES = ["insurers", "products", "product_versions", "product_documents", "product_sources"];
 // Product Facts (#31). Every public table must be listed here: the access tests check them all.
 export const FACT_TABLES = ["product_fact_types", "product_condition_keys", "product_facts", "product_fact_evidence"];
-export const PUBLIC_TABLES = [...CATALOG_TABLES, ...FACT_TABLES];
+// Product Fact review audit log (#33): append-only, so service_role has SELECT and INSERT only.
+export const APPEND_ONLY_TABLES = ["product_fact_review_events"];
+export const PUBLIC_TABLES = [...CATALOG_TABLES, ...FACT_TABLES, ...APPEND_ONLY_TABLES];
 
 // defaultGrants: Supabase's usual default privileges, where new public tables and functions are granted to all
 // three API roles. A project created without "automatically expose new tables" has none; both must behave the same.

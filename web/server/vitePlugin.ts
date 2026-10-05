@@ -3,20 +3,23 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
 import { MAX_BODY_BYTES, errorResponse, handleNeedsAnalysisRequest, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
+import {
+  MAX_REVIEW_BODY_BYTES, REVIEW_PREFIX, createReviewServiceFromEnv, handleProductFactReviewRequest, reviewError, type ReviewService,
+} from "./productFactReview.ts";
 import { createProviderFromEnv } from "./providers.ts";
 
 export const NEEDS_ANALYSIS_PATH = "/api/needs-analysis";
 
-// Collects the body up to MAX_BODY_BYTES. Returns null as soon as the declared or received size
+// Collects the body up to `limit` bytes. Returns null as soon as the declared or received size
 // passes the limit; the rest of the upload is neither read into memory nor waited for.
-export function readNodeBody(req: IncomingMessage): Promise<Buffer | null> {
-  if (Number(req.headers["content-length"]) > MAX_BODY_BYTES) return Promise.resolve(null);
+export function readNodeBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Buffer | null> {
+  if (Number(req.headers["content-length"]) > limit) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         cleanup();
         req.pause();
         resolve(null);
@@ -76,6 +79,47 @@ export function needsAnalysisApi(env: Record<string, string | undefined>): Plugi
   return {
     name: "needs-analysis-api",
     configureServer: (server) => void server.middlewares.use(middleware),
+    configurePreviewServer: (server) => void server.middlewares.use(middleware),
+  };
+}
+
+// Product Fact review API (#33). Local only: mounted on the dev / preview server, answered for loopback
+// clients only (a preview started with --host is still not reachable from other machines), and absent from
+// the Vercel build. Without a Development configuration every route answers 503 not_configured.
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+export function createProductFactReviewMiddleware(service: ReviewService): Connect.NextHandleFunction {
+  return (req, res, next) => {
+    const path = req.url?.split("?")[0] ?? "";
+    if (path !== REVIEW_PREFIX && !path.startsWith(`${REVIEW_PREFIX}/`)) return next();
+    const handle = async () => {
+      if (!LOOPBACK.has(req.socket?.remoteAddress ?? "")) return send(reviewError("forbidden"), res);
+      const method = req.method ?? "GET";
+      const body = method === "GET" || method === "HEAD" ? undefined : await readNodeBody(req, MAX_REVIEW_BODY_BYTES);
+      if (body === null) {
+        res.setHeader("connection", "close");
+        return send(reviewError("payload_too_large"), res);
+      }
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === "string") headers.set(key, value);
+      }
+      const request = new Request(`http://localhost${req.url}`, { method, headers, body: body && new Uint8Array(body) });
+      await send(await handleProductFactReviewRequest(request, service), res);
+    };
+    handle().catch(next);
+  };
+}
+
+export function productFactReviewApi(env: Record<string, string | undefined>): Plugin {
+  const { service, problems } = createReviewServiceFromEnv(env);
+  const middleware = createProductFactReviewMiddleware(service);
+  return {
+    name: "product-fact-review-api",
+    configureServer: (server) => {
+      if (problems.length) server.config.logger.info(`product fact review API: ${problems.join(", ")} (routes answer not_configured)`);
+      server.middlewares.use(middleware);
+    },
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };
 }

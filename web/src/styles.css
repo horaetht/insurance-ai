@@ -1164,3 +1164,179 @@ button:disabled {
   font-size: 0.85rem;
   white-space: pre-wrap;
 }
+
+/* Internal Product Fact review page (#33). */
+.badge-muted {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+.fact-review-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.fact-review-header {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.fact-review-hint {
+  color: var(--text-muted);
+  margin: 0;
+}
+.fact-review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.fact-review-filters label,
+.fact-review-actions label,
+.fact-review-correction label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.fact-review-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 380px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .fact-review-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.fact-review-queue ol,
+.fact-review-evidence {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.fact-review-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.fact-review-item.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.fact-review-detail {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.fact-review-detail header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.fact-review-fields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.fact-review-fields dt {
+  color: var(--text-muted);
+}
+.fact-review-fields dd {
+  margin: 0;
+  min-width: 0;
+}
+.fact-review-fields pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85rem;
+}
+.fact-review-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.fact-review-evidence blockquote {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--line);
+  background: var(--surface-muted);
+}
+.fact-review-evidence-source {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+.fact-review-actions,
+.fact-review-correction {
+  display: grid;
+  gap: 8px;
+}
+.fact-review-actions textarea,
+.fact-review-correction textarea,
+.fact-review-correction input,
+.fact-review-filters input,
+.fact-review-filters select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.fact-review-correction textarea {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 0.85rem;
+}
+.fact-review-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.fact-review-check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.fact-review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fact-review-buttons button {
+  min-height: var(--tap);
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+}
+.fact-review-buttons button:not(.btn-primary) {
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.fact-review-buttons button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.fact-review-error {
+  margin: 0;
+  color: var(--warn);
+}
+.fact-review-message {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}

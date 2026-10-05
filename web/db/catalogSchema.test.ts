@@ -3,7 +3,7 @@
 // roles that Supabase provides are created first so grants and RLS behave as they would there.
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
-import { CATALOG_TABLES, PUBLIC_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
+import { APPEND_ONLY_TABLES, CATALOG_TABLES, PUBLIC_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
 
 const SHA = "a".repeat(64);
 
@@ -253,7 +253,7 @@ describe.each([
   }, 60_000);
 
   // The same matrix is checked on the remote Development project (docs/SUPABASE.md).
-  it("grants exactly SELECT/INSERT/UPDATE/DELETE to service_role and nothing to browser roles", async () => {
+  it("grants exactly SELECT/INSERT/UPDATE/DELETE to service_role (SELECT/INSERT on append-only tables) and nothing to browser roles", async () => {
     const { rows } = await database.query<{ table: string; role: string; privilege: string; granted: boolean }>(`
       select c.relname as table, r.role, p.privilege, has_table_privilege(r.role, c.oid, p.privilege) as granted
       from pg_class c
@@ -262,7 +262,8 @@ describe.each([
       where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'`);
     expect(rows).toHaveLength(PUBLIC_TABLES.length * 3 * 5);
     for (const row of rows) {
-      const expected = row.role === "service_role" && row.privilege !== "TRUNCATE";
+      const allowed = APPEND_ONLY_TABLES.includes(row.table) ? ["SELECT", "INSERT"] : ["SELECT", "INSERT", "UPDATE", "DELETE"];
+      const expected = row.role === "service_role" && allowed.includes(row.privilege);
       expect(row.granted, `${row.role} ${row.privilege} on ${row.table}`).toBe(expected);
     }
   });

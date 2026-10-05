@@ -140,14 +140,14 @@ class VocabularyLoaderTests(unittest.TestCase):
     def test_preflight_only_needs_no_credentials_or_network(self):
         code, output, transport = self.run_cli("--preflight-only", env={})
         self.assertEqual((code, transport.calls), (0, []))
-        self.assertIn("103 fact types, 27 condition keys", output)
+        self.assertIn("103 fact types, 29 condition keys", output)
 
     def test_dry_run_calls_only_the_plan_on_development(self):
         code, output, transport = self.run_cli("--dry-run")
         self.assertEqual(code, 0)
         self.assertEqual([(c[0], c[2]) for c in transport.calls], [(DEV_REF, PLAN_FUNCTION)])
         body = transport.calls[0][3]["p_vocabulary"]
-        self.assertEqual((len(body["fact_types"]), len(body["condition_keys"])), (103, 27))
+        self.assertEqual((len(body["fact_types"]), len(body["condition_keys"])), (103, 29))
         self.assertNotIn("document_authority", body)
         self.assertIn("kept, never deleted", output)
         self.assertIn("Dry run only", output)

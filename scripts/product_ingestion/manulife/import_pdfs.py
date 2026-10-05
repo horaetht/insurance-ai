@@ -28,8 +28,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scripts.product_ingestion.manulife import INSURER
+from scripts.product_ingestion.manulife import plan_options
 from scripts.product_ingestion.manulife.manifest import load_manifest
 from scripts.product_ingestion.manulife.parser import DOCUMENT_TYPES, classify_texts, self_reference_types
+from scripts.product_ingestion.manulife.write_catalog import slug_from_url
 from scripts.product_ingestion.pdf_extract import DEFAULT_TIMEOUT_SECONDS, PdfReadError, extract_isolated
 
 SCHEMA_VERSION = 2
@@ -318,6 +320,57 @@ def infer_document_type(metadata, filename, pages):
 
 
 # ---------------------------------------------------------------------------------------------------
+# Scope checks (#34): how a scope value is printed. Amounts are matched on whitespace-free text.
+_CURRENCY_WORDS = {"HKD": ("港元", "HK$"), "USD": ("美元", "US$"), "MOP": ("澳門幣", "MOP"), "CNY": ("人民幣", "RMB")}
+_DEDUCTIBLE = re.compile(r"自付費(?:為|：|:)?(\d[\d,]*)(港元|美元|澳門幣|人民幣)|"
+                         r"deductible(?:of|:)?(HK\$|US\$|MOP|RMB)(\d[\d,]*)", re.I)
+
+
+def _compact(text):
+    return re.sub(r"\s+", "", text or "")
+
+
+def scope_check(scope, pages, product_name_zh, slug):
+    """Compare a manifest document scope with the PDF text. Never edits the manifest.
+
+    Returns {"status": match | conflict | unverified | None, "fields": {field: state}} where a field state is
+    match, conflict (the text names a different value), not_found, or no_label (plan code without a recorded
+    label). certified_plan_number may legitimately be absent from the text (the official page lists it), so its
+    not_found does not make the document unverified; plan_option and deductible must be found.
+    """
+    if not scope:
+        return {"status": None, "fields": {}}
+    text = _compact("\n".join(page["text"] for page in pages))
+    fields = {}
+    if "plan_option" in scope:
+        label = plan_options.label_for(slug, scope["plan_option"])
+        known = set(plan_options.PLAN_OPTION_LABELS.get(slug, {}).values())
+        if label is None or not product_name_zh:
+            fields["plan_option"] = "no_label"
+        else:
+            heading = re.compile(re.escape(_compact(product_name_zh)) + r"[（(](" +
+                                 "|".join(map(re.escape, sorted(known))) + r")[）)]")
+            printed = set(heading.findall(text))
+            fields["plan_option"] = ("not_found" if not printed else "match" if printed == {label} else "conflict")
+    if "deductible" in scope:
+        wanted = scope["deductible"]
+        words = _CURRENCY_WORDS.get(wanted["currency"], ())
+        printed = set()
+        for match in _DEDUCTIBLE.finditer(text):
+            amount, word = (match.group(1), match.group(2)) if match.group(1) else (match.group(4), match.group(3))
+            printed.add((int(amount.replace(",", "")), word in words))
+        fields["deductible"] = ("not_found" if not printed
+                                else "match" if printed == {(wanted["amount"], True)} else "conflict")
+    if "certified_plan_number" in scope:
+        numbers = set(re.findall(r"[A-Z]\d{4,}(?:-\d+){2,}", text))
+        fields["certified_plan_number"] = ("not_found" if not numbers
+                                           else "match" if numbers == {scope["certified_plan_number"]} else "conflict")
+    states = [state for field, state in fields.items() if not (field == "certified_plan_number" and state == "not_found")]
+    status = ("conflict" if "conflict" in states
+              else "unverified" if any(state != "match" for state in states) or not states else "match")
+    return {"status": status, "fields": fields}
+
+
 def _empty_record(filename, sha256, size):
     return {
         "filename": filename,
@@ -335,6 +388,7 @@ def _empty_record(filename, sha256, size):
         "document": {
             "type": "other", "type_source": None, "inferred_type": None, "inferred_type_basis": None,
             "type_check": "unverified", "source_url": None,
+            "manifest_language": None, "language_check": None, "scope": None, "scope_check": None,
             "document_code": None, "document_code_basis": None, "document_date": None, "document_version": None,
             "language": None, "language_basis": None, "page_count": None, "text_pages": 0, "image_only_pages": [],
             "pdf_version": None, "metadata_title": None,
@@ -357,7 +411,8 @@ def _apply_manifest(record, entry):
                    category=manifest_product.get("category"), subcategory=manifest_product.get("subcategory"),
                    product_page_url=manifest_product.get("product_page_url"), identity_source="manifest")
     document.update(type=manifest_document["document_type"], type_source="manifest",
-                    source_url=manifest_document.get("source_url"))
+                    source_url=manifest_document.get("source_url"),
+                    manifest_language=manifest_document.get("language"), scope=manifest_document.get("scope"))
     if document["source_url"] is None:
         record["warnings"].append("source_url_missing: needs manual entry before database import")
     if product["product_page_url"] is None:
@@ -420,6 +475,17 @@ def analyse_pdf(path, sha256, size, *, entry, max_bytes, timeout):
         warnings += identity_warnings
         if product["identity_check"]["status"] in ("mismatch", "unverified"):
             warnings.append(f"identity_{product['identity_check']['status']}")
+        if document["manifest_language"]:
+            detected = document["language"]
+            document["language_check"] = ("unverified" if detected is None
+                                          else "match" if detected == document["manifest_language"] else "conflict")
+            if document["language_check"] == "conflict":
+                warnings.append(f"language_conflict: manifest={document['manifest_language']} pdf={detected}")
+        if document["scope"]:
+            document["scope_check"] = scope_check(document["scope"], pages, product["name_zh_hk"],
+                                                  slug_from_url(product["product_page_url"]))
+            if document["scope_check"]["status"] != "match":
+                warnings.append(f"scope_{document['scope_check']['status']}: {document['scope_check']['fields']}")
         if inferred == "other":
             document["type_check"] = "unverified"
         elif inferred == document["type"]:
@@ -454,6 +520,11 @@ def db_import_blockers(record):
         blockers.append(f"identity_{product['identity_check']['status']}")
     if document["type_check"] == "conflict":
         blockers.append("document_type_conflict")
+    if document.get("language_check") == "conflict":
+        blockers.append("language_conflict")
+    scope = document.get("scope_check") or {}
+    if scope.get("status") in ("conflict", "unverified"):
+        blockers.append(f"scope_{scope['status']}")  # the PDF does not show the variant the manifest says it is
     return blockers
 
 

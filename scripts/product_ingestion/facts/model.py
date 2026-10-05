@@ -9,6 +9,7 @@ cites. A fact that cannot point at its words in the PDF is not a fact, whoever p
 """
 import json
 import re
+import unicodedata
 
 SCHEMA_VERSION = 1
 CONFIDENCE = ("high", "medium", "low")
@@ -63,6 +64,18 @@ class FactError(ValueError):
 def compact(text):
     """Whitespace-free form used for matching and grounding (PDF text breaks lines and pads CJK with spaces)."""
     return re.sub(r"\s+", "", text or "")
+
+
+_COMPATIBILITY_IDEOGRAPH = re.compile(r"[\uF900-\uFAFF]")
+
+
+def fold_ideographs(text):
+    """CJK compatibility ideographs (U+F900–U+FAFF, e.g. 六 U+F9D1) → their unified form, for matching only.
+
+    Some PDFs print these code points; they look identical but break exact matching. Each maps to exactly one
+    character, so positions are preserved and evidence can still be cut from the original text.
+    """
+    return _COMPATIBILITY_IDEOGRAPH.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text or "")
 
 
 def fact(field, value, *, page, evidence, filename, confidence, conditions=None, section=None,

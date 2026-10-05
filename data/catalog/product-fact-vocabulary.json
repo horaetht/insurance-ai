@@ -1409,6 +1409,20 @@
       "description": "Direction of a nominal amount or death benefit option change."
     },
     {
+      "condition_key": "deductible_amount",
+      "value_kind": "integer",
+      "business_condition": true,
+      "active": true,
+      "description": "Only for this deductible amount, in deductible_currency (e.g. one VHIS policy provisions variant)."
+    },
+    {
+      "condition_key": "deductible_currency",
+      "value_kind": "enum",
+      "business_condition": true,
+      "active": true,
+      "description": "Currency of deductible_amount (ISO 4217)."
+    },
+    {
       "condition_key": "aspect",
       "value_kind": "internal",
       "business_condition": false,

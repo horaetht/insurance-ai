@@ -41,6 +41,11 @@ PLAN_FUNCTION = "product_catalog_plan_import"
 APPLY_FUNCTION = "product_catalog_apply_import"
 HTTP_TIMEOUT_SECONDS = 60
 
+# Document types whose own document code labels the product version (#34). A product version is the product as
+# marketed (the brochure's MKT code and date); policy provisions, premium tables and the like attach to that
+# version, and their own codes (e.g. a VHIS certified plan number) are document identity, never a version label.
+VERSION_DOCUMENT_TYPES = ("product_brochure",)
+
 _SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REF = re.compile(r"^[a-z0-9]{20}$")
@@ -133,6 +138,10 @@ def preflight(results, manifest):
             stale.append("document_type")
         if document.get("source_url") != manifest_document.get("source_url"):
             stale.append("source_url")
+        if document.get("manifest_language") != manifest_document.get("language"):
+            stale.append("language")
+        if document.get("scope") != manifest_document.get("scope"):
+            stale.append("scope")
         if stale:
             block(where, f"import_results_stale: {','.join(stale)} differ from the manifest; re-run the importer")
         if product.get("identity_source") != "manifest":
@@ -155,8 +164,10 @@ def preflight(results, manifest):
             block(where, "category_or_subcategory_missing")
         for problem in taxonomy.check(manifest_product.get("category"), manifest_product.get("subcategory")):
             block(where, f"taxonomy: {problem}")
-        # The importer has no "code optional" flag, so a missing document code blocks the write.
-        if not document.get("document_code"):
+        # A version-defining document must carry its code (it labels the version). Other documents are identified
+        # by source_url + SHA-256 + manifest metadata (type, language, scope) and need no marketing code.
+        version_defining = manifest_document["document_type"] in VERSION_DOCUMENT_TYPES
+        if version_defining and not document.get("document_code"):
             block(where, "document_code_missing")
         if document.get("language") not in ("zh-HK", "en-HK", None):
             block(where, f"language_not_canonical: {document.get('language')}")
@@ -181,7 +192,8 @@ def preflight(results, manifest):
             "documents": [],
             "_versions": set(),
         })
-        batch_product["_versions"].add(document.get("document_version"))
+        if version_defining:
+            batch_product["_versions"].add(document.get("document_version"))
         batch_product["documents"].append({
             "document_type": manifest_document["document_type"],
             "title": document.get("metadata_title"),
@@ -193,11 +205,13 @@ def preflight(results, manifest):
     batch_products = []
     for product in products.values():
         versions = product.pop("_versions") - {None}
-        # One official document version per product → that label; otherwise leave it for review.
+        # One version-defining document version per product → that label, shared by all its documents; otherwise
+        # leave it for review (the database plan reports the version as unresolved).
         if len(versions) == 1:
             product["version_label"] = next(iter(versions))
         else:
-            warnings.append(f"{product['slug']}: version unresolved ({sorted(versions) or 'no document_version'})")
+            warnings.append(f"{product['slug']}: version unresolved "
+                            f"({sorted(versions) or f'no {VERSION_DOCUMENT_TYPES[0]} document_version'})")
         product["documents"].sort(key=lambda document: document["source_url"])
         batch_products.append(product)
     batch_products.sort(key=lambda product: product["slug"])

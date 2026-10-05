@@ -33,6 +33,54 @@ export const USE_LABELS: Record<string, string> = {
 export const POLICY_WARNING_ZH = "此資料來自產品冊子，尚未與保單條款核對；不可視為合約條款。";
 export const POLICY_WARNING_EN = "Product brochure information has not yet been confirmed against policy provisions.";
 
+// Brochure vs policy provisions (#34). Evidence document types decide what has been checked against the contract;
+// how a policy fact relates to a brochure fact (refines / conflicts) comes from the comparison, which the database
+// does not store yet. None of these states is a review decision: approval stays a separate human action.
+export type ContractualRelation = "CONFIRMS" | "REFINES" | "CONFLICTS" | "NEW_CONTRACTUAL_ONLY" | "UNMATCHED";
+export type ContractualState = "brochure_only" | "contractual_confirmed" | "contractual_refinement" | "contractual_conflict"
+  | "contractual_only" | "needs_alignment" | "other_sources";
+
+export const CONTRACTUAL_LABELS: Record<ContractualState, { zh: string; en: string; tone: string }> = {
+  brochure_only: { zh: "未經保單條款核對", en: "BROCHURE ONLY", tone: "badge-draft" },
+  contractual_confirmed: { zh: "保單條款已確認", en: "CONTRACTUAL CONFIRMED", tone: "badge-ok" },
+  contractual_refinement: { zh: "保單條款補充細節", en: "CONTRACTUAL REFINEMENT", tone: "badge-draft" },
+  contractual_conflict: { zh: "保單條款與冊子不符", en: "CONTRACTUAL CONFLICT", tone: "badge-stale" },
+  contractual_only: { zh: "只見於保單條款", en: "CONTRACTUAL ONLY", tone: "badge-muted" },
+  needs_alignment: { zh: "未能自動對應，須人工核對", en: "NEEDS ALIGNMENT", tone: "badge-stale" },
+  other_sources: { zh: "其他來源", en: "OTHER SOURCES", tone: "badge-muted" },
+};
+export const CONTRACTUAL_NOT_APPROVAL = "條款核對狀態不等於已核准：核准仍須覆核者決定。";
+
+export const EVIDENCE_GROUP_LABELS: Record<string, string> = {
+  product_brochure: "產品冊子",
+  policy_provisions: "保單條款",
+  premium_table: "保費表",
+  supplementary_leaflet: "補充單張",
+  regulatory_document: "監管文件",
+};
+const EVIDENCE_ORDER = ["product_brochure", "supplementary_leaflet", "policy_provisions", "regulatory_document", "premium_table"];
+
+/** The fact's state against the contract, from its evidence document types and (optionally) the comparison. */
+export function contractualState(documentTypes: string[], relation?: ContractualRelation): ContractualState {
+  const brochure = documentTypes.includes("product_brochure") || documentTypes.includes("supplementary_leaflet");
+  const policy = documentTypes.includes("policy_provisions");
+  if (relation === "CONFLICTS") return "contractual_conflict";
+  if (relation === "UNMATCHED") return "needs_alignment";
+  if (policy && brochure) return "contractual_confirmed"; // policy evidence is only attached to the same semantic fact
+  if (relation === "REFINES") return "contractual_refinement";
+  if (policy) return "contractual_only";
+  return brochure ? "brochure_only" : "other_sources";
+}
+
+/** Evidence grouped by document type, brochure first, keeping each row's order within its group. */
+export function groupEvidence<T extends { document_type: string }>(evidence: T[]): Array<{ documentType: string; label: string; items: T[] }> {
+  const types = [...new Set(evidence.map((item) => item.document_type))].sort((a, b) => {
+    const rank = (type: string) => (EVIDENCE_ORDER.includes(type) ? EVIDENCE_ORDER.indexOf(type) : EVIDENCE_ORDER.length);
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
+  return types.map((type) => ({ documentType: type, label: EVIDENCE_GROUP_LABELS[type] ?? type, items: evidence.filter((item) => item.document_type === type) }));
+}
+
 export const REVIEW_SCOPE_NOTE = "內部覆核工具：只供顧問團隊核對產品資料，不是客戶介面。核准只代表抽取正確，不代表適合任何客戶。";
 
 export const ERROR_MESSAGES: Record<string, string> = {

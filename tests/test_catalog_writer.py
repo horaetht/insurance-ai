@@ -184,20 +184,70 @@ class PreflightTests(unittest.TestCase):
         results["schema_version"] = 1
         self.assertEqual(self.blockers(results), ["schema_version must be 2 (importer v2)"])
 
-    def test_ambiguous_version_is_left_unresolved(self):
-        manifest, results = load("manifest.json"), load("import-results.json")
-        extra = {"filename": "synthetic-protector-provisions.pdf", "document_type": "policy_provisions",
-                 "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/p.pdf"}
+    def add_document(self, manifest, results, document_type, *, code, filename="synthetic-protector-provisions.pdf",
+                     scope=None, language=None):
+        extra = {"filename": filename, "document_type": document_type,
+                 "source_url": f"https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/{filename}"}
+        if scope:
+            extra.update(language="zh-HK", scope=scope)
+        if language:
+            extra["language"] = language
         manifest["products"][0]["documents"].append(extra)
         record = copy.deepcopy(results["records"][0])
-        record.update(filename=extra["filename"], sha256="3" * 64)
-        record["document"].update(type="policy_provisions", source_url=extra["source_url"], document_code="PP-1",
-                                  document_version="PP-1")
+        record.update(filename=filename, sha256=str(len(results["records"])) * 64)
+        record["document"].update(type=document_type, source_url=extra["source_url"], document_code=code,
+                                  document_version=code, manifest_language=extra.get("language"),
+                                  scope=extra.get("scope"))
         results["records"].append(record)
+        return extra
+
+    def test_policy_provisions_attach_to_the_brochure_version(self):
+        # #34: a policy document's own code (or certified plan number) never becomes the version label.
+        manifest, results = load("manifest.json"), load("import-results.json")
+        brochure_version = results["records"][0]["document"]["document_version"]
+        self.add_document(manifest, results, "policy_provisions", code="PP-1")
+        self.add_document(manifest, results, "policy_provisions", code=None, filename="plan-a-0-ded.pdf",
+                          scope={"plan_option": "a", "deductible": {"amount": 0, "currency": "HKD"},
+                                 "certified_plan_number": "F00001-01-000-01"})
+        batch, blockers, warnings = self.run_preflight(results, manifest)
+        self.assertEqual(blockers, [])  # no marketing code needed on a policy document
+        product = batch["products"][0]
+        self.assertEqual(product["version_label"], brochure_version)
+        self.assertEqual(sorted(d["document_type"] for d in product["documents"]),
+                         ["policy_provisions", "policy_provisions", "product_brochure"])
+        self.assertFalse(any("version unresolved" in warning for warning in warnings))
+
+    def test_brochure_still_needs_its_code(self):
+        manifest, results = load("manifest.json"), load("import-results.json")
+        results["records"][0]["document"]["document_code"] = None
+        _batch, blockers, _ = self.run_preflight(results, manifest)
+        self.assertIn("document_code_missing", [b["blocker"] for b in blockers])
+
+    def test_two_brochure_versions_are_left_unresolved(self):
+        # e.g. a zh-HK and an en-HK brochure printed with different codes: which version is current is for review.
+        manifest, results = load("manifest.json"), load("import-results.json")
+        self.add_document(manifest, results, "product_brochure", code="MKTPP999C (01/2027)", filename="second.pdf",
+                          language="en-HK")
         batch, blockers, warnings = self.run_preflight(results, manifest)
         self.assertEqual(blockers, [])
         self.assertIsNone(batch["products"][0]["version_label"])
         self.assertTrue(any("version unresolved" in warning for warning in warnings))
+
+    def test_scope_or_language_edited_after_the_import_is_stale(self):
+        manifest, results = load("manifest.json"), load("import-results.json")
+        extra = self.add_document(manifest, results, "policy_provisions", code=None, filename="plan-a-0-ded.pdf",
+                                  scope={"plan_option": "a", "deductible": {"amount": 0, "currency": "HKD"}})
+        extra["scope"] = {"plan_option": "b", "deductible": {"amount": 0, "currency": "HKD"}}
+        _batch, blockers, _ = self.run_preflight(results, manifest)
+        self.assertTrue(any("import_results_stale: scope" in b["blocker"] for b in blockers))
+
+    def test_scope_conflict_from_the_importer_blocks(self):
+        manifest, results = load("manifest.json"), load("import-results.json")
+        self.add_document(manifest, results, "policy_provisions", code=None, filename="plan-a-0-ded.pdf",
+                          scope={"plan_option": "a", "deductible": {"amount": 0, "currency": "HKD"}})
+        results["records"][-1]["db_import_blockers"] = ["scope_conflict"]
+        _batch, blockers, _ = self.run_preflight(results, manifest)
+        self.assertIn("importer_blocker: scope_conflict", [b["blocker"] for b in blockers])
 
 
 class CliTests(unittest.TestCase):

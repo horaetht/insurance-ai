@@ -9,6 +9,7 @@ Structural problems are errors (the import stops); missing files and incomplete 
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,7 +20,41 @@ from scripts.product_ingestion.urls import canonicalize, is_allowed
 
 SCHEMA_VERSION = 1
 PRODUCT_KEYS = {"product_name_zh_hk", "product_name_en_hk", "category", "subcategory", "product_page_url", "documents"}
-DOCUMENT_KEYS = {"filename", "document_type", "source_url"}
+# language and scope are optional (#34): documents listed before them stay valid unchanged.
+DOCUMENT_KEYS = {"filename", "document_type", "source_url", "language", "scope"}
+LANGUAGES = ("zh-HK", "en-HK")
+# Which variant of the product a document covers, as the official page lists it (e.g. one policy provisions PDF
+# per plan level and deductible). Document metadata only: not a product category, not a product version.
+SCOPE_KEYS = {"plan_option", "deductible", "certified_plan_number"}
+DEDUCTIBLE_KEYS = {"amount", "currency"}
+CURRENCIES = ("HKD", "USD", "MOP", "CNY")
+_PLAN_OPTION = re.compile(r"^[a-z][a-z0-9_]*$")
+_CERTIFIED_PLAN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
+
+
+def _check_scope(scope, label, result):
+    if not isinstance(scope, dict) or not scope:
+        result.errors.append(f"{label}.scope: must be a non-empty object")
+        return
+    unknown = set(scope) - SCOPE_KEYS
+    if unknown:
+        result.errors.append(f"{label}.scope: unknown keys {sorted(unknown)}")
+    if "plan_option" in scope and not (isinstance(scope["plan_option"], str) and _PLAN_OPTION.match(scope["plan_option"])):
+        result.errors.append(f"{label}.scope.plan_option: must be a lower-case code, got {scope['plan_option']!r}")
+    if "deductible" in scope:
+        deductible = scope["deductible"]
+        if not isinstance(deductible, dict) or set(deductible) != DEDUCTIBLE_KEYS:
+            result.errors.append(f"{label}.scope.deductible: must be {{\"amount\", \"currency\"}}, got {deductible!r}")
+        else:
+            amount = deductible["amount"]
+            if not isinstance(amount, int) or isinstance(amount, bool) or amount < 0:
+                result.errors.append(f"{label}.scope.deductible.amount: must be an integer >= 0, got {amount!r}")
+            if deductible["currency"] not in CURRENCIES:
+                result.errors.append(f"{label}.scope.deductible.currency: must be one of {list(CURRENCIES)}")
+    if "certified_plan_number" in scope and not (
+            isinstance(scope["certified_plan_number"], str) and _CERTIFIED_PLAN.match(scope["certified_plan_number"])):
+        result.errors.append(f"{label}.scope.certified_plan_number: must be an upper-case code such as F00041-06-000-03, "
+                             f"got {scope['certified_plan_number']!r}")
 
 
 class ManifestResult:
@@ -105,6 +140,7 @@ def validate_manifest(manifest, import_dir=None):
         if not isinstance(documents, list) or not documents:
             result.errors.append(f"{label}: documents must be a non-empty list")
             continue
+        variants = {}
         for position, document in enumerate(documents):
             doc_label = f"{label}.documents[{position}]"
             if not isinstance(document, dict):
@@ -131,6 +167,16 @@ def validate_manifest(manifest, import_dir=None):
                                      f"({document.get('source_url')})")
             if document.get("source_url") is None:
                 result.warnings.append(f"{doc_label}: source_url missing for {filename} (needs manual entry)")
+            if "language" in document and document["language"] not in LANGUAGES:
+                result.errors.append(f"{doc_label}: language must be one of {list(LANGUAGES)}, got {document['language']!r}")
+            if "scope" in document:
+                _check_scope(document["scope"], doc_label, result)
+            # Two documents of one product with the same type, language and scope would be indistinguishable.
+            variant = json.dumps([document.get("document_type"), document.get("language"), document.get("scope")],
+                                 sort_keys=True)
+            if variant in variants:
+                result.errors.append(f"{doc_label}: same document_type, language and scope as {variants[variant]}")
+            variants.setdefault(variant, filename)
 
     if import_dir is not None:
         present = {p.name.lower(): p.name for p in Path(import_dir).iterdir()

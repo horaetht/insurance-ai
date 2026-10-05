@@ -88,6 +88,10 @@ CONDITION_KEYS = (
     ("condition_type", "enum", True, True, "Pre-existing condition class."),
     ("discount_type", "enum", True, True, "Premium discount type (no_claim)."),
     ("change", "enum", True, True, "Direction of a nominal amount or death benefit option change."),
+    # #34: a policy provisions document per plan and deductible; always used together.
+    ("deductible_amount", "integer", True, True,
+     "Only for this deductible amount, in deductible_currency (e.g. one VHIS policy provisions variant)."),
+    ("deductible_currency", "enum", True, True, "Currency of deductible_amount (ISO 4217)."),
     ("aspect", "internal", False, False,
      "Not a condition: which part of a fact type the value describes (cap, eligibility, fee…). "
      "Stored in product_facts.fact_aspect."),
@@ -151,6 +155,12 @@ def normalise_conditions(conditions):
             business[key] = value
         else:
             raise ConditionError(f"condition key {key!r} is not in the vocabulary")
+    if ("deductible_amount" in business) != ("deductible_currency" in business):
+        raise ConditionError("deductible_amount and deductible_currency must be given together")
+    if "deductible_amount" in business and (not isinstance(business["deductible_amount"], int)
+                                            or isinstance(business["deductible_amount"], bool)
+                                            or business["deductible_amount"] < 0):
+        raise ConditionError("deductible_amount must be an integer >= 0")
     if business != conditions or aspect is not None:
         metadata["original_conditions"] = conditions
     return business, aspect, metadata

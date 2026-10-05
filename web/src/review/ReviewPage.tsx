@@ -6,15 +6,20 @@ import {
   type FactDetail, type Queue, type QueueFilters, type Result,
 } from "../api/productFactReview";
 import {
-  AUTHORITY_LABELS, CONFIDENCE_LABELS, ERROR_MESSAGES, POLICY_WARNING_EN, POLICY_WARNING_ZH, REVIEW_SCOPE_NOTE,
-  STATUS_LABELS, USE_LABELS, canApproveOrReject, canCorrect, formatJson, parseAspect, parseEditorJson,
-  type ReviewStatus,
+  AUTHORITY_LABELS, CONFIDENCE_LABELS, CONTRACTUAL_LABELS, CONTRACTUAL_NOT_APPROVAL, ERROR_MESSAGES, POLICY_WARNING_EN,
+  POLICY_WARNING_ZH, REVIEW_SCOPE_NOTE, STATUS_LABELS, USE_LABELS, canApproveOrReject, canCorrect, contractualState,
+  formatJson, groupEvidence, parseAspect, parseEditorJson, type ContractualState, type ReviewStatus,
 } from "./model";
 
 const PAGE = 50;
 
 function StatusBadge({ status }: { status: ReviewStatus }) {
   const label = STATUS_LABELS[status];
+  return <span className={`badge ${label.tone}`}>{label.zh}・{label.en}</span>;
+}
+
+function ContractualBadge({ state }: { state: ContractualState }) {
+  const label = CONTRACTUAL_LABELS[state];
   return <span className={`badge ${label.tone}`}>{label.zh}・{label.en}</span>;
 }
 
@@ -160,19 +165,28 @@ function Detail({ detail, onChanged }: { detail: FactDetail; onChanged: (result:
       </dl>
       <section aria-label="證據">
         <h3>證據（{detail.evidence.length}）</h3>
-        <ol className="fact-review-evidence">
-          {detail.evidence.map((e, index) => (
-            <li key={index}>
-              <p className="fact-review-evidence-source">
-                {e.document_title ? `${e.document_title}（${e.document_filename}）` : e.document_filename} ・ 第 {e.page_number} 頁
-                {e.source_section ? ` ・ ${e.source_section}` : ""}
-                {" ・ "}
-                <a href={`${e.official_url}#page=${e.page_number}`} target="_blank" rel="noreferrer noopener">官方 PDF</a>
-              </p>
-              <blockquote>{e.evidence_text}</blockquote>
-            </li>
-          ))}
-        </ol>
+        <p className="fact-review-contractual">
+          <ContractualBadge state={contractualState(detail.evidence.map((e) => e.document_type))} />
+          {" "}<small>{CONTRACTUAL_NOT_APPROVAL}</small>
+        </p>
+        {groupEvidence(detail.evidence).map((group) => (
+          <div key={group.documentType}>
+            <h4>{group.label}（{group.items.length}）</h4>
+            <ol className="fact-review-evidence">
+              {group.items.map((e, index) => (
+                <li key={index}>
+                  <p className="fact-review-evidence-source">
+                    {e.document_title ? `${e.document_title}（${e.document_filename}）` : e.document_filename} ・ 第 {e.page_number} 頁
+                    {e.source_section ? ` ・ ${e.source_section}` : ""}
+                    {" ・ "}
+                    <a href={`${e.official_url}#page=${e.page_number}`} target="_blank" rel="noreferrer noopener">官方 PDF</a>
+                  </p>
+                  <blockquote>{e.evidence_text}</blockquote>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
       </section>
       {(detail.history.supersedes || detail.history.superseded_by || detail.history.events.length > 0) && (
         <section aria-label="覆核紀錄">

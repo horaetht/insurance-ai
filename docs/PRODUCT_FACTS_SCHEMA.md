@@ -440,3 +440,95 @@ Migration：`20261008120000_product_fact_review_functions.sql`。**只在本地�
 - `PRODUCT_FACT_REVIEWER_ID`（覆核者的 UUID）
 
 **套用這個 migration 及在 Development 實際覆核任何事實，都需要另行批准。**
+
+## 18. 保單條款試行（#34）
+
+只試行一個產品：宏利晉悅自願醫保靈活計劃。用 4 份現行保單條款：智選 0、精選 0、精選 22,800、優選 0 港元自付費。ManuPremier 沒有公開保單條款，所以不納入。
+
+### 文件模型
+
+- **manifest：** 每份文件可加兩個可選欄位：
+  - `language`：`zh-HK` 或 `en-HK`；
+  - `scope`：`plan_option`、`deductible {amount, currency}`、`certified_plan_number`。
+  - 驗證是嚴格的：未知欄位、非整數金額、未列出的貨幣都會被拒絕。同一產品內不可有兩份類型、語言及 scope 都相同的文件。
+  - 舊文件不用改。
+  - scope 只是文件資料，不是產品分類，也不是產品版本。
+- **importer：**
+  - 文件類型以 manifest 為準。
+  - 會用 PDF 文字核對：
+    - 語言；
+    - 計劃：保障表標題「產品名稱(計劃)」；
+    - 自付費：「自付費 金額 貨幣」。
+  - 不符或無法確認時，阻止寫入資料庫（`scope_conflict`、`scope_unverified`、`language_conflict`）。
+  - PDF 文字沒有印出認可計劃編號，這是容許的，因為編號來自官方產品頁。
+  - 計劃代碼與印刷名稱的對照記在 `scripts/product_ingestion/manulife/plan_options.py`，按產品分開。
+- **Catalog writer：**
+  - 只有產品冊子（`VERSION_DOCUMENT_TYPES`）決定版本名稱，也只有它需要 MKT 編號。
+  - 保單條款掛在同一版本。它自己的編號或認可計劃編號不會變成 product_version。
+  - 文件身份是 `source_url` + SHA-256 + manifest 資料。
+- **資料庫：** 不用改 schema。一個版本本來就可以有多份文件，scope 不另設欄位。
+
+### 抽取（`python -m scripts.product_ingestion.facts.policy_provisions --product <slug>`）
+
+- 只抽取能確認或挑戰冊子事實的條文：
+  - 寬限期、冷靜期、續保、保費調整；
+  - 投保前已有病症、等候期、先天性疾病；
+  - 自付費、每年及終身限額、病房、地域；
+  - 保障項目限額、索償期限、終止、自殺條款、一般不保事項、健康折扣、限額重置。
+- 每條規則聲明自己的範圍，並以載入的文件核對：
+  - **product：** 所有文件相同，不加條件；
+  - **plan：** 同一計劃的文件相同，加 `plan_option`（印刷名稱）。所有計劃都相同時，連計劃條件也不加；
+  - **variant：** 每份文件不同，加 `plan_option` + `deductible_amount` + `deductible_currency`。
+  - 文件與聲明不符時，退回 variant 範圍並在報告列出，不會自行取捨。
+- `source_authority` 只由證據文件的類型決定，所以這裡全部是 contractual，從不按字眼判斷。所有事實都是 `needs_review`。
+- PDF 用相容漢字（例如 U+F9D1 六）時，比對前會先轉成標準字。證據仍保留原文。
+- 輸出到 `data/staging/policy-facts/`（已 gitignore）。不寫資料庫，不連網，不用 AI。
+
+### 比對（`policy_compare.py`）
+
+**分類：**
+
+| 分類 | 意思 |
+| --- | --- |
+| CONFIRMS | 同一事實、同一範圍、數值相同 |
+| REFINES | 條款數值包含冊子數值並補充細節；或該文件的自付費是冊子所列選項之一 |
+| CONFLICTS | 同一事實、同一範圍，但數值實質不同 |
+| NEW_CONTRACTUAL_ONLY | 冊子沒有同類事實 |
+| UNMATCHED | 冊子有同類事實，但計劃或地區範圍不能自動對應 |
+
+**對應規則：**
+
+- 事實身份 = 類型 + 面向 + 識別條件。
+- 範圍條件：
+  - `plan_option`、`region_zh`。冊子事實沒有計劃條件，即代表所有計劃都適用。
+  - 自付費條件比對時不理會，因為冊子從不按自付費列事實。
+
+**建議動作（只是建議，從不套用）：**
+
+- CONFIRMS：把條款證據加到原有的冊子事實。冊子證據保留，來源權威要在同一 transaction 升為 contractual。不可新增一項重複事實，因為語義指紋是唯一的。
+- 其他分類：建議另立一項 needs_review 事實。
+- 任何建議都不核准，也不取代原有事實（`supersedes_fact_id` 永遠是 null）。
+
+### 詞彙
+
+- 本機詞彙新增兩個條件：`deductible_amount`（integer）及 `deductible_currency`（enum），共 29 個條件。
+- `normalise_conditions` 要求兩者同時出現，而且金額是 ≥ 0 的整數。
+- 資料庫只檢查條件 key 是否在詞彙內，不檢查數值類型。
+- Development 詞彙仍然是 27 個。要寫入條款事實前，須另行批准詞彙的 dry-run 及 apply。
+
+### 覆核頁
+
+- 證據分組顯示：產品冊子在前，保單條款在後。
+- 另顯示條款核對狀態：
+
+| 中文 | 英文 |
+| --- | --- |
+| 未經保單條款核對 | BROCHURE ONLY |
+| 保單條款已確認 | CONTRACTUAL CONFIRMED |
+| 保單條款補充細節 | CONTRACTUAL REFINEMENT |
+| 保單條款與冊子不符 | CONTRACTUAL CONFLICT |
+| 只見於保單條款 | CONTRACTUAL ONLY |
+| 須人工核對 | NEEDS ALIGNMENT |
+
+- 這些狀態不等於核准。
+- REFINES 及 CONFLICTS 是兩項事實之間的關係。資料庫暫時沒有地方記錄這種關係，所以目前只來自本機比對結果。

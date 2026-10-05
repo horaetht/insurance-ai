@@ -34,3 +34,6 @@ data/staging/manulife-import/
 
 # Product facts prototype output from real PDFs (#28): local review only, never commit.
 data/staging/product-facts/
+
+# Policy provisions fact proposals and comparison from real PDFs (#34): local review only, never commit.
+data/staging/policy-facts/

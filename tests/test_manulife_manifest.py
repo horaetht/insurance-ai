@@ -42,8 +42,11 @@ class ManifestTests(unittest.TestCase):
         result = load_manifest(ROOT / "data/import/manulife/manifest.json")
         self.assertEqual(result.errors, [])
         self.assertEqual(sorted(result.documents()), [
+            "advance-0-ded-policy-provision-current.pdf", "advance-22800-ded-policy-provision-current.pdf",
+            "deluxe-0-ded-policy-provision-current.pdf",
             "genesis-centurion.pdf", "goldenstart.pdf", "manu-term.pdf", "manulife-bright-care-pro.pdf",
-            "manupremier-protector.pdf", "universal-life.pdf", "vhis-supreme-leaflet.pdf"])  # pilot 3 + #29 cross-category 4
+            "manupremier-protector.pdf", "smart-0-ded-policy-provision-current.pdf", "universal-life.pdf",
+            "vhis-supreme-leaflet.pdf"])  # pilot 3 + #29 cross-category 4 brochures + #34 VHIS policy provisions 4
         self.assertEqual(result.warnings, [])
 
     def test_schema_and_insurer(self):

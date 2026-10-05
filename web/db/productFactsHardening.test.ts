@@ -251,15 +251,15 @@ describe("vocabulary plan / apply", () => {
 
   it("dry run plans every row as create and writes nothing", async () => {
     const plan = await call("plan", payload());
-    expect([tally(plan, "fact_types"), tally(plan, "condition_keys"), plan.blockers]).toEqual([{ create: 103 }, { create: 27 }, []]);
+    expect([tally(plan, "fact_types"), tally(plan, "condition_keys"), plan.blockers]).toEqual([{ create: 103 }, { create: 29 }, []]);
     expect([await count("product_fact_types"), await count("product_condition_keys")]).toEqual([0, 0]);
   });
 
   it("apply is idempotent: a second load changes nothing", async () => {
     await call("apply", payload());
-    expect([await count("product_fact_types"), await count("product_condition_keys")]).toEqual([103, 27]);
+    expect([await count("product_fact_types"), await count("product_condition_keys")]).toEqual([103, 29]);
     const again = await call("plan", payload());
-    expect([tally(again, "fact_types"), tally(again, "condition_keys")]).toEqual([{ unchanged: 103 }, { unchanged: 27 }]);
+    expect([tally(again, "fact_types"), tally(again, "condition_keys")]).toEqual([{ unchanged: 103 }, { unchanged: 29 }]);
     const { rows } = await db.query<{ t: string }>("select max(updated_at)::text as t from public.product_fact_types");
     await call("apply", payload());
     expect((await db.query<{ t: string }>("select max(updated_at)::text as t from public.product_fact_types")).rows[0].t).toBe(rows[0].t);

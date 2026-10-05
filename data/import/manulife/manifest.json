@@ -59,6 +59,50 @@
           "filename": "vhis-supreme-leaflet.pdf",
           "document_type": "product_brochure",
           "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/vhis-supreme-leaflet.pdf"
+        },
+        {
+          "filename": "smart-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/smart-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "smart",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-06-000-03"
+          }
+        },
+        {
+          "filename": "advance-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/advance-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "advance",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-01-000-06"
+          }
+        },
+        {
+          "filename": "advance-22800-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/advance-22800-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "advance",
+            "deductible": {"amount": 22800, "currency": "HKD"},
+            "certified_plan_number": "F00041-03-000-06"
+          }
+        },
+        {
+          "filename": "deluxe-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/deluxe-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "deluxe",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-10-000-01"
+          }
         }
       ]
     },

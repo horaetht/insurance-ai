@@ -26,11 +26,13 @@
 
 ### `public.agent_profile_events`（append-only）
 
-`id`、`seq`（identity，寫入順序）、`user_id`、`action`、`actor_id`、`old_value`、`new_value`、`reason`、`created_at`。
+`id`、`seq`、`user_id`、`action`、`actor_id`、`old_value`、`new_value`、`initial_display_name`（只限 `created`）、`reason`、`created_at`。
+
+`seq` 只由資料庫指定：events guard 先取 advisory lock，再從 `agent_profile_events_seq_seq` 取號，lock 持有至 commit，所以 **seq 次序等於 commit 次序**。INSERT 自行提供 `seq`（包括 `OVERRIDING SYSTEM VALUE`）一律拒絕。
 
 | action | old → new | actor |
 | --- | --- | --- |
-| `created` | NULL → role | 建立者；bootstrap 為 NULL |
+| `created` | NULL → role；`initial_display_name` 記錄建立時的名稱；status 一律由 `active` 開始 | 建立者；bootstrap 為 NULL |
 | `role_changed` | 舊 role → 新 role | active admin，不可是本人 |
 | `disabled` | `active` → `disabled` | active admin，不可是本人；**必須有 reason** |
 | `enabled` | `disabled` → `active` | active admin，不可是本人 |
@@ -54,13 +56,13 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 ### 規則（資料庫強制，不只靠函式）
 
-- 每次改動的 actor 必須是 active admin。
-- 不可停用或降級最後一個 active admin。
+- 每次改動的 actor 必須是 active admin：寫入事件時檢查，**commit 時再檢查一次**（以 `FOR SHARE` 鎖住 actor）。同一 transaction 內 actor 被停用或降級，改動會被拒絕。
+- 不可停用或降級最後一個 active admin。檢查前以 `FOR UPDATE` 鎖住其他 active admin（按 `user_id` 次序）：READ COMMITTED 下會等候並重新檢查；REPEATABLE READ／SERIALIZABLE 下，並發改動會引發 serialization failure（40001），不會兩邊都通過。
 - admin 不可改自己的 role 或 status（不可自我停用）；display name 可以。
 - disabled profile 的 role 不可改，要先 enable。display name 可以改。
 - 停用時記錄 `disabled_at`（交易時間）及 `disabled_by`；**重新啟用時兩者清為 NULL**，誰在何時停用仍保留在 events。
 - `user_id`、`created_at`、`created_by` 不可改；profile 不可刪除或 TRUNCATE。
-- 所有 user／profile FK 均為 `ON DELETE RESTRICT`：有 profile 的 `auth.users` 不能硬刪（Dashboard「Delete user」會失敗）。
+- 所有 user／profile FK 均為 `ON DELETE RESTRICT`：有 profile 的 `auth.users` 不能硬刪。Dashboard／Admin API 的「Delete user」**預期因 FK RESTRICT 失敗，需在 Development 真實驗證**。
 
 ### 第一個 admin（bootstrap）
 
@@ -76,10 +78,20 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 ### 審計一致性（與 #46 同一做法）
 
+每個 profile 的事件，從建立起每個欄位都是一條完整的鏈：
+
+| 欄位 | 起點（`created` 事件） | 之後 |
+| --- | --- | --- |
+| role | `new_value` | 每筆 `role_changed` 的 old → new |
+| status | `active`（新 profile 一律 active） | 每筆 `disabled`／`enabled` 的 old → new |
+| display_name | `initial_display_name` | 每筆 `display_name_changed` 的 old → new |
+
 由 deferred constraint trigger 在 commit 時雙向檢查：
 
-1. **profile → event**：插入 profile 需要剛好一筆 `created` 事件；role、status 或 display_name 的每項改動，需要剛好一筆 old／new 相同的事件（`created` 及 `disabled` 亦須 actor 相同），而且在同一 transaction 寫入。
-2. **event → profile**：事件只可以在作出對應改動的 transaction 內寫入，而且 profile 現時的狀態須與事件記錄的相同。
+1. **profile → event**：插入 profile 需要剛好一筆 `created` 事件，其 role、`initial_display_name` 及 actor 與新 profile 相同；role、status 或 display_name 的每項改動，需要剛好一筆 old／new 相同的事件（`disabled` 亦須 actor 相同），而且在同一 transaction 寫入。
+2. **event → profile**：事件必須延續該欄位的鏈：`old_value` 等於同一欄位上一筆事件記錄的值；profile 在本 transaction 被寫入；profile 現時的值等於 `new_value`；actor 在 commit 時仍是 active admin。上一筆事件若不是本 transaction 寫入的，就是已 commit 的歷史，所以事件只能記錄本 transaction 真正作出的改動。捏造、重複或 old 值錯誤的事件都會被拒絕，即使同一 transaction 有其他真實改動。
+
+因此只看事件就可以重建每個 profile 的 role、status 及 display_name（有測試驗證）。
 
 「同一 transaction」以 row 的 `xmin` 與目前 transaction id 比較。Data API 一個 request 就是一個 transaction，所以單獨的 UPDATE 或單獨插入事件都會在 commit 時被拒絕。在 savepoint 或 PL/pgSQL exception block 內作出的改動亦會被拒絕（fail closed），函式不使用這些機制。
 
@@ -100,6 +112,16 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 - 停用只改資料庫的 status。在日後的伺服器層每個請求查 status 之前，已發出的 JWT 本身不會失效；同步 Auth ban 屬 admin CLI issue。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。
-- 同一 transaction 內對同一 profile 作多次相同改動（例如 agent → manager → agent → manager）會被拒絕（fail closed）；函式每次只作一項改動。
-- 並發檢查依賴 READ COMMITTED（Data API 預設）。
-- 遠端 Supabase 的實際行為（Auth 擁有的 `auth.users`、平台預設權限、Data API）只能在 Development 套用後驗證；#49 沒有套用。
+- 同一 transaction 內對同一 profile 的同一欄位作兩次改動（例如 agent → manager → admin）會被拒絕（fail closed）；函式每次只作一項改動。同一 transaction 內建立後再改名可以。
+- 並發的正確性以 advisory lock 及 row lock 保證（見上文），但 PGlite 只有一條連線，**不能證明並發情況**；測試只證明 REPEATABLE READ／SERIALIZABLE 下規則仍然成立。
+- 直接修改的鎖次序是「profile row → advisory lock」，函式是「advisory lock → row」；兩者並發時 PostgreSQL 可能偵測到 deadlock 並中止其中一個（fail-safe）。
+- `agent_profile_events_seq_seq` 只授予 service_role `USAGE`（取號用）；`anon`／`authenticated`／`PUBLIC` 沒有任何權限，即使 project 的預設權限會授予新 sequence。
+
+## 需要在真實 Supabase 驗證（PGlite 不能證明；`db push --dry-run` 只列出待套用的檔案，亦不能證明）
+
+- migration runner（`postgres`）可以建立指向 `auth.users(id)` 的 FK：REFERENCES 權限及 `auth.users` 由 `supabase_auth_admin` 擁有時的行為。PGlite 的 `auth.users` 是 superuser 建立的 stub。
+- Dashboard／Admin API 刪除有 profile 的用戶時，是否如預期因 RESTRICT 失敗並整體 rollback。
+- 平台實際的預設權限（table、function、sequence）。
+- PostgREST 實際使用的隔離等級及 advisory lock 行為。
+
+可以用本機 Docker Supabase（`supabase start` 及 `db reset`）或經授權後套用到 Development 驗證。

@@ -80,6 +80,10 @@ const snapshot = async () => ({
   events: (await db.query("select * from public.agent_profile_events order by seq")).rows,
 });
 
+/** A direct event insert (as the Data API could send it) and a direct rename. */
+const event = "insert into public.agent_profile_events (user_id, action, actor_id, old_value, new_value, reason) values ($1, $2, $3, $4, $5, $6)";
+const rename = (id: string, name: string): [string, unknown[]] => ["update public.agent_profiles set display_name = $2 where user_id = $1", [id, name]];
+
 const bootstrap = () => ok("agent_profile_bootstrap_admin", { user_id: ADMIN, display_name: "Synthetic Admin" });
 const create = (user_id: string, role: string, display_name = `Synthetic ${role}`, actor_id = ADMIN) =>
   ok("agent_profile_create", { actor_id, user_id, display_name, role });
@@ -288,6 +292,9 @@ describe.each([
       expect(await events(AGENT)).toEqual([
         { user_id: AGENT, action: "created", actor_id: ADMIN, old_value: null, new_value: "agent", reason: "joined" },
       ]);
+      // The 'created' event carries the initial display name: every field's chain starts there.
+      expect((await db.query<Json>("select initial_display_name from public.agent_profile_events where user_id = $1", [AGENT])).rows)
+        .toEqual([{ initial_display_name: "Agent" }]);
     });
 
     it("a role change writes exactly one event", async () => {
@@ -353,11 +360,20 @@ describe.each([
     it("an event without its profile change, with the wrong values or twice is refused at commit", async () => {
       await team();
       const before = await snapshot();
-      const event = "insert into public.agent_profile_events (user_id, action, actor_id, old_value, new_value, reason) values ($1, $2, $3, $4, $5, $6)";
-      expectFailure(await asService([event, [AGENT, "role_changed", ADMIN, "agent", "admin", null]]), "23514", /does not match/);
-      expectFailure(await asService([event, [AGENT, "disabled", ADMIN, "active", "disabled", "x"]]), "23514", /does not match/);
+      expectFailure(await asService([event, [AGENT, "role_changed", ADMIN, "agent", "admin", null]]), "23514", /does not continue its chain/);
+      expectFailure(await asService([event, [AGENT, "disabled", ADMIN, "active", "disabled", "x"]]), "23514", /does not continue its chain/);
       // A second 'created' event for an existing profile.
-      expectFailure(await asService([event, [AGENT, "created", ADMIN, null, "agent", null]]), "23505");
+      expectFailure(await asService([
+        "insert into public.agent_profile_events (user_id, action, actor_id, new_value, initial_display_name) values ($1, 'created', $2, 'agent', 'Synthetic agent')",
+        [AGENT, ADMIN],
+      ]), "23505", /agent_profile_events_one_created/);
+      // A 'created' event must carry the initial display name, and only a 'created' event may.
+      expectFailure(await asService(["insert into public.agent_profile_events (user_id, action, actor_id, new_value) values ($1, 'created', $2, 'agent')", [NEWCOMER, ADMIN]]),
+        "23514", /agent_profile_events_check/);
+      expectFailure(await asService([
+        "insert into public.agent_profile_events (user_id, action, actor_id, old_value, new_value, initial_display_name) values ($1, 'role_changed', $2, 'agent', 'manager', 'X')",
+        [AGENT, ADMIN],
+      ]), "23514", /agent_profile_events_check/);
       // Wrong values next to a real change.
       expectFailure(await asService(
         ["update public.agent_profiles set role = 'manager' where user_id = $1", [AGENT]],
@@ -409,6 +425,241 @@ describe.each([
       expectFailure(await asOwner(["delete from public.agent_profile_events"]), "23514", /append-only/);
       expectFailure(await asOwner(["truncate public.agent_profile_events"]), "23514", /never truncated/);
       expect(await snapshot()).toEqual(before);
+    });
+  });
+
+  // Every event must record a transition this transaction really made: it continues its field's chain (old_value =
+  // the previous event's value for that field) and the profile now holds its new_value (review M1).
+  describe("audit chain", () => {
+    it("1. a rename with an invented role_changed is refused (the profile already had that role)", async () => {
+      await team();
+      const before = await snapshot();
+      expectFailure(await asService(
+        rename(MANAGER, "Manager 2"),
+        [event, [MANAGER, "display_name_changed", ADMIN, "Synthetic manager", "Manager 2", null]],
+        [event, [MANAGER, "role_changed", ADMIN, "agent", "manager", null]],
+      ), "23514", /'role_changed' event .* does not continue its chain/);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("2. a rename with an invented 'enabled' is refused (the profile was never disabled)", async () => {
+      await team();
+      const before = await snapshot();
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+        [event, [AGENT, "enabled", ADMIN, "disabled", "active", null]],
+      ), "23514", /'enabled' event .* does not continue its chain/);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("3. a rename with a duplicate, or a wrong-old second, display_name_changed is refused", async () => {
+      await team();
+      const before = await snapshot();
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+      ), "23514");
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+        [event, [AGENT, "display_name_changed", ADMIN, "Totally Different", "Agent 2", null]],
+      ), "23514", /does not continue its chain/);
+      // The first rename ever is checked against the name the profile was created with.
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Not The Initial Name", "Agent 2", null]],
+      ), "23514");
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("4-6. a real role change, disable / enable and rename, each with its correct event, pass (direct SQL)", async () => {
+      await team();
+      expect(await asService(
+        ["update public.agent_profiles set role = 'manager' where user_id = $1", [AGENT]],
+        [event, [AGENT, "role_changed", ADMIN, "agent", "manager", null]],
+      )).toEqual([[], []]);
+      expect(await asService(
+        ["update public.agent_profiles set status = 'disabled', disabled_by = $2 where user_id = $1", [AGENT, ADMIN2]],
+        [event, [AGENT, "disabled", ADMIN2, "active", "disabled", "left"]],
+      )).toEqual([[], []]);
+      expect(await asService(
+        ["update public.agent_profiles set status = 'active' where user_id = $1", [AGENT]],
+        [event, [AGENT, "enabled", ADMIN, "disabled", "active", null]],
+      )).toEqual([[], []]);
+      expect(await asService(rename(AGENT, "Agent 2"), [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]]))
+        .toEqual([[], []]);
+      expect(await profile(AGENT)).toMatchObject({ role: "manager", status: "active", display_name: "Agent 2", disabled_by: null });
+    });
+
+    it("7. a matching event may be written before or after the change it records", async () => {
+      await team();
+      expect(await asService(
+        [event, [AGENT, "role_changed", ADMIN, "agent", "manager", null]],
+        ["update public.agent_profiles set role = 'manager' where user_id = $1", [AGENT]],
+      )).toEqual([[], []]);
+      expect((await profile(AGENT)).role).toBe("manager");
+    });
+
+    it("8. an invented event that repeats an earlier real change, or targets a profile this transaction did not write, is refused", async () => {
+      await team();
+      await ok("agent_profile_set_role", { actor_id: ADMIN, user_id: AGENT, role: "manager" });
+      const before = await snapshot();
+      // agent → manager really happened, but in an earlier transaction: the chain now ends at 'manager'.
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+        [event, [AGENT, "role_changed", ADMIN, "agent", "manager", null]],
+      ), "23514", /does not continue its chain/);
+      // MANAGER's row is not written in this transaction.
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]],
+        [event, [MANAGER, "display_name_changed", ADMIN, "Synthetic manager", "Synthetic manager 2", null]],
+      ), "23514", /does not continue its chain/);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("9-11. a duplicate event for one change, an event alone and a change alone are refused", async () => {
+      await team();
+      const before = await snapshot();
+      expectFailure(await asService(
+        ["update public.agent_profiles set status = 'disabled', disabled_by = $2 where user_id = $1", [AGENT, ADMIN]],
+        [event, [AGENT, "disabled", ADMIN, "active", "disabled", "left"]],
+        [event, [AGENT, "disabled", ADMIN, "active", "disabled", "left"]],
+      ), "23514");
+      expectFailure(await asService([event, [AGENT, "display_name_changed", ADMIN, "Synthetic agent", "Agent 2", null]]), "23514", /does not continue its chain/);
+      expectFailure(await asService(rename(AGENT, "Agent 2")), "23514", /needs exactly one matching 'display_name_changed'/);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("changing the same field twice in one transaction fails closed; a create and a rename in one transaction chain correctly", async () => {
+      await team();
+      const before = await snapshot();
+      expectFailure(await asService(
+        rpcSql("agent_profile_set_role", { actor_id: ADMIN, user_id: MANAGER, role: "admin" }),
+        rpcSql("agent_profile_set_role", { actor_id: ADMIN, user_id: MANAGER, role: "agent" }),
+      ), "23514");
+      expect(await snapshot()).toEqual(before);
+      expect(Array.isArray(await asService(
+        rpcSql("agent_profile_create", { actor_id: ADMIN, user_id: NEWCOMER, display_name: "New", role: "agent" }),
+        rpcSql("agent_profile_set_display_name", { actor_id: ADMIN, user_id: NEWCOMER, display_name: "Newer" }),
+      ))).toBe(true);
+      expect((await events(NEWCOMER)).map((e: Json) => [e.action, e.old_value, e.new_value])).toEqual([
+        ["created", null, "agent"], ["display_name_changed", "New", "Newer"],
+      ]);
+    });
+
+    it("every profile can be rebuilt from its events alone, from creation", async () => {
+      await team();
+      const steps: Array<[string, Record<string, unknown>]> = [
+        ["agent_profile_set_role", { actor_id: ADMIN, user_id: AGENT, role: "manager" }],
+        ["agent_profile_set_display_name", { actor_id: ADMIN2, user_id: AGENT, display_name: "Agent B" }],
+        ["agent_profile_set_status", { actor_id: ADMIN, user_id: AGENT, status: "disabled", reason: "left" }],
+        ["agent_profile_set_display_name", { actor_id: ADMIN, user_id: AGENT, display_name: "Agent C" }],
+        ["agent_profile_set_status", { actor_id: ADMIN2, user_id: AGENT, status: "active" }],
+        ["agent_profile_set_role", { actor_id: ADMIN, user_id: AGENT, role: "admin" }],
+        ["agent_profile_set_role", { actor_id: ADMIN, user_id: MANAGER, role: "agent" }],
+        ["agent_profile_set_status", { actor_id: AGENT, user_id: ADMIN2, status: "disabled", reason: "left" }],
+      ];
+      for (const [fn, request] of steps) await ok(fn, request);
+      const { rows } = await db.query<Json>("select * from public.agent_profile_events order by seq");
+      const rebuilt: Record<string, { role: string; status: string; display_name: string }> = {};
+      for (const e of rows) {
+        if (e.action === "created") {
+          expect(rebuilt[e.user_id]).toBeUndefined();
+          rebuilt[e.user_id] = { role: e.new_value, status: "active", display_name: e.initial_display_name };
+          continue;
+        }
+        const state = rebuilt[e.user_id];
+        const field = e.action === "role_changed" ? "role" : e.action === "display_name_changed" ? "display_name" : "status";
+        expect(e.old_value, `${e.seq} ${e.action}`).toBe(state[field]);
+        state[field] = e.new_value;
+      }
+      const { rows: profiles } = await db.query<Json>("select user_id, role, status, display_name from public.agent_profiles");
+      expect(profiles).toHaveLength(Object.keys(rebuilt).length);
+      for (const p of profiles) expect(rebuilt[p.user_id], p.user_id).toEqual({ role: p.role, status: p.status, display_name: p.display_name });
+      // seq is gap-free and in write order.
+      expect(rows.map((e: Json) => Number(e.seq))).toEqual(rows.map((_: Json, i: number) => Number(rows[0].seq) + i));
+    });
+  });
+
+  describe("event order, sequence and actor at commit", () => {
+    it("seq is assigned by the database: an INSERT that supplies seq is refused, even OVERRIDING SYSTEM VALUE or by the owner", async () => {
+      await team();
+      const before = await snapshot();
+      const withSeq = "insert into public.agent_profile_events (seq, user_id, action, actor_id, old_value, new_value) values (-1, $1, 'display_name_changed', $2, 'Synthetic agent', 'Agent 2')";
+      for (const run of [asService, asOwner]) {
+        expectFailure(await run(["update public.agent_profiles set display_name = 'Agent 2' where user_id = $1", [AGENT]], [withSeq, [AGENT, ADMIN]]),
+          "23514", /seq is assigned by the database/);
+      }
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("the event sequence is usable only by service_role (USAGE for nextval), whatever the project's default grants", async () => {
+      const { rows } = await db.query<{ role: string; privilege: string; granted: boolean }>(`
+        select r.role, p.privilege, has_sequence_privilege(r.role, 'public.agent_profile_events_seq_seq', p.privilege) as granted
+        from (values ('anon'), ('authenticated'), ('service_role')) r(role)
+        cross join (values ('USAGE'), ('SELECT'), ('UPDATE')) p(privilege)`);
+      expect(rows.filter((r) => r.granted).map((r) => `${r.role} ${r.privilege}`)).toEqual(["service_role USAGE"]);
+      const { rows: publicGrant } = await db.query<{ granted: boolean }>(
+        "select has_sequence_privilege('public', 'public.agent_profile_events_seq_seq', 'USAGE') as granted");
+      expect(publicGrant).toEqual([{ granted: false }]);
+      for (const role of ["anon", "authenticated", "service_role"]) {
+        expectFailure(await inTransaction(role, ["select setval('public.agent_profile_events_seq_seq', 1)"]), "42501");
+      }
+      for (const role of ["anon", "authenticated"]) {
+        expectFailure(await inTransaction(role, ["select nextval('public.agent_profile_events_seq_seq')"]), "42501");
+      }
+      // service_role still writes events through the functions.
+      expect((await bootstrap()).event_seq).toBeTypeOf("number");
+    });
+
+    it("an actor who is disabled before the change commits is refused (the event alone was valid when written)", async () => {
+      await team();
+      const before = await snapshot();
+      // Two function calls in one transaction: ADMIN2 changes a role, then ADMIN disables ADMIN2.
+      expectFailure(await asService(
+        rpcSql("agent_profile_set_role", { actor_id: ADMIN2, user_id: AGENT, role: "manager" }),
+        rpcSql("agent_profile_set_status", { actor_id: ADMIN, user_id: ADMIN2, status: "disabled", reason: "left" }),
+      ), "23514", /no longer an active admin at commit/);
+      // Directly: the event is written while ADMIN2 is active, then ADMIN2 is demoted.
+      expectFailure(await asService(
+        rename(AGENT, "Agent 2"),
+        [event, [AGENT, "display_name_changed", ADMIN2, "Synthetic agent", "Agent 2", null]],
+        ["update public.agent_profiles set role = 'manager' where user_id = $1", [ADMIN2]],
+        [event, [ADMIN2, "role_changed", ADMIN, "admin", "manager", null]],
+      ), "23514", /no longer an active admin at commit/);
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it("bootstrap rolled back leaves nothing behind, and bootstrap then succeeds", async () => {
+      expectFailure(await asService(rpcSql("agent_profile_bootstrap_admin", { user_id: ADMIN, display_name: "Admin" }), ["select 1 / 0"]), "22012");
+      expect(await snapshot()).toEqual({ profiles: [], events: [] });
+      expectFailure(await asService(rpcSql("agent_profile_bootstrap_admin", { user_id: GHOST, display_name: "Ghost" })), "23503");
+      expect(await snapshot()).toEqual({ profiles: [], events: [] });
+      expect((await ok("agent_profile_bootstrap_admin", { user_id: ADMIN2, display_name: "Second Try" })).profile)
+        .toMatchObject({ user_id: ADMIN2, role: "admin", status: "active", created_by: null });
+      expect(await refusal("agent_profile_bootstrap_admin", { user_id: ADMIN, display_name: "Admin" })).toBe("already_bootstrapped");
+    });
+
+    // PGlite has one connection, so it cannot run two transactions at once: the concurrent cases (two admins removed
+    // at the same time, an actor disabled by another session) are argued in the migration header, not proven here.
+    // These run the same rules inside REPEATABLE READ and SERIALIZABLE transactions, where the row locks are taken.
+    it.each(["repeatable read", "serializable"])("under %s the last-admin and actor rules still hold", async (level) => {
+      await bootstrap();
+      await create(ADMIN2, "admin");
+      await create(AGENT, "agent");
+      const isolation: [string] = [`set transaction isolation level ${level}`];
+      expect(Array.isArray(await asService(isolation, rpcSql("agent_profile_set_role", { actor_id: ADMIN, user_id: ADMIN2, role: "manager" })))).toBe(true);
+      const before = await snapshot();
+      expect(await asService(isolation, rpcSql("agent_profile_set_status", { actor_id: ADMIN, user_id: ADMIN, status: "disabled", reason: "x" })))
+        .toMatchObject({ message: "agent_profile:last_admin" });
+      expectFailure(await asService(isolation, ["update public.agent_profiles set role = 'agent' where user_id = $1", [ADMIN]]),
+        "23514", /last active admin/);
+      expect(await snapshot()).toEqual(before);
+      expect(Array.isArray(await asService(isolation, rpcSql("agent_profile_set_display_name", { actor_id: ADMIN, user_id: AGENT, display_name: "Agent 2" })))).toBe(true);
     });
   });
 

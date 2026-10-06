@@ -42,6 +42,7 @@ export async function createDatabase(defaultGrants: boolean, { withSeed = true }
     await database.exec(`
       alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
       alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+      alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
     `);
   }
   for (const migration of migrations) await database.exec(migration.sql);

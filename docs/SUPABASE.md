@@ -5,7 +5,8 @@
 - **Development**：project `insurance-ai-dev`（ref `pnpqygovifkiblnlxcnd`，記錄在 `supabase/development-project.json`；ref 不是 secret）。
   - 9 個 migration（`20261002120000` 至 `20261010120000`）已經逐個授權，以 `supabase db push` 套用；本機與遠端的 migration 清單一致。
   - 沒有執行 `seed.sql`。
-  - `20261011120000_agent_profiles.sql`（#49）**只在本機及 PGlite 測試**，未套用到 Development；套用需另行授權，先 `db push --dry-run`。
+  - 第 10 個 migration `20261011120000_agent_profiles`（#49）在 repo 內，**只在本機及 PGlite 測試，尚未套用到 Development**；套用需另行授權，先 `db push --dry-run`（dry-run 只列出待套用的檔案，不執行 SQL）。
+  - Development 的 Auth 設定沒有因 #49 改變。
 - **Production**：從未套用任何 migration，也沒有寫入任何資料。repo 不含 Production 的 project ref、URL 或 key。
 - repo 不含任何 key 或資料庫密碼。寫入工具及本機覆核 API 只從伺服器端的環境變數讀取 `SUPABASE_SECRET_KEY`。
 - Development 已有 Product Catalog 及 Product Facts 資料。事實全部經寫入工具建立，除了 Phase 33 的 3 項覆核決定外，全部仍是 needs_review。Phase 34 結束時的基準如下（重算方法見 `supabase/checks/phase34_baseline.sql` 及 `docs/PHASE_34_REPORT.md`）：
@@ -94,7 +95,9 @@ PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的
 - `auth.users` 永不硬刪：`agent_profiles.user_id` 是 `ON DELETE RESTRICT`；離職用 disabled。
 - 不開放 public sign-up；帳戶由 admin 建立（admin CLI 及 Auth Admin API 屬之後的 issue）。
 - 不儲存真實客戶資料，也不複製 email。
-- `supabase/config.toml` 的 `[auth]` 設定（關閉 sign-up、密碼最短 12）**只影響本機 Supabase stack**，不會改變遠端 `insurance-ai-dev` 的 Auth 設定；遠端設定由用戶在 Dashboard 手動處理。
+- `supabase/config.toml` 的 Auth 設定**只影響本機 Supabase stack**：`[auth] enable_signup = false`（關閉 public sign-up）、`minimum_password_length = 12`、`[auth.email] enable_signup = true`。後者在 Supabase CLI 控制的其實是 email provider 本身（本機 `GOTRUE_EXTERNAL_EMAIL_ENABLED`、遠端 `external_email_enabled`），設為 false 會連 email/password 登入也關閉，所以保持 true。它不會改變遠端 `insurance-ai-dev` 的 Auth 設定；遠端設定由用戶在 Dashboard 手動處理。
+- **不要執行 `supabase config push`**：它會把 `config.toml` 的設定推到遠端 project。除非另行審核及授權，這個 phase 不使用。
+- `auth.users` 的 FK、RESTRICT 刪除行為、平台預設權限及 PostgREST 隔離等級需要在真實 Supabase 驗證，見 [AGENT_AUTH.md](AGENT_AUTH.md)。
 - Reviewer 身份（`PRODUCT_FACT_REVIEWER_ID`、`reviewer_id`）不在 #49 範圍，沒有改動，也沒有加 FK。
 
 ## 環境變數命名（日後使用，目前未設定）

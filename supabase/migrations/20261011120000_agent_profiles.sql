@@ -21,7 +21,8 @@
 -- A user_id with no auth.users row fails with the foreign key error (23503); the server layer reports it.
 --
 -- Rules, enforced by the database (triggers and constraints), not only by the functions:
---   * the actor of every change is an active admin; only the bootstrap 'created' event has no actor
+--   * the actor of every change is an active admin, both when the event is written and at commit; only the bootstrap
+--     'created' event has no actor
 --   * bootstrap: a profile with created_by NULL can only be inserted while agent_profiles is empty, must be an active
 --     admin, and at most one such row can ever exist (unique index). Profiles are never deleted or truncated, so once
 --     the first profile exists bootstrap fails permanently
@@ -32,19 +33,35 @@
 --   * user_id, created_at and created_by never change; every user / profile foreign key is ON DELETE RESTRICT, so an
 --     auth.users row with a profile cannot be hard-deleted
 --
--- Audit consistency (same idea as #46), checked at commit by deferred constraint triggers, in both directions:
---   1. agent_profiles → events. Inserting a profile needs exactly one 'created' event, and each change of role,
---      status or display_name needs exactly one event with the same old and new value, written in the same
---      transaction (for 'created' and 'disabled' also the same actor).
---   2. events → agent_profiles. An event can only be written in the transaction that made the matching change: the
---      profile row was written in this transaction and is now in the state the event records.
+-- Audit consistency (same idea as #46), checked at commit by deferred constraint triggers, in both directions. Each
+-- profile's events form a complete chain from its creation, per field:
+--   role          'created'.new_value, then each 'role_changed' old_value → new_value
+--   status        'active' at creation (enforced), then each 'disabled' / 'enabled' old_value → new_value
+--   display_name  'created'.initial_display_name, then each 'display_name_changed' old_value → new_value
+--   1. agent_profiles → events. Inserting a profile needs exactly one 'created' event carrying its role, display
+--      name and creator, and each change of role, status or display_name needs exactly one event with the same old
+--      and new value, written in the same transaction (for 'created' and 'disabled' also the same actor).
+--   2. events → agent_profiles. An event must continue the chain: its old_value is the value recorded by the
+--      previous event of the same field, the profile row was written in this transaction, and the profile now holds
+--      the event's new_value. The previous event is committed history unless the same transaction wrote it, so an
+--      event can only record a change this transaction really made; an extra, duplicated or invented event fails.
+--      Its actor must still be an active admin at commit.
 -- "Same transaction" compares a row's xmin with the current transaction id. A lone UPDATE or a lone event INSERT
 -- through the Data API (one request, one transaction) is refused at commit. A change inside a subtransaction (a
 -- savepoint or a PL/pgSQL exception block) is refused too: this fails closed, and none of the functions use one.
+-- Changing the same field twice in one transaction is refused as well (its first event no longer matches the
+-- profile); the functions make one change per call.
 --
--- Every profile change takes one transaction-level advisory lock first, so bootstrap and last-admin checks cannot
--- race. The checks rely on READ COMMITTED (the Data API default): after waiting for the lock they see the other
--- transaction's committed change.
+-- Event order: seq is assigned by the database, under the advisory lock below, from agent_profile_events_seq_seq; an
+-- INSERT that supplies seq is refused. The lock is held until commit, so seq order is commit order and "the previous
+-- event" is well defined.
+--
+-- Concurrency: every profile change and every event insert takes one transaction-level advisory lock first, so
+-- bootstrap and last-admin checks cannot race under READ COMMITTED (the Data API default): after waiting for the
+-- lock they see the other transaction's committed change. The last-admin check also locks the other active admins
+-- FOR UPDATE, and the commit-time actor check locks the actor FOR SHARE: under REPEATABLE READ or SERIALIZABLE, a
+-- concurrent change to those rows raises a serialization failure (40001) instead of passing on a stale snapshot.
+-- Bootstrap is also protected by the unique index at any isolation level.
 
 create table public.agent_profiles (
   user_id uuid primary key references auth.users (id) on delete restrict,
@@ -74,19 +91,28 @@ create unique index agent_profiles_single_bootstrap on public.agent_profiles ((c
 create index agent_profiles_created_by_idx on public.agent_profiles (created_by);
 create index agent_profiles_disabled_by_idx on public.agent_profiles (disabled_by);
 
+-- Assigned by agent_profile_events_guard only (never by the caller), so seq order is commit order.
+create sequence public.agent_profile_events_seq_seq as bigint;
+
 create table public.agent_profile_events (
   id uuid primary key default gen_random_uuid(),
-  -- Write order. Events of one transaction share created_at, so order by seq, never by id.
-  seq bigint generated always as identity unique,
+  -- Write order (= commit order). Events of one transaction share created_at, so order by seq, never by id.
+  seq bigint not null unique,
   user_id uuid not null references public.agent_profiles (user_id) on delete restrict,
   action text not null check (action in ('created', 'role_changed', 'disabled', 'enabled', 'display_name_changed')),
   -- NULL only for the bootstrap admin's 'created' event.
   actor_id uuid references public.agent_profiles (user_id) on delete restrict,
   old_value text,
   new_value text,
+  -- 'created' only: the display name the profile was created with (its role is new_value; its status is 'active').
+  initial_display_name text check (
+    initial_display_name is null or (initial_display_name = btrim(initial_display_name)
+      and char_length(initial_display_name) between 1 and 100 and initial_display_name !~ '[[:cntrl:]]')
+  ),
   reason text check (reason is null or (reason = btrim(reason) and char_length(reason) between 1 and 500)),
   created_at timestamptz not null default now(),
   check (actor_id is not null or action = 'created'),
+  check ((action = 'created') = (initial_display_name is not null)),
   check (coalesce(case action
     when 'created' then old_value is null and new_value in ('agent', 'manager', 'admin')
     when 'role_changed' then old_value in ('agent', 'manager', 'admin') and new_value in ('agent', 'manager', 'admin')
@@ -102,6 +128,8 @@ create table public.agent_profile_events (
 
 comment on table public.agent_profile_events is
   'Append-only audit log of agent_profiles changes. Rows are never updated or deleted.';
+
+alter sequence public.agent_profile_events_seq_seq owned by public.agent_profile_events.seq;
 
 create unique index agent_profile_events_one_created on public.agent_profile_events (user_id) where action = 'created';
 create index agent_profile_events_user_idx on public.agent_profile_events (user_id, seq);
@@ -125,6 +153,8 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  v_others integer;
 begin
   if tg_op = 'DELETE' then
     raise exception 'agent_profiles: profiles are never deleted; disable the profile instead' using errcode = '23514';
@@ -173,11 +203,19 @@ begin
     new.disabled_at := null;
     new.disabled_by := null;
   end if;
-  if old.role = 'admin' and old.status = 'active' and (new.role <> 'admin' or new.status <> 'active')
-     and not exists (
-       select 1 from public.agent_profiles a where a.user_id <> old.user_id and a.role = 'admin' and a.status = 'active'
-     ) then
-    raise exception 'agent_profiles: the last active admin cannot be disabled or demoted' using errcode = '23514';
+  if old.role = 'admin' and old.status = 'active' and (new.role <> 'admin' or new.status <> 'active') then
+    -- Lock the other active admins (in key order) before counting them. READ COMMITTED: waits for a concurrent
+    -- change to them and re-checks the row. REPEATABLE READ / SERIALIZABLE: a concurrent committed change raises a
+    -- serialization failure, so two transactions can never each remove "the other" admin.
+    select count(*) into v_others from (
+      select a.user_id from public.agent_profiles a
+      where a.user_id <> old.user_id and a.role = 'admin' and a.status = 'active'
+      order by a.user_id
+      for update
+    ) others;
+    if v_others = 0 then
+      raise exception 'agent_profiles: the last active admin cannot be disabled or demoted' using errcode = '23514';
+    end if;
   end if;
   new.updated_at := now();
   return new;
@@ -193,6 +231,12 @@ begin
   if tg_op <> 'INSERT' then
     raise exception 'agent_profile_events is append-only' using errcode = '23514';
   end if;
+  if new.seq is not null then
+    raise exception 'agent_profile_events: seq is assigned by the database' using errcode = '23514';
+  end if;
+  -- Same lock as profile changes, held to commit: events are numbered in commit order.
+  perform public.agent_profile_serialize();
+  new.seq := nextval('public.agent_profile_events_seq_seq');
   if new.actor_id is null then
     if new.action <> 'created' or not exists (
       select 1 from public.agent_profiles p where p.user_id = new.user_id and p.created_by is null
@@ -233,7 +277,8 @@ declare
 begin
   if tg_op = 'INSERT' then
     v_required := jsonb_build_array(jsonb_build_object(
-      'action', 'created', 'old', null, 'new', new.role, 'check_actor', true, 'actor', new.created_by));
+      'action', 'created', 'old', null, 'new', new.role, 'check_actor', true, 'actor', new.created_by,
+      'initial', new.display_name));
   else
     if new.role <> old.role then
       v_required := v_required || jsonb_build_object('action', 'role_changed', 'old', old.role, 'new', new.role, 'check_actor', false);
@@ -257,6 +302,7 @@ begin
       and e.old_value is not distinct from v_item ->> 'old'
       and e.new_value is not distinct from v_item ->> 'new'
       and (not (v_item ->> 'check_actor')::boolean or e.actor_id is not distinct from (v_item ->> 'actor')::uuid)
+      and e.initial_display_name is not distinct from v_item ->> 'initial'
       and e.xmin::text::bigint = v_xid;
     if v_count <> 1 then
       raise exception 'agent_profiles: % of profile % needs exactly one matching ''%'' event in the same transaction (found %); use the agent_profile_* functions',
@@ -268,7 +314,7 @@ begin
 end;
 $$;
 
--- Direction 2: an event needs the matching profile change in the same transaction.
+-- Direction 2: an event must continue its field's chain and record a change made in the same transaction.
 create function public.agent_profile_events_match_profile()
 returns trigger
 language plpgsql
@@ -278,21 +324,60 @@ declare
   v_xid bigint := pg_current_xact_id()::text::bigint % 4294967296;
   v_profile public.agent_profiles;
   v_written bigint;
+  v_prior public.agent_profile_events;
+  v_prior_value text;
   v_ok boolean;
 begin
+  -- The actor must still be an active admin when the change commits. FOR SHARE holds off a concurrent disable or
+  -- demotion until this transaction ends (and fails with 40001 under REPEATABLE READ if one already committed).
+  if new.actor_id is not null then
+    perform 1 from public.agent_profiles a
+      where a.user_id = new.actor_id and a.role = 'admin' and a.status = 'active'
+      for share;
+    if not found then
+      raise exception 'agent_profile_events: the actor of the ''%'' event for profile % is no longer an active admin at commit',
+        new.action, new.user_id
+        using errcode = '23514';
+    end if;
+  end if;
+
   select * into v_profile from public.agent_profiles p where p.user_id = new.user_id;
   select p.xmin::text::bigint into v_written from public.agent_profiles p where p.user_id = new.user_id;
-  v_ok := v_written = v_xid and case new.action
-    -- One 'created' event per profile ever (unique index), so it can only come with the insert.
-    when 'created' then v_profile.role = new.new_value and v_profile.created_by is not distinct from new.actor_id
-    when 'role_changed' then v_profile.role = new.new_value
-    when 'disabled' then v_profile.status = 'disabled' and v_profile.disabled_by = new.actor_id
-    when 'enabled' then v_profile.status = 'active'
-    when 'display_name_changed' then v_profile.display_name = new.new_value
-    else false
-  end;
+
+  if new.action = 'created' then
+    -- One 'created' event per profile ever (unique index), first in its chain; it comes with the insert, whose
+    -- values agent_profiles_audit checks.
+    v_ok := v_written = v_xid and v_profile.created_by is not distinct from new.actor_id
+      and not exists (select 1 from public.agent_profile_events e where e.user_id = new.user_id and e.seq < new.seq);
+  else
+    -- The previous event of the same field. Every field's chain starts at 'created'.
+    select * into v_prior
+    from public.agent_profile_events e
+    where e.user_id = new.user_id and e.seq < new.seq
+      and e.action = any (case new.action
+        when 'role_changed' then array['created', 'role_changed']
+        when 'display_name_changed' then array['created', 'display_name_changed']
+        else array['created', 'disabled', 'enabled']
+      end)
+    order by e.seq desc
+    limit 1;
+    v_prior_value := case
+      when v_prior.action is null then null
+      when new.action = 'role_changed' then v_prior.new_value
+      when new.action = 'display_name_changed' then
+        case v_prior.action when 'created' then v_prior.initial_display_name else v_prior.new_value end
+      else case v_prior.action when 'created' then 'active' else v_prior.new_value end
+    end;
+    v_ok := v_written = v_xid and new.old_value = v_prior_value and case new.action
+      when 'role_changed' then v_profile.role = new.new_value
+      when 'disabled' then v_profile.status = 'disabled' and v_profile.disabled_by = new.actor_id
+      when 'enabled' then v_profile.status = 'active'
+      when 'display_name_changed' then v_profile.display_name = new.new_value
+      else false
+    end;
+  end if;
   if not coalesce(v_ok, false) then
-    raise exception 'agent_profile_events: ''%'' event for profile % does not match a change made in the same transaction; use the agent_profile_* functions',
+    raise exception 'agent_profile_events: ''%'' event for profile % does not continue its chain with a change made in the same transaction; use the agent_profile_* functions',
       new.action, new.user_id
       using errcode = '23514';
   end if;
@@ -483,8 +568,8 @@ begin
     perform public.agent_profile_fail('already_bootstrapped', null);
   end if;
   insert into public.agent_profiles (user_id, display_name, role) values (v_user, v_name, 'admin');
-  insert into public.agent_profile_events (user_id, action, actor_id, new_value, reason)
-    values (v_user, 'created', null, 'admin', v_reason)
+  insert into public.agent_profile_events (user_id, action, actor_id, new_value, initial_display_name, reason)
+    values (v_user, 'created', null, 'admin', v_name, v_reason)
     returning seq into v_seq;
   return public.agent_profile_result(v_user, v_seq);
 end;
@@ -519,8 +604,8 @@ begin
     perform public.agent_profile_fail('profile_exists', v_user::text);
   end if;
   insert into public.agent_profiles (user_id, display_name, role, created_by) values (v_user, v_name, v_role, v_actor);
-  insert into public.agent_profile_events (user_id, action, actor_id, new_value, reason)
-    values (v_user, 'created', v_actor, v_role, v_reason)
+  insert into public.agent_profile_events (user_id, action, actor_id, new_value, initial_display_name, reason)
+    values (v_user, 'created', v_actor, v_role, v_name, v_reason)
     returning seq into v_seq;
   return public.agent_profile_result(v_user, v_seq);
 end;
@@ -661,6 +746,10 @@ grant select, insert, update on table public.agent_profiles to service_role;
 grant select, insert on table public.agent_profile_events to service_role;
 revoke delete, truncate, references, trigger on table public.agent_profiles from service_role;
 revoke update, delete, truncate, references, trigger on table public.agent_profile_events from service_role;
+-- Supabase defaults may grant every new sequence to the API roles. Only agent_profile_events_guard uses this one: it
+-- runs as the inserting role (service_role), which needs USAGE for nextval and nothing else (no setval, no SELECT).
+revoke all on sequence public.agent_profile_events_seq_seq from public, anon, authenticated, service_role;
+grant usage on sequence public.agent_profile_events_seq_seq to service_role;
 
 -- PostgreSQL grants EXECUTE to PUBLIC, and Supabase defaults may grant it to the API roles: server only.
 revoke all on function

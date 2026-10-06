@@ -72,6 +72,29 @@ export function contractualState(documentTypes: string[], relation?: Contractual
   return brochure ? "brochure_only" : "other_sources";
 }
 
+/** The state from the database (#34.2): an unresolved conflict first, then a refinement relation, then evidence. */
+export function contractualStateOf(detail: {
+  evidence: Array<{ document_type: string }>; relations?: Array<{ relation_type: string }>; metadata: { contractual_gate?: string };
+}): ContractualState {
+  if (detail.metadata.contractual_gate === "contractual_conflict") return "contractual_conflict";
+  const types = detail.evidence.map((item) => item.document_type);
+  if ((detail.relations ?? []).some((relation) => relation.relation_type === "refines")) return contractualState(types, "REFINES");
+  return contractualState(types);
+}
+
+export const CONFLICT_BLOCKER_ZH = "保單條款與此資料有未解決的衝突：在覆核者駁回或取代其中一項之前，不可用於推薦或比較。";
+export const CONFLICT_BLOCKER_EN = "Unresolved contractual conflict: not usable for recommendations until a reviewer resolves it.";
+
+export const RELATION_LABELS: Record<string, string> = {
+  "refines:outgoing": "此條款事實補充細節於",
+  "refines:incoming": "被此條款事實補充細節",
+  "conflicts:mutual": "與此事實衝突",
+};
+export const AUTHORITY_EVENT_LABELS: Record<string, string> = {
+  contractual_evidence_attached: "加入保單條款證據",
+  authority_changed: "來源權威變更（系統紀錄）",
+};
+
 /** Evidence grouped by document type, brochure first, keeping each row's order within its group. */
 export function groupEvidence<T extends { document_type: string }>(evidence: T[]): Array<{ documentType: string; label: string; items: T[] }> {
   const types = [...new Set(evidence.map((item) => item.document_type))].sort((a, b) => {

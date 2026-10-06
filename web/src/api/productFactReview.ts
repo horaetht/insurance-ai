@@ -39,6 +39,16 @@ export type Evidence = {
 };
 export type HistoryLink = { id: string; review_status: ReviewStatus; value_jsonb: unknown } | null;
 export type ReviewEvent = { action: string; reviewer_id: string; note: string | null; related_fact_id: string | null; created_at: string };
+// #34.2: contractual relations and authority audit. Optional: a database without that migration omits them.
+export type FactRelation = {
+  id: string; relation_type: "refines" | "conflicts"; direction: "outgoing" | "incoming" | "mutual"; note: string | null; created_at: string;
+  other_fact: { id: string; fact_type: string; value_jsonb: unknown; conditions_jsonb: Record<string, unknown>; source_authority: string; review_status: ReviewStatus };
+};
+export type AuthorityEvent = {
+  event_type: "contractual_evidence_attached" | "authority_changed"; old_authority: string; new_authority: string;
+  actor_kind: "reviewer" | "system"; actor_id: string | null; reason: string | null; document_filename: string | null;
+  evidence_count: number; created_at: string;
+};
 export type FactDetail = {
   fact: {
     id: string; fact_type: string; category: string; fact_aspect: string | null; value_jsonb: unknown;
@@ -51,10 +61,11 @@ export type FactDetail = {
   metadata: {
     display_name_zh_hk: string | null; display_name_en: string | null; classification: string; recommendation_use: string;
     requires_human_review: boolean; requires_policy_confirmation: boolean; policy_confirmation_pending: boolean;
-    recommendation_gate: string;
+    recommendation_gate: string; contractual_gate?: "contractual_conflict" | "clear";
   };
   evidence: Evidence[];
-  history: { supersedes: HistoryLink; superseded_by: HistoryLink; events: ReviewEvent[] };
+  relations?: FactRelation[];
+  history: { supersedes: HistoryLink; superseded_by: HistoryLink; events: ReviewEvent[]; authority_events?: AuthorityEvent[] };
 };
 
 export type QueueFilters = Partial<Record<

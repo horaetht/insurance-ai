@@ -535,3 +535,79 @@ Migration：`20261008120000_product_fact_review_functions.sql`。**只在本地�
 
 - 這些狀態不等於核准。
 - REFINES 及 CONFLICTS 是兩項事實之間的關係。資料庫暫時沒有地方記錄這種關係，所以目前只來自本機比對結果。
+
+## 19. 條款確認、事實關係及來源權威審計（#34.2）
+
+Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函式都只供 service_role 使用（SECURITY INVOKER，search_path 為空）。錯誤沿用 `product_fact_review:<code>` 格式。
+
+### CONFIRMS：同一事實加入條款證據
+
+使用 `product_fact_confirm_contractual`，**不會新增事實**。
+
+**請求欄位：**
+
+- `fact_id`、`product_document_id`；
+- `evidence`：1–20 段，每段有頁碼及原文；
+- `expected`：呼叫者讀到的 `fact_type`、`category`、`fact_aspect`、`value_jsonb`、`conditions_jsonb`；
+- 可選：`actor_id`、`reason`、`correlation_id`。
+
+**步驟：**
+
+1. 鎖定事實。
+2. 狀態只可以是 `needs_review` 或 `approved`。
+3. `expected` 的語義指紋必須等於資料庫中的指紋，否則 `semantic_mismatch`。
+4. 文件必須是同一產品、同一版本的有效 policy_provisions 文件。不符時分別回覆 `not_contractual`、`wrong_product`、`wrong_version`、`document_inactive`。
+5. 加入證據；完全相同的片段會略過。
+6. 先寫一個 `contractual_evidence_attached` 事件，再把來源權威升為 contractual。
+7. 整個過程在一個 transaction 內完成。
+
+**不變的部分：** 內容、指紋、`review_status`、覆核者、覆核時間及備註都不變。已核准的仍是已核准，待覆核的仍是待覆核，也不會產生覆核事件。
+
+**重複執行：** 同一請求再做一次，回覆 `already_confirmed`。不會新增證據或事件，`updated_at` 也不變。若已是 contractual 的事實再加入不同證據，回覆 `evidence_added`，並記錄一個舊權威與新權威相同的事件。
+
+### REFINES／CONFLICTS：`product_fact_relations`
+
+使用 `product_fact_relate`。
+
+| 關係 | 方向 | 條件 |
+| --- | --- | --- |
+| refines | source = 補充細節的條款事實，target = 原有事實 | source 必須是 contractual |
+| conflicts | 不分方向，按 id 排序存成一行 | 至少一方是 contractual |
+
+**規則：**
+
+- 同一對事實不論方向只可有一個關係（`least`／`greatest` 唯一索引）。
+- 不可關聯自己，不可跨版本（觸發器也會檢查）。
+- 只可關聯 `needs_review` 或 `approved` 的事實。
+- 不會改變任何一方的狀態、權威或內容，也不會取代任何事實。
+- 關係只可新增，不可修改或刪除。要解決衝突，就駁回或取代其中一項事實。
+
+`supersedes_fact_id` 不用於這些關係，它仍然只代表覆核更正後的取代。
+
+### 衝突閘門
+
+- `product_fact_contractual_gate(fact_id)`：當事實參與一個雙方都仍是 `needs_review` 或 `approved` 的 conflicts 關係時，回覆 `contractual_conflict`，否則回覆 `clear`。
+- `product_fact_contractual_conflicts({product_slug?})`：列出所有未解決的衝突。
+
+這只是閘門的定義，未有推薦邏輯。
+
+### 來源權威審計：`product_fact_authority_events`
+
+- **記錄內容：** 事件類型、舊權威、新權威、條款文件、加入的證據 id、執行者（`reviewer` 或 `system`）、原因、`correlation_id`、`transaction_id`、`seq`。
+- **安全網：** 不經 RPC 而直接改動來源權威時，觸發器也會記錄一個系統事件 `authority_changed`。來源權威仍然不能高於證據所支持的級別（#31 的提交檢查）。
+
+### 權限
+
+- 兩個新表都只可追加：service_role 只有 SELECT 及 INSERT；連表擁有者也不能 UPDATE、DELETE 或 TRUNCATE，觸發器會拒絕。
+- RLS 已啟用，沒有政策；anon 及 authenticated 沒有任何權限。
+- 觸發器函式不授予任何角色。
+
+### 覆核頁
+
+覆核詳情（`product_fact_review_detail`）新增三項，原有欄位全部不變：
+
+- `relations`：這項事實的所有關係；
+- `history.authority_events`：來源權威紀錄；
+- `metadata.contractual_gate`：衝突閘門狀態。
+
+覆核頁按以下次序決定顯示的狀態：先看衝突閘門，再看 refines 關係，最後看證據類型。有衝突時顯示阻擋警示。覆核頁仍然沒有寫入條款資料的功能。

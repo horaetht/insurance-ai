@@ -6,9 +6,10 @@ import {
   type FactDetail, type Queue, type QueueFilters, type Result,
 } from "../api/productFactReview";
 import {
-  AUTHORITY_LABELS, CONFIDENCE_LABELS, CONTRACTUAL_LABELS, CONTRACTUAL_NOT_APPROVAL, ERROR_MESSAGES, POLICY_WARNING_EN,
-  POLICY_WARNING_ZH, REVIEW_SCOPE_NOTE, STATUS_LABELS, USE_LABELS, canApproveOrReject, canCorrect, contractualState,
-  formatJson, groupEvidence, parseAspect, parseEditorJson, type ContractualState, type ReviewStatus,
+  AUTHORITY_EVENT_LABELS, AUTHORITY_LABELS, CONFIDENCE_LABELS, CONFLICT_BLOCKER_EN, CONFLICT_BLOCKER_ZH, CONTRACTUAL_LABELS,
+  CONTRACTUAL_NOT_APPROVAL, ERROR_MESSAGES, POLICY_WARNING_EN, POLICY_WARNING_ZH, RELATION_LABELS, REVIEW_SCOPE_NOTE,
+  STATUS_LABELS, USE_LABELS, canApproveOrReject, canCorrect, contractualStateOf, formatJson, groupEvidence, parseAspect,
+  parseEditorJson, type ContractualState, type ReviewStatus,
 } from "./model";
 
 const PAGE = 50;
@@ -151,6 +152,13 @@ function Detail({ detail, onChanged }: { detail: FactDetail; onChanged: (result:
         <StatusBadge status={fact.review_status} />
       </header>
       {metadata.policy_confirmation_pending && <PolicyWarning />}
+      {metadata.contractual_gate === "contractual_conflict" && (
+        <p className="fact-review-warning" role="alert">
+          <strong>{CONFLICT_BLOCKER_ZH}</strong>
+          <br />
+          <span lang="en">{CONFLICT_BLOCKER_EN}</span>
+        </p>
+      )}
       <dl className="fact-review-fields">
         <dt>產品</dt><dd>{detail.product.name_zh_hk ?? detail.product.slug}（{detail.product.name_en ?? detail.product.slug}）</dd>
         <dt>版本</dt><dd>{detail.version.version_label ?? "未確定"}</dd>
@@ -166,7 +174,7 @@ function Detail({ detail, onChanged }: { detail: FactDetail; onChanged: (result:
       <section aria-label="證據">
         <h3>證據（{detail.evidence.length}）</h3>
         <p className="fact-review-contractual">
-          <ContractualBadge state={contractualState(detail.evidence.map((e) => e.document_type))} />
+          <ContractualBadge state={contractualStateOf(detail)} />
           {" "}<small>{CONTRACTUAL_NOT_APPROVAL}</small>
         </p>
         {groupEvidence(detail.evidence).map((group) => (
@@ -188,6 +196,35 @@ function Detail({ detail, onChanged }: { detail: FactDetail; onChanged: (result:
           </div>
         ))}
       </section>
+      {(detail.relations ?? []).length > 0 && (
+        <section aria-label="條款關係">
+          <h3>條款關係</h3>
+          <ul>
+            {(detail.relations ?? []).map((relation) => (
+              <li key={relation.id}>
+                {RELATION_LABELS[`${relation.relation_type}:${relation.direction}`] ?? relation.relation_type}：
+                {relation.other_fact.id}（{AUTHORITY_LABELS[relation.other_fact.source_authority] ?? relation.other_fact.source_authority}・
+                {STATUS_LABELS[relation.other_fact.review_status].zh}）<code>{formatJson(relation.other_fact.value_jsonb)}</code>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(detail.history.authority_events ?? []).length > 0 && (
+        <section aria-label="來源權威紀錄">
+          <h3>來源權威紀錄</h3>
+          <ul>
+            {(detail.history.authority_events ?? []).map((event, index) => (
+              <li key={index}>
+                {event.created_at} ・ {AUTHORITY_EVENT_LABELS[event.event_type] ?? event.event_type} ・{" "}
+                {AUTHORITY_LABELS[event.old_authority] ?? event.old_authority} → {AUTHORITY_LABELS[event.new_authority] ?? event.new_authority}
+                {event.document_filename ? ` ・ ${event.document_filename}（${event.evidence_count} 段）` : ""}
+                {` ・ ${event.actor_kind === "reviewer" ? event.actor_id : "系統"}`}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {(detail.history.supersedes || detail.history.superseded_by || detail.history.events.length > 0) && (
         <section aria-label="覆核紀錄">
           <h3>覆核紀錄</h3>

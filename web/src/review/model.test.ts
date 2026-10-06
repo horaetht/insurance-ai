@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTRACTUAL_LABELS, CONTRACTUAL_NOT_APPROVAL, POLICY_WARNING_EN, POLICY_WARNING_ZH, STATUS_LABELS, canApproveOrReject, canCorrect,
-  contractualState, groupEvidence, parseAspect, parseEditorJson,
+  CONFLICT_BLOCKER_EN, CONFLICT_BLOCKER_ZH, contractualState, contractualStateOf, groupEvidence, parseAspect, parseEditorJson,
 } from "./model";
 
 describe("review page model", () => {
@@ -36,6 +36,24 @@ describe("review page model", () => {
     expect(CONTRACTUAL_LABELS.contractual_refinement.en).toBe("CONTRACTUAL REFINEMENT");
     expect(Object.values(CONTRACTUAL_LABELS).some((label) => /APPROVED/.test(label.en) || label.zh.includes("核准"))).toBe(false);
     expect(CONTRACTUAL_NOT_APPROVAL).toContain("不等於已核准");
+  });
+
+  it("reads the contractual state from the database detail: conflict gate, then refinement, then evidence (#34.2)", () => {
+    const brochure = [{ document_type: "product_brochure" }];
+    const both = [...brochure, { document_type: "policy_provisions" }];
+    const policy = [{ document_type: "policy_provisions" }];
+    expect(contractualStateOf({ evidence: both, metadata: { contractual_gate: "clear" } })).toBe("contractual_confirmed");
+    expect(contractualStateOf({ evidence: brochure, relations: [{ relation_type: "refines" }], metadata: {} })).toBe("contractual_refinement");
+    expect(contractualStateOf({ evidence: policy, relations: [{ relation_type: "refines" }], metadata: {} })).toBe("contractual_refinement");
+    expect(contractualStateOf({ evidence: both, relations: [{ relation_type: "conflicts" }], metadata: { contractual_gate: "contractual_conflict" } }))
+      .toBe("contractual_conflict");
+    // a resolved conflict (gate clear) falls back to the evidence
+    expect(contractualStateOf({ evidence: policy, relations: [{ relation_type: "conflicts" }], metadata: { contractual_gate: "clear" } }))
+      .toBe("contractual_only");
+    // a database without #34.2 omits relations and the gate
+    expect(contractualStateOf({ evidence: brochure, metadata: {} })).toBe("brochure_only");
+    expect(CONFLICT_BLOCKER_ZH).toContain("不可用於推薦");
+    expect(CONFLICT_BLOCKER_EN).toContain("Unresolved contractual conflict");
   });
 
   it("groups evidence brochure first, policy provisions next, keeping each group's order", () => {

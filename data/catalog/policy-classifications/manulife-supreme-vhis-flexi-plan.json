@@ -9,7 +9,7 @@
       "from_class": "UNMATCHED",
       "class": "REFINES",
       "target_fact_ids": ["4e720604-5fa3-54d8-aadd-ad4679aa3997"],
-      "status": "proposed",
+      "status": "approved",
       "confidence": "high",
       "reason": "智選 non-emergency region 「亞洲」 is the defined term both documents define identically, including 澳洲 and 新西蘭, so it equals the brochure's 「亞洲，包括澳洲及新西蘭（見註5）」. The policy adds the item exceptions (精神科治療 only in Hong Kong and Macau; 受保癌症非傳統治療 worldwide), which the brochure states in separate lines. Same rule, more detail: not a conflict.",
       "sources": ["smart-0-ded policy p52 保障表（智選）地域範圍限制", "policy p37 釋義「亞洲」", "brochure p10 地域範圍", "brochure note 5 (p24) 「亞洲」"]
@@ -20,7 +20,7 @@
       "from_class": "UNMATCHED",
       "class": "REFINES",
       "target_fact_ids": ["4e720604-5fa3-54d8-aadd-ad4679aa3997"],
-      "status": "proposed",
+      "status": "approved",
       "confidence": "high",
       "reason": "As for 智選: 精選's 「亞洲」 equals the brochure's 「亞洲，包括澳洲及新西蘭」 by the identical definitions. The policy adds the 精選 exceptions (精神科治療 and the low-ward cash benefit only in Hong Kong and Macau; 受保癌症非傳統治療 worldwide), which the brochure also lists separately.",
       "sources": ["advance-0-ded / advance-22800-ded policy p52 保障表（精選）地域範圍限制", "policy p37 釋義「亞洲」", "brochure p10 地域範圍", "brochure note 5 (p24) 「亞洲」"]
@@ -31,7 +31,7 @@
       "from_class": "UNMATCHED",
       "class": "REFINES",
       "target_fact_ids": ["bfb7af8a-84a2-54de-92d8-3d0ccd97b666"],
-      "status": "proposed",
+      "status": "approved",
       "confidence": "high",
       "reason": "Policy: 智選 「於世界各地（香港、澳洲及新西蘭除外）住院：半私家房」. The brochure table has two rows with the same ward: 「於中國內地、澳門及其餘亞洲地方（香港、澳洲及新西蘭除外）」 (the existing brochure fact) and 「亞洲以外（只適用於急症治療）」 (also 半私家房 in the brochure's p19 schedule, a row the brochure extraction did not capture). The policy states the combined rule; within the brochure fact's region the ward is identical. Broader statement, no contradiction.",
       "sources": ["smart-0-ded policy p52 指定病房級別", "brochure p12 and p17 table 地域範圍／指定病房級別", "brochure p19 保障表 指定病房級別 (亞洲以外（只適用於緊急治療）)"]
@@ -42,7 +42,7 @@
       "from_class": "UNMATCHED",
       "class": "REFINES",
       "target_fact_ids": ["11d98faa-f9e4-5c90-a6c1-17adb4ed338a"],
-      "status": "proposed",
+      "status": "approved",
       "confidence": "high",
       "reason": "Policy: 優選 「指定病房級別 標準私家房」 with no region on that row (the 優選 region limit 「全球(美國除外)」 is a separate schedule row, already a contractual geographical_coverage fact). The brochure gives 標準私家房 for 「全球（美國除外）」 (the existing brochure fact) and for 「美國（只適用於急症治療）」 (p19 schedule; not captured by the brochure extraction). Not a lost policy condition: the policy states the ward without a region, which the brochure's two rows together confirm.",
       "sources": ["deluxe-0-ded policy p52 指定病房級別", "brochure p12 and p17 table", "brochure p19 保障表 指定病房級別 (美國（只適用於急症治療）)"]
@@ -53,7 +53,7 @@
       "from_class": "UNMATCHED",
       "class": "REFINES",
       "target_fact_ids": ["182a965b-c978-56fe-a065-841c46e0d453"],
-      "status": "proposed",
+      "status": "approved",
       "confidence": "high",
       "reason": "As for 智選: 精選 「於世界各地（香港、澳洲及新西蘭除外）住院：標準私家房」 combines the brochure rows 「於中國內地、澳門及其餘亞洲地方（香港、澳洲及新西蘭除外）」 (existing brochure fact) and 「亞洲以外（只適用於急症治療）」, both 標準私家房 in the brochure's p19 schedule. Broader statement, same ward, no contradiction.",
       "sources": ["advance-0-ded / advance-22800-ded policy p52 指定病房級別", "brochure p12 and p17 table", "brochure p19 保障表 指定病房級別"]

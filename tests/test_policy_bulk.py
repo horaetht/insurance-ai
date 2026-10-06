@@ -320,13 +320,15 @@ class HumanClassificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "classified twice"):
             load_classifications(twice, SLUG)
 
-    def test_committed_vhis_decisions_are_well_formed_and_only_proposed(self):
+    def test_committed_vhis_decisions_are_well_formed_and_approved(self):
+        # Approved by the product owner in #34.5: the five VHIS UNMATCHED rows are REFINES of one brochure fact each.
         from scripts.validate_data import ROOT
         data = json.loads((ROOT / "data/catalog/policy-classifications/manulife-supreme-vhis-flexi-plan.json").read_text(encoding="utf-8"))
         entries = load_classifications(data, "manulife-supreme-vhis-flexi-plan")
         self.assertEqual(len(entries), 5)
-        self.assertEqual({e["status"] for e in entries.values()}, {"proposed"})
-        self.assertEqual({e["from_class"] for e in entries.values()}, {"UNMATCHED"})
+        self.assertEqual({e["status"] for e in entries.values()}, {"approved"})
+        self.assertEqual({(e["from_class"], e["class"]) for e in entries.values()}, {("UNMATCHED", "REFINES")})
+        self.assertTrue(all(len(e["target_fact_ids"]) == 1 for e in entries.values()))
 
     def test_completed_from_an_earlier_manifest_leaves_only_new_work(self):
         earlier = manifest()

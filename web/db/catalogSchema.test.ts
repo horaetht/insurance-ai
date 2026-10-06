@@ -3,7 +3,7 @@
 // roles that Supabase provides are created first so grants and RLS behave as they would there.
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
-import { APPEND_ONLY_TABLES, CATALOG_TABLES, PUBLIC_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
+import { APPEND_ONLY_TABLES, CATALOG_TABLES, NO_DELETE_TABLES, PUBLIC_TABLES, asRole, createDatabase, migrations, seed } from "./testDatabase.ts";
 
 const SHA = "a".repeat(64);
 
@@ -60,8 +60,9 @@ describe("catalog migrations", () => {
       const code = sql.replace(/--.*$/gm, "");
       // No DROP or TRUNCATE statements (REVOKE TRUNCATE, a privilege name, is fine).
       expect(code, name).not.toMatch(/(^|;)\s*(drop|truncate)\b/im);
-      expect(code, name).not.toMatch(/\bauth\./i);
-      expect(code, name).not.toMatch(/\balter\s+table\s+(?!public\.(insurers|products|product_\w+)\b)/i);
+      // The only use of the auth schema is a foreign key to auth.users (id) (agent_profiles, #49).
+      expect(code.replace(/\breferences\s+auth\.users\s*\(id\)\s+on\s+delete\s+restrict\b/gi, ""), name).not.toMatch(/\bauth\./i);
+      expect(code, name).not.toMatch(/\balter\s+table\s+(?!public\.(insurers|products|product_\w+|agent_\w+)\b)/i);
     }
   });
 
@@ -262,7 +263,8 @@ describe.each([
       where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'`);
     expect(rows).toHaveLength(PUBLIC_TABLES.length * 3 * 5);
     for (const row of rows) {
-      const allowed = APPEND_ONLY_TABLES.includes(row.table) ? ["SELECT", "INSERT"] : ["SELECT", "INSERT", "UPDATE", "DELETE"];
+      const allowed = APPEND_ONLY_TABLES.includes(row.table) ? ["SELECT", "INSERT"]
+        : NO_DELETE_TABLES.includes(row.table) ? ["SELECT", "INSERT", "UPDATE"] : ["SELECT", "INSERT", "UPDATE", "DELETE"];
       const expected = row.role === "service_role" && allowed.includes(row.privilege);
       expect(row.granted, `${row.role} ${row.privilege} on ${row.table}`).toBe(expected);
     }

@@ -10,7 +10,7 @@ import unittest.mock
 from scripts.product_ingestion.facts import policy_bulk
 from scripts.product_ingestion.facts.db_records import policy_fact_id, transform_policy
 from scripts.product_ingestion.facts.policy_bulk import CONTENT_KEYS, Executor, Stop, build_manifest
-from scripts.product_ingestion.facts.policy_compare import compare
+from scripts.product_ingestion.facts.policy_compare import compare, load_classifications
 from tests import product_facts_synthetic as synthetic
 
 SLUG = synthetic.POLICY_SLUG
@@ -258,3 +258,79 @@ class ExecutorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HumanClassificationTests(unittest.TestCase):
+    """#34.5: a person's decision for an UNMATCHED row, applied only once approved."""
+
+    def setUp(self):
+        self.policy, self.comparison, self.batch, self.brochure = inputs()
+        row = next(r for r in self.comparison["rows"] if r["class"] == "UNMATCHED")
+        self.local_id = row["policy_fact_id"]
+        self.target = next(b["fact_id"] for b in row["brochure_facts"] if b["conditions"].get("plan_option") == "乙")
+
+    def decisions(self, **changes):
+        entry = {"policy_fact_id": self.local_id, "fact_type": "benefit_item_limit", "from_class": "UNMATCHED",
+                 "class": "REFINES", "target_fact_ids": [self.target], "status": "proposed", "confidence": "high",
+                 "reason": "合成理由", "sources": ["p60"]}
+        entry.update(changes)
+        return {"schema_version": 1, "product_slug": SLUG, "classifications": [entry]}
+
+    def run_compare(self, decisions):
+        return compare(self.policy, self.brochure, load_classifications(decisions, SLUG))
+
+    def row(self, comparison):
+        return next(r for r in comparison["rows"] if r["policy_fact_id"] == self.local_id)
+
+    def test_proposed_changes_nothing(self):
+        result = self.run_compare(self.decisions())
+        self.assertEqual(self.row(result)["class"], "UNMATCHED")
+        self.assertEqual(self.row(result)["proposed_classification"]["class"], "REFINES")
+        self.assertEqual(result["counts"], self.comparison["counts"])
+        self.assertEqual(result["human_classifications"], {"approved": 0, "proposed": 1})
+
+    def test_approved_routes_the_row_to_its_target(self):
+        result = self.run_compare(self.decisions(status="approved"))
+        row = self.row(result)
+        self.assertEqual((row["class"], row["classification_source"]), ("REFINES", "human"))
+        self.assertEqual(row["proposal"]["related_brochure_fact_ids"], [self.target])
+        plan = build_manifest(self.policy, result, self.batch, self.brochure, [])
+        self.assertEqual([i["new_fact_id"] for i in plan["refines"] if i["target_existing_fact_id"] == self.target], [self.local_id])
+        self.assertEqual(plan["unmatched"], [])
+
+    def test_bad_or_stale_decisions_are_refused(self):
+        cases = {
+            "rules now say": self.decisions(from_class="REFINES"),
+            "is not a brochure fact": self.decisions(target_fact_ids=["00000000-0000-5000-8000-000000000000"]),
+            "class must be": self.decisions(**{"class": "CONFIRMS"}),
+            "exactly one target": self.decisions(target_fact_ids=[]),
+            "no target": self.decisions(**{"class": "NEW_CONTRACTUAL_ONLY"}),
+            "reason is required": self.decisions(reason=" "),
+            "status must be": self.decisions(status="done"),
+            "unknown keys": self.decisions(note="x"),
+            "not in the policy file": self.decisions(policy_fact_id="00000000-0000-5000-8000-000000000001"),
+        }
+        for expected, decisions in cases.items():
+            with self.subTest(expected), self.assertRaisesRegex(ValueError, expected):
+                self.run_compare(decisions)
+        with self.assertRaisesRegex(ValueError, "are for"):
+            load_classifications({**self.decisions(), "product_slug": "other"}, SLUG)
+        twice = self.decisions()
+        twice["classifications"] *= 2
+        with self.assertRaisesRegex(ValueError, "classified twice"):
+            load_classifications(twice, SLUG)
+
+    def test_committed_vhis_decisions_are_well_formed_and_only_proposed(self):
+        from scripts.validate_data import ROOT
+        data = json.loads((ROOT / "data/catalog/policy-classifications/manulife-supreme-vhis-flexi-plan.json").read_text(encoding="utf-8"))
+        entries = load_classifications(data, "manulife-supreme-vhis-flexi-plan")
+        self.assertEqual(len(entries), 5)
+        self.assertEqual({e["status"] for e in entries.values()}, {"proposed"})
+        self.assertEqual({e["from_class"] for e in entries.values()}, {"UNMATCHED"})
+
+    def test_completed_from_an_earlier_manifest_leaves_only_new_work(self):
+        earlier = manifest()
+        result = self.run_compare(self.decisions(status="approved"))
+        completed = earlier["excluded_completed"] + [f for b in earlier["batches"] for f in b["fact_ids"]]
+        plan = build_manifest(self.policy, result, self.batch, self.brochure, completed)
+        self.assertEqual([(b["kind"], b["fact_ids"]) for b in plan["batches"]], [("refines", [self.local_id])])

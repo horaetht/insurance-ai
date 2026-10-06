@@ -693,3 +693,40 @@ Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函�
   - 每項都已完成。
 - 只使用 `product_fact_confirm_contractual`、`write_facts` 及 `product_fact_relate`，不會直接用 SQL 寫入。
 - 開始前會檢查 manifest 記錄的輸入檔案 SHA-256。檔案若有改動，就會停止。
+
+## 22. 人工分類 UNMATCHED（#34.5）
+
+### 決定紀錄
+
+- 人工分類記錄在 `data/catalog/policy-classifications/<slug>.json`，會 commit，方便審閱。
+- 每項記錄包括：條款事實 id、原本的分類（`from_class`）、新分類（REFINES、CONFLICTS 或 NEW_CONTRACTUAL_ONLY）、目標冊子事實、狀態（`proposed` 或 `approved`）、信心度、理由及出處頁碼。
+
+### 運作
+
+- `policy_compare.compare(…, classifications)`：
+  - 只有 `approved` 的記錄才會改變分類。
+  - `proposed` 的記錄只會在比對結果旁顯示（`proposed_classification`），不影響任何結果。
+- 以下情況都會被拒絕：
+  - 規則現時給出的分類與 `from_class` 不同（記錄已過時）；
+  - 目標不是該產品的冊子事實；
+  - 欄位格式不符；
+  - 記錄所指的事實不在條款檔案中。
+- `policy_provisions` 預設讀取上述檔案；也可以用 `--classifications` 指定其他檔案。
+
+### 批量工具
+
+`policy_bulk manifest --completed-from-manifest <較早的 manifest>`：把一份已全部套用的 manifest 中所有事實視為已完成，新的 manifest 就只包含新增的工作。
+
+### VHIS 的 5 項（現時狀態：proposed）
+
+全部建議分類為 REFINES，詳細理由見決定檔案。
+
+- **地域範圍（智選、精選）：** 條款與冊子對「亞洲」的釋義相同（條款第 37 頁、冊子註 5），都包括澳洲及新西蘭。條款另外列出了個別保障項目的地域例外。
+- **病房級別（智選、精選、優選）：** 條款把冊子表格中兩行合併成一條規則說明。冊子第 19 頁的保障表也列明「亞洲以外（只適用於急症治療）」及「美國（只適用於急症治療）」所適用的病房，與條款相同。
+
+### 另一項發現：冊子抽取遺漏了兩行
+
+冊子的病房表格有「亞洲以外／美國（只適用於急症治療）」兩行，冊子事實沒有抓取到。
+
+- 已匯入的冊子病房事實內容仍然正確，只是範圍較窄。
+- 如要補上，需要另行修正冊子抽取，會新增冊子事實。

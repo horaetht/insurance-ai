@@ -40,6 +40,7 @@ DEFAULT_MANIFEST = Path("data/import/manulife/manifest.json")
 DEFAULT_INPUT = Path("data/import/manulife")
 DEFAULT_BROCHURE_FACTS = Path("data/staging/product-facts")
 DEFAULT_OUTPUT = Path("data/staging/policy-facts")
+DEFAULT_CLASSIFICATIONS = Path("data/catalog/policy-classifications")
 NOTICE = ("Policy provisions fact proposals for human review (#34). Each fact quotes its evidence from the cited "
           "page of each policy provisions document. Nothing is approved, superseded or written to a database.")
 
@@ -243,6 +244,8 @@ def main(argv=None):
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--brochure-facts", type=Path, default=DEFAULT_BROCHURE_FACTS)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--classifications", type=Path,
+                        help=f"human classifications (default {DEFAULT_CLASSIFICATIONS}/<product>.json when it exists)")
     args = parser.parse_args(argv)
     manifest = load_manifest(args.manifest)
     if not manifest.ok:
@@ -257,13 +260,20 @@ def main(argv=None):
         return 2
     result = extract_policy_facts(product, args.input)
     brochure = json.loads((args.brochure_facts / f"{args.product}.json").read_text(encoding="utf-8"))
-    comparison = policy_compare.compare(result, brochure)
+    path = args.classifications or DEFAULT_CLASSIFICATIONS / f"{args.product}.json"
+    decisions = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    try:
+        comparison = policy_compare.compare(result, brochure, policy_compare.load_classifications(decisions, args.product))
+    except ValueError as error:
+        print(f"human classifications refused: {error}", file=sys.stderr)
+        return 2
     args.output.mkdir(parents=True, exist_ok=True)
     _write(args.output / f"{args.product}.json", result)
     _write(args.output / f"{args.product}-comparison.json", comparison)
     print(f"{args.product}: {len(result['documents'])} policy documents, {len(result['facts'])} facts, "
           f"{len(result['warnings'])} warnings")
     print("classification: " + ", ".join(f"{k} {v}" for k, v in comparison["counts"].items()))
+    print(f"human classifications ({path if decisions else 'none'}): {comparison['human_classifications']}")
     print(f"Output: {args.output} (local only; nothing approved, superseded or written to a database)")
     return 0
 

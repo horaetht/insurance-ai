@@ -159,28 +159,93 @@ def _proposal(label, policy_fact, matched_refs, slug, version_label):
             "supersedes_fact_id": None}
 
 
-def compare(policy_doc, brochure_doc):
-    """Never edits either input. Returns the comparison document."""
+# Human classifications (#34.5): a person's decision for a row the rules could not settle (normally UNMATCHED),
+# kept as reviewable data (data/catalog/policy-classifications/<slug>.json). Only entries whose status is "approved"
+# change the class; "proposed" ones are shown beside the automatic class and change nothing. An entry must name the
+# class it overrides (from_class): if the rules later classify the row differently, the entry is stale and refused.
+HUMAN_CLASSES = ("REFINES", "CONFLICTS", "NEW_CONTRACTUAL_ONLY")
+CLASSIFICATION_KEYS = {"policy_fact_id", "fact_type", "from_class", "class", "target_fact_ids", "status", "confidence",
+                       "reason", "sources"}
+
+
+def load_classifications(data, slug):
+    """policy fact id → entry. Raises ValueError for anything malformed (nothing is guessed)."""
+    if not data:
+        return {}
+    if data.get("product_slug") != slug:
+        raise ValueError(f"classifications are for {data.get('product_slug')!r}, not {slug!r}")
+    entries = {}
+    for entry in data.get("classifications", []):
+        where = entry.get("policy_fact_id")
+        unknown = set(entry) - CLASSIFICATION_KEYS
+        if unknown:
+            raise ValueError(f"{where}: unknown keys {sorted(unknown)}")
+        if where in entries:
+            raise ValueError(f"{where}: classified twice")
+        if entry.get("class") not in HUMAN_CLASSES:
+            raise ValueError(f"{where}: class must be one of {HUMAN_CLASSES}")
+        if entry.get("status") not in ("proposed", "approved"):
+            raise ValueError(f"{where}: status must be proposed or approved")
+        targets = entry.get("target_fact_ids")
+        if not isinstance(targets, list) or len(targets) != (0 if entry["class"] == "NEW_CONTRACTUAL_ONLY" else 1):
+            raise ValueError(f"{where}: {entry['class']} needs {'no' if entry['class'] == 'NEW_CONTRACTUAL_ONLY' else 'exactly one'} target")
+        if not (entry.get("reason") or "").strip():
+            raise ValueError(f"{where}: a reason is required")
+        entries[where] = entry
+    return entries
+
+
+def compare(policy_doc, brochure_doc, classifications=None):
+    """Never edits either input. Returns the comparison document. `classifications`: load_classifications() output."""
+    from scripts.product_ingestion.facts.db_records import policy_fact_id
+
     slug = brochure_doc["product"]["slug"]
     version_label = brochure_doc["product"]["document_version"]
     brochure = brochure_doc["facts"]
+    by_id = {fact_id(slug, version_label, b): b for b in brochure}
+    classifications = classifications or {}
+    used = set()
     rows, addressed = [], set()
     for policy_fact in policy_doc["facts"]:
         label, matched, reason = classify(policy_fact, brochure)
+        local_id = policy_fact_id(slug, version_label, policy_fact)
+        extra = {}
+        entry = classifications.get(local_id)
+        if entry:
+            used.add(local_id)
+            if entry["from_class"] != label:
+                raise ValueError(f"{local_id}: classified from {entry['from_class']} but the rules now say {label}")
+            missing = [t for t in entry["target_fact_ids"] if t not in by_id]
+            if missing:
+                raise ValueError(f"{local_id}: target {missing} is not a brochure fact of {slug}")
+            decision = {"class": entry["class"], "target_fact_ids": entry["target_fact_ids"], "status": entry["status"],
+                        "reason": entry["reason"]}
+            if entry["status"] == "approved":
+                label, matched = entry["class"], [by_id[t] for t in entry["target_fact_ids"]]
+                reason = f"human classification: {entry['reason']}"
+                extra["classification_source"] = "human"
+            else:
+                extra["proposed_classification"] = decision
         refs = [_brochure_ref(b, slug, version_label) for b in matched]
         addressed |= {ref["fact_id"] for ref in refs}
-        rows.append({"class": label, "reason": reason, "field": policy_fact["field"],
+        rows.append({"class": label, "reason": reason, "policy_fact_id": local_id, "field": policy_fact["field"],
                      "conditions": policy_fact["conditions"], "scope": policy_fact["scope"],
                      "policy_value": policy_fact["value"], "source_authority": policy_fact["source_authority"],
                      "policy_evidence": [{"filename": e["filename"], "page": e["page"], "evidence": e["evidence"],
                                           "role": e["role"]} for e in policy_fact["evidence"]],
-                     "brochure_facts": refs,
+                     "brochure_facts": refs, **extra,
                      "proposal": _proposal(label, policy_fact, refs, slug, version_label)})
+    unknown = set(classifications) - used
+    if unknown:
+        raise ValueError(f"classifications for facts not in the policy file: {sorted(unknown)}")
     counts = {label: sum(row["class"] == label for row in rows) for label in CLASSES}
     not_addressed = [_brochure_ref(b, slug, version_label) for b in brochure
                      if fact_id(slug, version_label, b) not in addressed]
     return {"schema_version": 1, "product": slug, "brochure_version_label": version_label,
             "notice": "Local comparison for human review. Nothing is approved, superseded or written to a database.",
-            "counts": counts, "rows": rows,
+            "counts": counts, "human_classifications": {
+                "approved": sum(row.get("classification_source") == "human" for row in rows),
+                "proposed": sum("proposed_classification" in row for row in rows)},
+            "rows": rows,
             "brochure_facts_not_addressed": {"count": len(not_addressed),
                                              "fields": sorted({ref["field"] for ref in not_addressed})}}

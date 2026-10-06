@@ -468,6 +468,8 @@ def main(argv=None, env=None, out=sys.stdout):
     build = commands.add_parser("manifest", help="local: freeze the remaining work into a manifest")
     build.add_argument("--product", required=True)
     build.add_argument("--completed", action="append", default=[], metavar="FACT_ID")
+    build.add_argument("--completed-from-manifest", type=Path, action="append", default=[], metavar="MANIFEST",
+                       help="treat every fact of an earlier, fully applied manifest as completed (its batches and exclusions)")
     build.add_argument("--policy-facts", type=Path)
     build.add_argument("--comparison", type=Path)
     build.add_argument("--brochure-facts", type=Path)
@@ -488,9 +490,13 @@ def main(argv=None, env=None, out=sys.stdout):
                    "comparison": {"path": comparison.as_posix(), "sha256": _sha256(comparison)},
                    "brochure_facts": {"path": brochure.as_posix(), "sha256": _sha256(brochure)},
                    "catalog_batch": {"path": args.catalog_batch.as_posix(), "sha256": _sha256(args.catalog_batch)}}
+        completed = list(args.completed)
+        for earlier in args.completed_from_manifest:
+            previous = json.loads(earlier.read_text(encoding="utf-8"))
+            completed += previous["excluded_completed"] + [f for b in previous["batches"] for f in b["fact_ids"]]
         manifest = build_manifest(json.loads(policy.read_text(encoding="utf-8")), json.loads(comparison.read_text(encoding="utf-8")),
                                   json.loads(args.catalog_batch.read_text(encoding="utf-8")),
-                                  json.loads(brochure.read_text(encoding="utf-8")), args.completed, sources)
+                                  json.loads(brochure.read_text(encoding="utf-8")), completed, sources)
         output = args.output or policy.with_name(f"{policy.stem}-bulk-manifest.json")
         output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"manifest {output}: {json.dumps(manifest['totals'], ensure_ascii=False)}", file=out)

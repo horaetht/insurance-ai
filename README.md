@@ -4,7 +4,7 @@
 
 ## 現況
 
-目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作登入、客戶儲存、推薦引擎或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，預設關閉，不推薦產品。產品目錄及 Product Facts 的資料庫 schema（9 個 Supabase migration）已經授權套用到 Development project `insurance-ai-dev`。第 10 個 migration `20261011120000_agent_profiles`（Agent 帳戶資料庫基礎，#49）在 repo 內，但**尚未套用到 Development**。Production 從未套用任何 migration。Development 已有 Product Catalog 及 Product Facts 資料，全部仍待人工覆核，網頁原型尚未讀取這些資料。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
+目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作登入、客戶儲存、推薦引擎或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，預設關閉，不推薦產品。10 個 Supabase migration 已經授權套用到 Development project `insurance-ai-dev`：產品目錄、Product Facts，以及最新的 `20261011120000_agent_profiles`（Agent 帳戶資料庫基礎，#49），套用後驗證通過。Agent 帳戶目前只有資料庫基礎：登入頁、session 及伺服器端驗證都未實作，也沒有任何帳戶。Production Supabase 從未套用任何 migration。Development 已有 Product Catalog 及 Product Facts 資料，全部仍待人工覆核，網頁原型尚未讀取這些資料。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
 
 ## 預計工作流程
 

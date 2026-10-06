@@ -2,6 +2,14 @@
 
 此文件記錄內部 agent 登入的設計及已作出的決定。**目前只實作了資料庫基礎（#49）**：沒有登入頁、沒有 session、沒有 JWT 驗證，API 亦未受登入保護。不要聲稱登入已經存在。
 
+## 現況（2026-10-06）
+
+- 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用。
+- **沒有 bootstrap 任何 admin 或 profile**：`agent_profiles` 及 `agent_profile_events` 都是空的，Development 的**一次性 bootstrap 仍未使用**。
+- 沒有任何真實 agent 帳戶，也沒有建立 auth user。
+- 前端（登入頁、supabase-js、AuthGate）及伺服器端（JWT／JWKS 驗證、`/api/me`、API 保護、review role gate、`reviewer_mismatch`）都**未實作**。
+- 遠端 Auth 設定（包括 sign-up）沒有改動。
+
 ## 原則
 
 - 使用 Supabase Auth；每位 agent 一個帳戶；**不開放 public sign-up**，由 admin 建立帳戶。
@@ -117,11 +125,35 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 - 直接修改的鎖次序是「profile row → advisory lock」，函式是「advisory lock → row」；兩者並發時 PostgreSQL 可能偵測到 deadlock 並中止其中一個（fail-safe）。
 - `agent_profile_events_seq_seq` 只授予 service_role `USAGE`（取號用）；`anon`／`authenticated`／`PUBLIC` 沒有任何權限，即使 project 的預設權限會授予新 sequence。
 
-## 需要在真實 Supabase 驗證（PGlite 不能證明；`db push --dry-run` 只列出待套用的檔案，亦不能證明）
+## Development 實測結果（2026-10-06）
 
-- migration runner（`postgres`）可以建立指向 `auth.users(id)` 的 FK：REFERENCES 權限及 `auth.users` 由 `supabase_auth_admin` 擁有時的行為。PGlite 的 `auth.users` 是 superuser 建立的 stub。
-- Dashboard／Admin API 刪除有 profile 的用戶時，是否如預期因 RESTRICT 失敗並整體 rollback。
-- 平台實際的預設權限（table、function、sequence）。
-- PostgREST 實際使用的隔離等級及 advisory lock 行為。
+套用後在 `insurance-ai-dev` 以 rollback-only transaction 測試：每個 transaction 以 ROLLBACK 結束、沒有 COMMIT，只用合成 id（沒有 email），在同一 transaction 內插入合成 `auth.users` 行。所以 bootstrap 沒有被消耗，測試後沒有遺留任何資料行。為了在 rollback 之前觸發 deferred 檢查，測試使用 `SET CONSTRAINTS ALL IMMEDIATE`，之後再改回 `DEFERRED`。
 
-可以用本機 Docker Supabase（`supabase start` 及 `db reset`）或經授權後套用到 Development 驗證。
+| 測試 | 結果 |
+| --- | --- |
+| bootstrap（rollback-only） | 成功：1 個 active admin、1 筆 `created` 事件（actor NULL，記錄初始名稱） |
+| 第二次 bootstrap | 拒絕：`agent_profile:already_bootstrapped` |
+| 直接 DELETE 被引用的 `auth.users` 行 | 拒絕：23503，`agent_profiles_user_id_fkey`（見下文錯誤碼） |
+| create、改 role、停用、改名（RPC） | 通過：事件鏈 old／new 正確，seq 連續 |
+| 改 profile 但沒有事件 | 拒絕（23514） |
+| 只有事件、沒有改動 | 拒絕（23514，chain） |
+| old_value 錯誤 | 拒絕（23514） |
+| 一次改動兩筆事件 | 拒絕（23514） |
+| 真實改名加捏造的 `enabled` 事件 | 拒絕（23514，chain） |
+| 自行提供 `seq` | 拒絕：`seq is assigned by the database` |
+| 最後一個 active admin 自我停用 | 拒絕：`agent_profile:last_admin` |
+| anon／authenticated 讀表、呼叫 RPC、使用 sequence | 拒絕（42501） |
+
+觀察：
+
+- **錯誤碼**：真實 PostgreSQL 17.11 對 RESTRICT FK 違反回應 **23503**，PGlite 曾回應 23001。日後伺服器層應把兩者都當作「被引用的用戶不能刪除」。
+- **Auth Admin API／Dashboard 刪除路徑：尚未驗證。** 資料庫層 DELETE 已證實被拒絕；但要經 Admin API 測試，需要一個已 commit 的 profile，在表仍為空時會消耗一次性 bootstrap，所以留待有可棄用的 profile 時再驗證。
+- **Sequence**：`agent_profile_events_seq_seq` 現時 `last_value = 39`。PostgreSQL 的 sequence 不受 rollback 影響，rollback-only 測試取過的號碼不會退回。這是預期而且無害：第一筆真正的事件可能由 40 開始；`seq` 只用於排序（事件鏈依賴次序，不依賴數值），不要求連續編號。**不要 reset 這個 sequence。**
+- **MAINTAIN 權限**：service_role 因 project 的預設 ACL，對兩個新 table 另有 PostgreSQL 17 的 MAINTAIN 權限（容許 VACUUM、ANALYZE、REINDEX、LOCK TABLE 等維護操作）。service_role 仍然不能 DELETE／TRUNCATE profile，亦不能 UPDATE／DELETE／TRUNCATE events，所以不是現時的資料完整性問題；應以另一個 follow-up migration 撤銷，不修改已套用的 migration。建議的 issue：「harden: revoke MAINTAIN from service_role on agent profile tables」（未建立）。
+
+## 仍需在真實 Supabase 驗證
+
+PGlite 不能證明以下各項；`db push --dry-run` 只列出待套用的檔案，亦不能證明。
+
+- **已在 Development 證實**：migration runner 可以建立指向 `auth.users(id)` 的 FK（`postgres` 有 REFERENCES；`auth.users` 由 `supabase_auth_admin` 擁有）；平台對新物件的實際權限（見上文 MAINTAIN 一項）。
+- **仍未驗證**：Dashboard／Admin API 刪除有 profile 的用戶時，是否因 RESTRICT 失敗並整體 rollback；PostgREST 實際使用的隔離等級及 advisory lock 行為（project 的預設隔離等級是 `read committed`）；真正的並發情況。

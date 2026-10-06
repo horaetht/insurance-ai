@@ -611,3 +611,47 @@ Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函�
 - `metadata.contractual_gate`：衝突閘門狀態。
 
 覆核頁按以下次序決定顯示的狀態：先看衝突閘門，再看 refines 關係，最後看證據類型。有衝突時顯示阻擋警示。覆核頁仍然沒有寫入條款資料的功能。
+
+## 20. 寫入器支援保單條款事實（#34.3）
+
+### 兩種輸入
+
+`write_facts` 有兩種輸入，要明確指定，不會合併：
+
+- **產品冊子（預設，行為不變）：** `--facts data/staging/product-facts`，處理全部冊子事實。
+- **保單條款：** `--policy-facts data/staging/policy-facts/<slug>.json`，可加 `--comparison`（預設為同目錄的 `<slug>-comparison.json`），以及可重複的 `--select <fact_id>`。
+  - 檔案不存在或格式錯誤，都會被阻止。
+  - `--select` 只可配合 `--policy-facts` 使用；`--facts` 與 `--policy-facts` 不可同時使用。
+
+### 挑選事實
+
+- 只有被選中的事實及其證據會進入批次；不寫 `--select` 就是檔案內的全部事實。
+- 選中的 id 必須在檔案中剛好出現一次。重複、找不到或結果為空都會被阻止。
+- 事實 id 是確定的：`db_records.policy_fact_id` 即 `fact_id`，是以 slug、版本、類型、條件及數值計算的 uuid5。重新抽取會得到相同的 id。
+
+### 證據文件的對應
+
+`db_records.transform_policy` 把每段證據按 `source_url` 對應到 catalog 批次中該產品剛好一份文件，並要求 SHA-256 及文件類型都相同。不會只按檔名對應。
+
+### 來源權威：只有一條規則
+
+- `vocabulary.strongest_authority` 是唯一的對照表，由文件類型決定權威。
+- `vocabulary.authority_problem` 檢查權威是否等於證據所支持的級別；高於或不符都會被阻止。
+- 冊子模式、條款模式及抽取都用同一條規則；資料庫仍會最後把關。
+
+### 按比對分類處理
+
+| 分類 | 處理 |
+| --- | --- |
+| REFINES、NEW_CONTRACTUAL_ONLY、CONFLICTS | 匯入為新事實：contractual、needs_review |
+| CONFIRMS | 阻止（`confirm_requires_confirmation_rpc`），要改用 `product_fact_confirm_contractual` |
+| UNMATCHED | 阻止（`unmatched_requires_human_classification`），先由人分類 |
+| 不在比對結果中 | 阻止 |
+
+### 寫入器不做的事
+
+寫入器只呼叫 `product_facts_plan_import` 或 `product_facts_apply_import`。它不會建立關係（關係用 `product_fact_relate`），不會核准，也不會取代任何事實。
+
+### 測試
+
+`tests/fixtures/product-facts/policy-writer-batch.json` 由 `python -m tests.product_facts_synthetic --write` 產生。Python 測試（`tests/test_write_facts_policy.py`）及 PGlite 測試（`web/db/productFactsPolicyImport.test.ts`）共用這份資料。

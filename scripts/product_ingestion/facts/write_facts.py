@@ -6,6 +6,17 @@
         [--facts data/staging/product-facts] [--manifest data/import/manulife/manifest.json]
         [--catalog-batch data/staging/manulife-import/catalog-batch.json] [--batch-output <file>]
 
+Policy provisions facts (#34.3) are an explicit, separate input, never mixed with the brochure staging folder:
+
+    python -m scripts.product_ingestion.facts.write_facts --dry-run
+        --policy-facts data/staging/policy-facts/<slug>.json [--comparison <slug>-comparison.json]
+        [--select <fact_id> ...]
+
+Only the selected facts (default: all in the file) and their evidence enter the batch. Each must be REFINES,
+NEW_CONTRACTUAL_ONLY or CONFLICTS in the comparison: CONFIRMS is added to the existing fact with
+product_fact_confirm_contractual, UNMATCHED waits for a person. Relations (product_fact_relate) are never created
+here. Every input's source_authority must be what its evidence document types support (vocabulary.authority_problem).
+
 One mode is required; nothing is written without --apply. The batch comes from the one existing
 transformation (db_records.transform), then a local preflight checks it completely; any problem stops the run
 before a network request. Remote modes use the catalog writer's Development guard: SUPABASE_PROJECT_REF and
@@ -24,7 +35,7 @@ from pathlib import Path
 
 from scripts.product_ingestion.facts import vocabulary
 from scripts.product_ingestion.facts.db_records import (DEFAULT_BATCH, DEFAULT_FACTS, DEFAULT_MANIFEST,
-                                                        load_product_docs, transform)
+                                                        load_product_docs, transform, transform_policy)
 from scripts.product_ingestion.manulife.manifest import load_manifest
 from scripts.product_ingestion.manulife.write_catalog import GuardError, http_rpc, resolve_target
 
@@ -61,6 +72,8 @@ def preflight(records, seed):
     keys = {k["condition_key"] for k in seed["condition_keys"] if k["business_condition"] and k["active"]}
     catalog = {(p["slug"], d["source_url"], d["sha256"]): p["version_label"]
                for p in records["catalog_batch"]["products"] for d in p["documents"]}
+    document_types = {(p["slug"], d["source_url"], d["sha256"]): d["document_type"]
+                      for p in records["catalog_batch"]["products"] for d in p["documents"]}
     versions = {(p["slug"], p["version_label"]) for p in records["catalog_batch"]["products"]}
     seen, used_keys, documents = set(), set(), set()
     for fact in records["facts"]:
@@ -85,7 +98,7 @@ def preflight(records, seed):
         seen.add(identity)
         if not fact["evidence"]:
             problems.append(f"{where}: no evidence")
-        fragments = set()
+        fragments, evidence_types = set(), set()
         for evidence in fact["evidence"]:
             document = evidence["document"]
             key = (document.get("product_slug"), document.get("source_url"), document.get("sha256"))
@@ -95,6 +108,8 @@ def preflight(records, seed):
                 problems.append(f"{where}: evidence document {document.get('source_url')} is not the catalog document "
                                 "of this version")
             documents.add(key)
+            if key in document_types:
+                evidence_types.add(document_types[key])
             text = evidence["evidence_text"]
             if not isinstance(evidence["page_number"], int) or evidence["page_number"] < 1:
                 problems.append(f"{where}: page_number")
@@ -104,15 +119,27 @@ def preflight(records, seed):
             if fragment in fragments:
                 problems.append(f"{where}: repeated evidence fragment")
             fragments.add(fragment)
-        if fact["source_authority"] != "product_summary":
-            # Brochures only so far (db_records derives authority from the document types).
-            problems.append(f"{where}: source_authority {fact['source_authority']!r} from brochure evidence")
+        # One rule for every input (brochure or policy provisions): the authority its evidence documents support.
+        problem = vocabulary.authority_problem(fact["source_authority"], sorted(evidence_types))
+        if problem:
+            problems.append(f"{where}: {problem}")
     summary = {"facts": len(records["facts"]), "evidence": sum(len(f["evidence"]) for f in records["facts"]),
                "products": len({f["product_slug"] for f in records["facts"]}),
                "versions": len({(f["product_slug"], f["version_label"]) for f in records["facts"]}),
                "documents": len(documents), "fact_types": len({f["fact_type"] for f in records["facts"]}),
                "condition_keys": sorted(used_keys), "conflict_groups": len(records["report"]["conflict_groups"])}
     return summary, problems
+
+
+def _read_json(path, problems):
+    """A required input file, or None with a blocker (missing or malformed)."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        problems.append(f"cannot read {path}: {type(error).__name__}")
+    except ValueError:
+        problems.append(f"{path} is not valid JSON")
+    return None
 
 
 def summarise(plan, out):
@@ -137,30 +164,47 @@ def main(argv=None, env=None, transport=http_rpc, out=sys.stdout, err=sys.stderr
     mode.add_argument("--preflight-only", action="store_true", help="local checks only; no credentials, no network")
     mode.add_argument("--dry-run", action="store_true", help="plan against Development; zero writes")
     mode.add_argument("--apply", action="store_true", help="write needs_review facts to Development")
-    parser.add_argument("--facts", type=Path, default=DEFAULT_FACTS)
+    parser.add_argument("--facts", type=Path, help=f"brochure facts folder (default {DEFAULT_FACTS})")
+    parser.add_argument("--policy-facts", type=Path, help="one policy provisions facts file (policy_provisions.py)")
+    parser.add_argument("--comparison", type=Path, help="its comparison (default: <policy-facts stem>-comparison.json)")
+    parser.add_argument("--select", action="append", metavar="FACT_ID",
+                        help="policy mode: import only this fact (repeatable)")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--catalog-batch", type=Path, default=DEFAULT_BATCH)
     parser.add_argument("--vocabulary", type=Path, default=vocabulary.SEED_PATH)
     parser.add_argument("--batch-output", type=Path, help="also write the RPC batch to this file")
     args = parser.parse_args(argv)
     env = os.environ if env is None else env
+    policy_mode = args.policy_facts is not None
+    if policy_mode and args.facts is not None:
+        parser.error("--facts and --policy-facts are separate inputs; give one")
+    if args.select and not policy_mode:
+        parser.error("--select is only available with --policy-facts")
 
     try:
         manifest = load_manifest(args.manifest)
         batch = json.loads(args.catalog_batch.read_text(encoding="utf-8"))
         seed_text = args.vocabulary.read_text(encoding="utf-8")
-        product_docs = load_product_docs(args.facts)
+        product_docs = None if policy_mode else load_product_docs(args.facts or DEFAULT_FACTS)
     except (OSError, ValueError) as error:
         print(f"cannot read inputs: {type(error).__name__}: {error}", file=err)
         return 2
     problems = [] if manifest.ok else [f"invalid manifest: {e}" for e in manifest.errors]
     if seed_text.replace("\r\n", "\n") != vocabulary.render():
         problems.append(f"{args.vocabulary} is not the generated vocabulary seed")
-    if not product_docs:
-        problems.append(f"no product facts in {args.facts}")
+    records = None
+    if policy_mode:
+        comparison_path = args.comparison or args.policy_facts.with_name(f"{args.policy_facts.stem}-comparison.json")
+        policy_doc, comparison = _read_json(args.policy_facts, problems), _read_json(comparison_path, problems)
+        if policy_doc is not None and comparison is not None and not problems:
+            records, transform_problems = transform_policy(policy_doc, comparison, batch, args.select)
+            problems += transform_problems
+    elif not product_docs:
+        problems.append(f"no product facts in {args.facts or DEFAULT_FACTS}")
     summary = {}
     if not problems:
-        records = transform(product_docs, manifest, batch)
+        if records is None:
+            records = transform(product_docs, manifest, batch)
         summary, problems = preflight(records, json.loads(seed_text))
     if problems:
         print(f"Preflight blocked ({len(problems)}); nothing sent to the database:", file=err)
@@ -171,6 +215,13 @@ def main(argv=None, env=None, transport=http_rpc, out=sys.stdout, err=sys.stderr
           f"products, {summary['versions']} versions, {summary['documents']} documents, {summary['fact_types']} fact "
           f"types, {len(summary['condition_keys'])} condition keys, {summary['conflict_groups']} conflict groups "
           "kept for review. All needs_review.", file=out)
+    if policy_mode:
+        print(f"Policy provisions facts selected ({len(records['facts'])} of {records['report']['facts_in']}):", file=out)
+        for fact in records["facts"]:
+            files = sorted({e["document"]["source_url"].rsplit("/", 1)[-1] for e in fact["evidence"]})
+            print(f"  {fact['id']} {fact['fact_type']} [{fact['comparison_class']}] {fact['source_authority']} "
+                  f"{fact['product_slug']} {fact['version_label']}: {len(fact['evidence'])} evidence rows from {files}",
+                  file=out)
     payload = build_payload(records)
     if args.batch_output:
         args.batch_output.parent.mkdir(parents=True, exist_ok=True)

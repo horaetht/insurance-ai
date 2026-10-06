@@ -121,6 +121,122 @@ def transform(product_docs, manifest, batch):
                        "unrepresentable": unrepresentable}}
 
 
+# ---------------------------------------------------------------------------------------------------
+# Policy provisions facts (#34.3): policy_provisions.py output → the same record shape as transform(), so the facts
+# writer's preflight and payload apply unchanged.
+
+# Comparison classes that are imported as new facts. CONFIRMS is the same semantic fact as an existing one and goes
+# through public.product_fact_confirm_contractual; UNMATCHED waits for a person to classify it.
+IMPORTABLE_CLASSES = ("REFINES", "NEW_CONTRACTUAL_ONLY", "CONFLICTS")
+
+
+def _content_key(field, conditions, value):
+    return json.dumps([field, conditions, value], ensure_ascii=False, sort_keys=True)
+
+
+def policy_fact_id(slug, version_label, item):
+    """A staged policy fact's id: the same deterministic id the brochure records use (fact_id)."""
+    return fact_id(slug, version_label, {"field": item["field"], "conditions": item["conditions"], "value": item["value"]})
+
+
+def transform_policy(policy_doc, comparison, batch, selected=None):
+    """Returns (records, problems). `selected`: fact ids to import (None: every fact in the file).
+
+    Every evidence fragment must resolve to exactly one document of the product in the catalog batch, by source_url,
+    with the same SHA-256 and document type. Nothing is resolved by filename. Problems never alter a record: a
+    blocked fact is still listed so the whole batch stops (all-or-nothing, like transform()).
+    """
+    problems = []
+    slug = (policy_doc.get("product") or {}).get("slug")
+    vocabulary = build_vocabulary()
+    shapes = {item["fact_type"]: item["default_value_shape"] for item in vocabulary["fact_types"]}
+    products = [p for p in batch.get("products", []) if p["slug"] == slug]
+    if len(products) != 1:
+        return None, [f"product {slug!r} is not (exactly once) in the catalog batch"]
+    product = products[0]
+    version_label = product.get("version_label")
+    if not version_label:
+        problems.append(f"{slug}: the catalog batch has no version_label for this product")
+    documents = {}
+    for document in product["documents"]:
+        if document["source_url"] in documents:
+            problems.append(f"{slug}: source_url {document['source_url']} is listed twice in the catalog batch")
+        documents[document["source_url"]] = document
+    if (comparison or {}).get("product") != slug:
+        problems.append(f"comparison is for {(comparison or {}).get('product')!r}, not {slug!r}")
+    classes = {_content_key(row["field"], row["conditions"], row["policy_value"]): row["class"]
+               for row in (comparison or {}).get("rows", [])}
+
+    staged = policy_doc.get("facts") or []
+    ids = [policy_fact_id(slug, version_label, item) for item in staged]
+    if selected is None:
+        chosen = list(range(len(staged)))
+    else:
+        if len(set(selected)) != len(selected):
+            problems.append(f"duplicate --select ids: {sorted({s for s in selected if selected.count(s) > 1})}")
+        for wanted in dict.fromkeys(selected):
+            if ids.count(wanted) != 1:
+                problems.append(f"selected fact {wanted} is {'not in' if wanted not in ids else 'ambiguous in'} the input")
+        chosen = [index for index, fact_id_value in enumerate(ids) if fact_id_value in selected]
+    if not chosen:
+        problems.append("no facts selected")
+
+    records = []
+    for index in chosen:
+        item, record_id = staged[index], ids[index]
+        where = f"{slug} {item['field']} {record_id}"
+        label = classes.get(_content_key(item["field"], item["conditions"], item["value"]))
+        if label is None:
+            problems.append(f"{where}: not in the comparison; compare it with the brochure facts first")
+        elif label == "CONFIRMS":
+            problems.append(f"{where}: confirm_requires_confirmation_rpc: the same semantic fact already exists; add "
+                            "this evidence with public.product_fact_confirm_contractual, never as a new fact")
+        elif label not in IMPORTABLE_CLASSES:
+            problems.append(f"{where}: {label.lower()}_requires_human_classification: classify it (REFINES, CONFLICTS "
+                            "or NEW_CONTRACTUAL_ONLY) before import")
+        try:
+            conditions, aspect, metadata = normalise_conditions(item["conditions"])
+        except ConditionError as error:
+            problems.append(f"{where}: {error}")
+            continue
+        evidence = []
+        for fragment in item["evidence"]:
+            document = documents.get(fragment.get("source_url"))
+            if document is None:
+                problems.append(f"{where}: evidence source {fragment.get('source_url')} is not a catalog document of {slug}")
+                continue
+            if document.get("sha256") != fragment.get("sha256"):
+                problems.append(f"{where}: evidence {fragment['source_url']} SHA-256 differs from the catalog document")
+            if document.get("document_type") != fragment.get("document_type"):
+                problems.append(f"{where}: evidence {fragment['source_url']} is {fragment.get('document_type')!r} in the "
+                                f"staging file but {document.get('document_type')!r} in the catalog")
+            evidence.append({"document": {"product_slug": slug, "source_url": document["source_url"],
+                                          "sha256": document["sha256"]},
+                             "page_number": fragment["page"], "source_section": fragment.get("section"),
+                             "evidence_text": fragment["evidence"],
+                             "extraction_metadata": {"source_filename": fragment.get("filename"),
+                                                     "role": fragment.get("role"),
+                                                     "document_scope": fragment.get("document_scope"),
+                                                     "fact_scope": item.get("scope"), "comparison_class": label,
+                                                     **metadata}})
+        records.append({
+            "id": record_id, "product_slug": slug, "version_label": version_label, "fact_type": item["field"],
+            "category": item["category"], "fact_aspect": aspect, "value_jsonb": item["value"],
+            "conditions_jsonb": conditions, "value_shape": shapes.get(item["field"]), "confidence": item["confidence"],
+            "review_status": "needs_review", "extraction_method": item["extraction_method"],
+            "rule_scope": item.get("rule_scope"), "notes": item.get("notes"),
+            "source_authority": item["source_authority"], "comparison_class": label, "evidence": evidence,
+        })
+    result = {"schema_version": RECORDS_SCHEMA_VERSION, "review_status": "needs_review",
+              "notice": "Selected policy provisions facts. Nothing here is approved or written to a database.",
+              "catalog_batch": batch, "facts": records,
+              "report": {"facts_in": len(staged), "facts_out": len(records),
+                         "evidence_rows": sum(len(r["evidence"]) for r in records),
+                         "selected": [ids[index] for index in chosen], "unrepresentable": [],
+                         "conflict_groups": conflict_groups(records)}}
+    return result, problems
+
+
 def conflict_groups(records):
     """Same version, fact type, aspect and conditions with different values: kept side by side for review."""
     slots = {}

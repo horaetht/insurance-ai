@@ -133,6 +133,87 @@ def records():
     return result
 
 
+# ---------------------------------------------------------------------------------------------------
+# Policy provisions facts (#34.3): two invented policy documents of synthetic-protector (plan 甲 / 乙), staged as
+# scripts/product_ingestion/facts/policy_provisions.py writes them, with their comparison classes.
+POLICY_SLUG = "synthetic-protector"
+POLICY_URL = "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/synthetic-protector-{}.pdf"
+POLICY_DOCUMENTS = [{"document_type": "policy_provisions", "title": None, "language": "zh-HK",
+                     "source_url": POLICY_URL.format(plan), "sha256": letter * 64}
+                    for plan, letter in (("a-0-ded", "a"), ("b-0-ded", "b"))]
+POLICY_WRITER_OUTPUT = FIXTURES / "product-facts" / "policy-writer-batch.json"
+
+
+def policy_batch():
+    """The synthetic catalog batch with the two policy documents beside synthetic-protector's brochure."""
+    batch = json.loads((FIXTURES / "catalog" / "batch.json").read_text(encoding="utf-8"))
+    next(p for p in batch["products"] if p["slug"] == POLICY_SLUG)["documents"].extend(copy.deepcopy(POLICY_DOCUMENTS))
+    return batch
+
+
+def _policy_fact(field, value, conditions, label, pages, scope="product", evidence="合成條款"):
+    item = {"field": field, "category": CATEGORY.get(field, "risks_conditions"), "value": value, "conditions": conditions,
+            "scope": scope, "confidence": "high", "notes": None, "review_status": "needs_review",
+            "extraction_method": "deterministic", "rule_scope": "category", "source_authority": "contractual",
+            "evidence_document_types": ["policy_provisions"],
+            "evidence": [{"filename": document["source_url"].rsplit("/", 1)[-1], "source_url": document["source_url"],
+                          "sha256": document["sha256"], "document_type": "policy_provisions",
+                          "document_scope": {"plan_option": plan}, "section": "合成條文", "page": page,
+                          "evidence": f"{evidence}（{plan}）", "role": "primary"}
+                         for (document, plan), page in zip(zip(POLICY_DOCUMENTS, ("a", "b")), pages)]}
+    return item, label
+
+
+POLICY_FACTS = [
+    # REFINES the brochure's 31-day grace period (adds the starting point)
+    _policy_fact("grace_period", {"value": 31, "unit": "days", "from": "premium_due_date"}, {}, "REFINES", (10, 10)),
+    # NEW_CONTRACTUAL_ONLY
+    _policy_fact("claim_conditions", {"value": 90, "unit": "days", "from": "discharge_or_completion_of_medical_service"},
+                 {"aspect": "submission_deadline"}, "NEW_CONTRACTUAL_ONLY", (13, 13)),
+    # CONFIRMS the brochure's plan 甲 annual limit: must use the confirmation RPC
+    _policy_fact("annual_benefit_limit", {"amount": 1000000, "currency": "HKD", "per": "policy_year"},
+                 {"plan_option": "甲"}, "CONFIRMS", (54,), scope="plan"),
+    # UNMATCHED: waits for a person
+    _policy_fact("geographical_coverage", {"region_zh": "亞洲"}, {"plan_option": "甲", "treatment": "non_emergency"},
+                 "UNMATCHED", (52,), scope="plan"),
+    # CONFLICTS (synthetic only): imported as a separate fact like REFINES
+    _policy_fact("waiting_period", {"value": 1, "unit": "years"}, {"applies_to": "policyholder"}, "CONFLICTS", (20, 20)),
+]
+
+
+def policy_document():
+    return {"schema_version": 1, "review_status": "needs_review", "product": {"slug": POLICY_SLUG},
+            "facts": [copy.deepcopy(item) for item, _ in POLICY_FACTS]}
+
+
+def policy_comparison():
+    return {"schema_version": 1, "product": POLICY_SLUG,
+            "rows": [{"class": label, "field": item["field"], "conditions": item["conditions"],
+                      "policy_value": item["value"]} for item, label in POLICY_FACTS]}
+
+
+def policy_records(selected=None):
+    from scripts.product_ingestion.facts.db_records import transform_policy
+    return transform_policy(policy_document(), policy_comparison(), policy_batch(), selected)
+
+
+def policy_fact_ids():
+    """label → fact id of the synthetic policy facts."""
+    from scripts.product_ingestion.facts.db_records import policy_fact_id
+    version = next(p for p in policy_batch()["products"] if p["slug"] == POLICY_SLUG)["version_label"]
+    return {label: policy_fact_id(POLICY_SLUG, version, item) for item, label in POLICY_FACTS}
+
+
+def render_policy_writer_batch():
+    """The catalog batch (with policy documents) and the writer payload for the REFINES + NEW_CONTRACTUAL_ONLY facts."""
+    from scripts.product_ingestion.facts.write_facts import build_payload
+    ids = policy_fact_ids()
+    records, problems = policy_records([ids["REFINES"], ids["NEW_CONTRACTUAL_ONLY"]])
+    assert not problems, problems
+    return json.dumps({"catalog_batch": policy_batch(), "payload": build_payload(records)}, ensure_ascii=False,
+                      indent=2) + "\n"
+
+
 def render():
     return json.dumps(records(), ensure_ascii=False, indent=2) + "\n"
 
@@ -147,7 +228,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args(argv)
-    outputs = ((OUTPUT, render()), (WRITER_OUTPUT, render_writer_batch()))
+    outputs = ((OUTPUT, render()), (WRITER_OUTPUT, render_writer_batch()),
+               (POLICY_WRITER_OUTPUT, render_policy_writer_batch()))
     if args.write:
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
         for path, text in outputs:

@@ -124,8 +124,23 @@ AUTHORITY_RANK = ("contractual", "regulatory", "product_summary", "pricing_refer
 
 
 def strongest_authority(document_types):
+    """The one application-level authority rule: the strongest authority among the evidence document types.
+    Mirrored by the database (product_document_source_authority / the commit check), which stays final."""
     levels = {DOCUMENT_AUTHORITY[document_type] for document_type in document_types}
     return next(level for level in AUTHORITY_RANK if level in levels)
+
+
+def authority_problem(claimed, document_types):
+    """None when `claimed` is exactly what the evidence documents support, otherwise why not (#34.3)."""
+    unknown = sorted(set(document_types) - set(DOCUMENT_AUTHORITY))
+    if unknown or not document_types:
+        return f"source_authority cannot be derived: evidence document types {unknown or 'missing'}"
+    supported = strongest_authority(document_types)
+    if claimed == supported:
+        return None
+    if claimed in AUTHORITY_RANK and AUTHORITY_RANK.index(claimed) < AUTHORITY_RANK.index(supported):
+        return f"source_authority {claimed!r} exceeds what its evidence supports ({supported!r})"
+    return f"source_authority {claimed!r} does not match its evidence ({supported!r})"
 
 
 class ConditionError(ValueError):

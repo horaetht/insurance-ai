@@ -28,6 +28,31 @@
 
 `synthetic=true` 是目前檢查器要求，但不能證明資料真的虛構；提交前仍須人工 review。正式應用的 schema、權限、留存與敏感資料檢查另見後續 issue。
 
+## 產品資料待整理區（Staging）
+
+`data/staging/products/` 每個檔案是一款產品：`product`、`sources`、`facts`。這裡是未經人手核對的抽取結果，**不是正式 catalog**，不可用於配對或展示。正式 catalog 放在 `data/catalog/products/`，沿用以上 Product／Source／Fact 規則，目前為空。
+
+待整理區的規則比 catalog 更嚴格地要求可追溯性，但容許暫時沒有官方網址：
+
+- **product**
+  - 必須有 `plan_role`（base／rider／unknown）及 `version_conflicts`。
+  - 沒有繁體正式名稱時填 `name_source`，即來源上印的名稱，`name_zh_hk` 留空。
+  - `review_status` 必須是 pending，`sales_status` 必須是 unknown；文件日期不代表在售。
+- **source**
+  - 記錄原檔名、語言、頁數、文件版本、SHA-256 及 `storage_reference`（本地檔案標為 `unapproved-local`）。
+  - `official_url` 在人手比對文件編號前必須為 null。候選網址放在 `candidate_official_urls`（`verified: false`）。
+  - 比對後才可把 `official_url_status` 改為 matched，並填 `url_verified_by`／`url_verified_at`。
+- **fact**
+  - 每項記錄 `pdf_page`（PDF 頁碼，不可超出頁數）、`printed_page`（印刷頁碼，看不到時為 null）、`section`、`page_or_section`、`extraction`（text／page_image）及 `conditions`。
+  - 有條件的保障必須把條件寫入 `conditions`，不能寫成無條件保障。
+  - 狀態只可為 pending 或 unknown，不可填核對人。unknown 的 value 及 pdf_page 為 null，並在 notes 寫明缺少甚麼。
+  - `field` 必須在 `scripts/validate_products.py` 的允許清單內。保費、保費率、回報、內部回報率、核保結果、適合度及推薦類欄位一律拒絕；文件中的保費表及說明例子只以 `premium_table_reference`／`illustration_reference` 記錄頁碼。
+- **跨檔案**
+  - product、source、fact 的 ID 不可重複；相同 SHA-256 的檔案不可當作兩份證據（除非以 `duplicate_of` 標明）；同一產品名稱不可出現在兩個 product_id。
+  - 同一產品不同文件版本的同一欄位數值不同時，必須在 `version_conflicts` 宣告為 `needs_review`，不能自動合併或覆蓋。
+
+待整理區資料移入 catalog 前，須完成人手核對及官方來源配對；`validate_products.py` 以原有 catalog 規則驗證 catalog，不會為待整理區放寬。
+
 ## Recommendation（後續實作）
 
 應記錄客戶 snapshot、產品版本、觸發規則、待確認項目、引用及經理覆核。保費只來自正式報價或有版本的獲授權計算器。無報價時顯示「待正式報價」，不能生成預估數字。排序需可解釋，未經校準不顯示「92%適合」等數值。

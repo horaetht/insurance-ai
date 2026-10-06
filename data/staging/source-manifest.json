@@ -1,0 +1,122 @@
+{
+  "inventory_date": "2026-10-01",
+  "local_folder": "Insurance-Source-PDFs",
+  "uploads_reported": 11,
+  "unique_files": 10,
+  "note": "使用者表示共上傳 11 份；其中 Safari (8).pdf 與 Safari (9).pdf 為同一檔案，SHA-256 與 S03 相同。本地資料夾有 10 份獨立檔案，沒有缺少的產品。其餘 9 份上傳的檔名未提供。",
+  "documents": [
+    {
+      "inventory_id": "S01",
+      "product_id": "manulife-hk-take-care-pa-benefit-2",
+      "product_name": "「萬無一失」個人意外附加保障2",
+      "original_filename": "(萬無一失)個人意外附加保障 2.pdf",
+      "sha256": "0e56f4427d65d8abd354710c9038b26c979d81443cc59dd3c7c58751ccf1ed07",
+      "page_count": 8,
+      "document_version": "MKTPP112C (02/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S02",
+      "product_id": "manulife-hk-manucentury",
+      "product_name": "世紀傳承保障計劃",
+      "original_filename": "世紀傳承保障計劃.pdf",
+      "sha256": "175dbe0f2a7adcbfd72e2d0ed5ce2879a0826ec8a0a3a360c2127f343b238444",
+      "page_count": 16,
+      "document_version": "MKTPP137C (02/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S03",
+      "product_id": "manulife-hk-incomeguard-ci-protector",
+      "product_name": "宏健守護危疾入息保障",
+      "original_filename": "宏健守護危疾入息保障.pdf",
+      "sha256": "c4a94269bbed2aee937379e4e794549541b0878ce7d90999149d64a659755c9b",
+      "page_count": 24,
+      "document_version": "MKTPP190C (02/2026)",
+      "reported_uploads": [
+        {
+          "upload_name": "Safari (8).pdf",
+          "sha256": "c4a94269bbed2aee937379e4e794549541b0878ce7d90999149d64a659755c9b",
+          "reported_by": "使用者（ChatGPT 收到的上傳檔）",
+          "reported_at": "2026-10-01"
+        },
+        {
+          "upload_name": "Safari (9).pdf",
+          "sha256": "c4a94269bbed2aee937379e4e794549541b0878ce7d90999149d64a659755c9b",
+          "reported_by": "使用者（ChatGPT 收到的上傳檔）",
+          "reported_at": "2026-10-01"
+        }
+      ]
+    },
+    {
+      "inventory_id": "S04",
+      "product_id": "manulife-hk-supreme-vhis-flexi",
+      "product_name": "宏利晉悅自願醫保靈活計劃",
+      "original_filename": "宏利晉悅自願醫保.pdf",
+      "sha256": "120f16ad28f140113043435070e856b21b4ffabdfd90d9dbba65b58ecbf28035",
+      "page_count": 28,
+      "document_version": "MKTPP135C_HK (12/2025)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S05",
+      "product_id": "manulife-hk-genesis-centurion-hk",
+      "product_name": "宏挚家传承保险计划（香港版）",
+      "original_filename": "宏挚家传承保险计划.pdf",
+      "sha256": "09dc070ddded7ee39dfcb1ada0ced0488b1677ca0178d0bbaba91d4113df1d4e",
+      "page_count": 28,
+      "document_version": "MKTPP204SC_HK (08/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S06",
+      "product_id": "manulife-hk-goldenstart-immediate-annuity",
+      "product_name": "宏瑞終身即期年金保險計劃",
+      "original_filename": "宏瑞終身即期年金保險計劃.pdf",
+      "sha256": "4eaf3f694645dec77e6da17288a7280d404a346a646e39d05f77d859013a788d",
+      "page_count": 21,
+      "document_version": "MKTPP206C (04/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S07",
+      "product_id": "manulife-hk-manuleisure-deferred-annuity",
+      "product_name": "歲稅樂享延期年金",
+      "original_filename": "歲稅樂享延期年金.pdf",
+      "sha256": "887f3fdf68a95930cc2bb462fcf77dcbd891fa0d063021c45d6eadc512ec8616",
+      "page_count": 16,
+      "document_version": "MKTPP130C_HK (11/2025)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S08",
+      "product_id": "manulife-hk-bright-care-pro",
+      "product_name": "活耀人生危疾保 PRO",
+      "original_filename": "活耀人生危疾保 PRO.pdf",
+      "sha256": "b22d052067400fe5b10f35bcdb406ff7e862263ef842b8ef2ecfc685381e273b",
+      "page_count": 24,
+      "document_version": "MKTPP170S (07/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S09",
+      "product_id": "manulife-hk-whole-in-one-prime-3-essence",
+      "product_name": "盈傳創富保障計劃3 - 優選版",
+      "original_filename": "盈傳創富保障計劃3 - 優選版.pdf",
+      "sha256": "7a5a6e0037b6edc973cac5275ccaa4ffdb7a816edc3373937c2b4a17fb11d1a4",
+      "page_count": 20,
+      "document_version": "MKTPP202C (02/2026)",
+      "reported_uploads": []
+    },
+    {
+      "inventory_id": "S10",
+      "product_id": "manulife-hk-la-vie-2",
+      "product_name": "赤霞珠終身壽險計劃2",
+      "original_filename": "赤霞珠終身壽險計劃2.pdf",
+      "sha256": "e2957f46178c3cd081ccfe867df8a81ef384ae9b8d671f32196908ec6737e84a",
+      "page_count": 16,
+      "document_version": "MKTPP136C (02/2026)",
+      "reported_uploads": []
+    }
+  ]
+}

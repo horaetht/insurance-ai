@@ -730,3 +730,48 @@ Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函�
 
 - 已匯入的冊子病房事實內容仍然正確，只是範圍較窄。
 - 如要補上，需要另行修正冊子抽取，會新增冊子事實。
+
+## 23. 覆核決定必須留下審計事件（#46）
+
+Migration：`20261010120000_product_fact_review_audit_enforcement.sql`。**只在本地，尚未套用到 Development；從未套用到 Production。**
+
+### 問題
+
+service_role 對 `product_facts` 有 UPDATE 權限（覆核函式是 SECURITY INVOKER，以呼叫者身分執行），而 `product_facts_guard`（#31）只檢查狀態轉換是否合法。所以經 Data API 直接 UPDATE，就可以核准、駁回或取代一項事實，而不寫入 `product_fact_review_events`。
+
+### 資料庫層面的保證（commit 時檢查，雙向）
+
+1. **事實 → 事件：** `review_status` 的每一次改變，以及插入取代事實（`supersedes_fact_id`），都必須在同一個 transaction 內有**一筆而且只有一筆**對應事件：
+
+| 轉換 | 事件 | 對應條件 |
+| --- | --- | --- |
+| needs_review → approved | `approve` | `reviewer_id` = `reviewed_by` |
+| needs_review → rejected | `reject` | `reviewer_id` = `reviewed_by` |
+| needs_review → superseded | `supersede` | `reviewer_id` = `reviewed_by`；`related_fact_id` = 取代事實 |
+| approved → superseded | `supersede` | `related_fact_id` = 取代事實（原核准者保留在事實上） |
+| 插入取代事實 | `create_replacement` | `related_fact_id` = 原事實 |
+
+2. **事件 → 事實：** 覆核事件只可以在作出對應改變的同一個 transaction 內寫入，即該事實在這個 transaction 內被寫過，而且現時處於事件所記錄的狀態。
+
+「同一個 transaction」以資料行的 `xmin` 與目前的 transaction id 比較。Data API 每個請求就是一個 transaction，所以單獨的 UPDATE，或單獨插入一筆事件，都無法滿足另一邊的條件，會在 commit 時被拒絕（23514）。覆核函式在同一次呼叫內寫入兩者，行為不變。檢查延後到 commit，所以函式內寫入的先後次序不受影響。
+
+### 結果及限制
+
+- `product_fact_review_approve`、`_reject`、`_correct` 不變，每個決定仍然只寫一筆事件；更正仍然是「取代事實＋原事實 superseded」。
+- 寫入工具及條款確認（只改 `source_authority`）都不改 `review_status`，也不寫覆核事件，所以不受影響。
+- **#31 的「只有備註、沒有取代事實」的 superseded 不再可行。**這個做法沒有覆核函式，也沒有對應的事件類型。如日後需要，應另加函式及事件類型。
+- **在 subtransaction 內作出的改變會被拒絕（fail closed）**，即 savepoint 或 PL/pgSQL exception block 內的改變，因為資料行帶的是 subtransaction id。覆核函式都沒有使用 subtransaction。
+- 仍然可以做到的：持有 service_role 的人用直接 SQL 連線，在一個 transaction 內自行寫入**相符**的事件及改變。這時狀態與審計一致，正是這次要保證的事。Data API 無法做到，因為它一次只執行一個操作。
+- 對一項較早已核准、而本 transaction 又寫過的事實（例如同時做了條款確認），在同一個直接 SQL transaction 內補一筆相同核准者的 `approve` 事件，不會被拒絕。這同樣不能經 Data API 做到。
+- 沒有改動任何表、資料行、權限或現有函式。兩個新的觸發器函式對 public、anon、authenticated 及 service_role 都撤銷了 EXECUTE。
+
+### 測試
+
+- `web/db/productFactReviewAudit.test.ts` 覆蓋：
+  - 直接 UPDATE 改為 approved／rejected／superseded 被拒絕；單獨插入取代事實或事件被拒絕；事件與改變不相符或重複被拒絕；subtransaction 被拒絕；
+  - 覆核函式各只寫一筆事件；更正的兩種情況；rollback 不留下改變或事件；條款確認不受影響；權限。
+- 原先以直接 UPDATE 測試 #31 guard 的測試，改用 `web/db/reviewPath.ts`，即「改變＋事件在同一 transaction」的受控路徑；檢查的轉換規則不變。
+
+### 不在 #46 範圍內（維持延後）
+
+推薦閘門合併衝突及 REFINES；指紋的數字格式（2 對 2.0）；本機覆核 API 的 CSRF 加固；catalog apply 會把 metadata 覆寫為 null；`product_fact_review_events` 沒有 TRUNCATE 觸發器；資料庫層面的條件值類型；冊子遺漏的 3 行急症病房；`product_catalog_set_updated_at` 的 PUBLIC EXECUTE。

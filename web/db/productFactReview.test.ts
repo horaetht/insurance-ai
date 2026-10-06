@@ -271,6 +271,7 @@ describe.each([true, false])("access with Supabase default grants = %s", (defaul
   it("the audit log is append-only even for the table owner", async () => {
     const { rows } = await db.query<{ tgname: string }>(
       "select tgname from pg_trigger where tgrelid = 'public.product_fact_review_events'::regclass and not tgisinternal");
-    expect(rows.map((r) => r.tgname)).toEqual(["product_fact_review_events_append_only"]);
+    // append-only, plus the #46 check that an event matches a review change made in the same transaction
+    expect(rows.map((r) => r.tgname).sort()).toEqual(["product_fact_review_events_append_only", "product_fact_review_events_match_fact"]);
   });
 });

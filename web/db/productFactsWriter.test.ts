@@ -7,6 +7,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asRole, createDatabase } from "./testDatabase.ts";
 import { type RecordsDocument, importCatalog, loadVocabulary, readJson, readSyntheticRecords } from "./productFactsLoader.ts";
+import { decide } from "./reviewPath.ts";
 
 type BatchEvidence = { document: { product_slug: string; source_url: string; sha256: string }; page_number: number;
   source_section: string | null; evidence_text: string; extraction_metadata: Record<string, unknown> };
@@ -90,7 +91,8 @@ describe("writer on the synthetic batch", () => {
   it("keeps a human decision: an approved fact stays approved after re-import", async () => {
     await rpc(db, "apply", synthetic.batch);
     const id = synthetic.batch.facts[0].id;
-    await db.query("update public.product_facts set review_status = 'approved', reviewed_by = $2, reviewed_at = now() where id = $1", [id, REVIEWER]);
+    await db.transaction((tx) => decide(tx, "update public.product_facts set review_status = 'approved', reviewed_by = $2, reviewed_at = now() where id = $1",
+      [id, REVIEWER], id, "approved", REVIEWER, null));
     const before = (await db.query("select review_status, reviewed_by, reviewed_at, updated_at from public.product_facts where id = $1", [id])).rows;
     const again = await plan(db, synthetic.batch);
     expect(again.facts.exists_by_review_status).toEqual({ approved: 1, needs_review: 27 });

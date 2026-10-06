@@ -8,6 +8,7 @@ import { FACT_TABLES, asRole, createDatabase } from "./testDatabase.ts";
 import {
   type FactRecord, asServiceRole, insertFact, loadRecords, readSyntheticRecords, readVocabulary,
 } from "./productFactsLoader.ts";
+import { decide, replacementEvent, supersede } from "./reviewPath.ts";
 
 
 const REVIEWER = "00000000-0000-4000-8000-000000000001";
@@ -57,12 +58,12 @@ async function evidenceOf(id: string) {
   );
 }
 
+// The status change and its audit event in one transaction, as the review functions do (#46).
 const review = (id: string, status: string, reviewer: string | null = REVIEWER, note: string | null = null) =>
-  service(
+  asServiceRole(db, (tx) => decide(tx,
     `update public.product_facts set review_status = $2, reviewed_by = $3, reviewed_at = case when $3::uuid is null then null else now() end,
        review_note = coalesce($4, review_note) where id = $1`,
-    [id, status, reviewer, note],
-  );
+    [id, status, reviewer, note], id, status, reviewer, note));
 
 const insert = (fact: FactRecord) => asServiceRole(db, (tx) => insertFact(tx, fact));
 
@@ -330,10 +331,8 @@ describe("review lifecycle", () => {
          select $1, product_document_id, page_number, evidence_text from public.product_fact_evidence where product_fact_id = $2`,
         [replacementId, original.id],
       );
-      await tx.query(
-        "update public.product_facts set review_status = 'superseded' where id = $1",
-        [original.id],
-      );
+      await replacementEvent(tx, replacementId, original.id, REVIEWER);
+      await supersede(tx, original.id, replacementId, REVIEWER);
     });
     expect((await row(original.id)).review_status).toBe("superseded");
     expect((await row(original.id)).reviewed_by).toBe(REVIEWER);
@@ -355,11 +354,11 @@ describe("review lifecycle", () => {
     ))).toBe("23503");
   });
 
-  it("a superseded fact needs a replacement or a review note", async () => {
+  it("a superseded fact needs a replacement: the note-only supersession has no review event (#46)", async () => {
     const fact = await fresh();
     expect(await sqlError(review(fact.id, "superseded"))).toBe("23514");
-    await review(fact.id, "superseded", REVIEWER, "duplicate of a fact from the policy provisions");
-    expect((await row(fact.id)).review_status).toBe("superseded");
+    expect(await sqlError(review(fact.id, "superseded", REVIEWER, "duplicate of a fact from the policy provisions"))).toBe("23514");
+    expect((await row(fact.id)).review_status).toBe("needs_review");
   });
 
   it("policy-provisions evidence upgrades source authority only together with the fact", async () => {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asRole, createDatabase } from "./testDatabase.ts";
+import { decide, replacementEvent, supersede } from "./reviewPath.ts";
 import {
   type FactRecord, asServiceRole, insertFact, loadRecords, readSyntheticRecords, readVocabulary, vocabularyPayload,
 } from "./productFactsLoader.ts";
@@ -162,12 +163,12 @@ describe("facts and evidence", () => {
   });
 
   describe("review and supersession regression", () => {
+    // The status change and its audit event in one transaction, as the review functions do (#46).
     const review = (id: string, status: string, reviewer: string | null = REVIEWER, note: string | null = null) =>
-      service(
+      asServiceRole(db, (tx) => decide(tx,
         `update public.product_facts set review_status = $2, reviewed_by = $3,
            reviewed_at = case when $3::uuid is null then null else now() end, review_note = $4 where id = $1`,
-        [id, status, reviewer, note],
-      );
+        [id, status, reviewer, note], id, status, reviewer, note));
     const replace = (oldId: string, value: object, versionId?: string) =>
       asServiceRole(db, async (tx) => {
         const id = randomUUID();
@@ -183,6 +184,7 @@ describe("facts and evidence", () => {
            select $1, product_document_id, page_number, evidence_text from public.product_fact_evidence where product_fact_id = $2`,
           [id, oldId],
         );
+        await replacementEvent(tx, id, oldId, REVIEWER);
         return id;
       });
 
@@ -205,7 +207,7 @@ describe("facts and evidence", () => {
       expect(await sqlError(service("update public.product_facts set value_jsonb = '{\"from_policy_monthiversary\": 2}' where id = $1", [fact.id]))).toBe("23514");
       const replacement = await replace(fact.id, { from_policy_monthiversary: 2 });
       // approved → superseded keeps the recorded approver: only the status changes
-      await service("update public.product_facts set review_status = 'superseded' where id = $1", [fact.id]);
+      await asServiceRole(db, (tx) => supersede(tx, fact.id, replacement, REVIEWER));
       const rows = await service<{ id: string; review_status: string; value_jsonb: object; supersedes_fact_id: string | null; reviewed_by: string }>(
         "select id, review_status, value_jsonb, supersedes_fact_id, reviewed_by from public.product_facts where id = any($1) order by created_at",
         [[fact.id, replacement]],

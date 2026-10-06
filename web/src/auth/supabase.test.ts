@@ -20,7 +20,7 @@ const sessionBody = (token: string, refresh: string, expiresIn = 3600) => ({
 
 function fakeServer() {
   const calls: Array<{ method: string; url: URL; authorization: string | null; body: string | null }> = [];
-  const state = { refreshOk: true, nextToken: accessToken("refreshed") };
+  const state = { refreshOk: true, nextToken: accessToken("refreshed"), logoutStatus: 204 };
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), "http://app.local");
     const headers = new Headers(init?.headers);
@@ -37,7 +37,9 @@ function fakeServer() {
         ? Response.json(sessionBody(state.nextToken, "refresh-2"))
         : Response.json({ code: 400, error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" }, { status: 400 });
     }
-    if (url.pathname === "/auth/v1/logout") return new Response(null, { status: 204 });
+    if (url.pathname === "/auth/v1/logout") {
+      return state.logoutStatus === 204 ? new Response(null, { status: 204 }) : Response.json({ msg: "upstream error" }, { status: state.logoutStatus });
+    }
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
   return { fetchImpl, calls, state };
@@ -123,6 +125,26 @@ describe("supabase-js with sessionStorage", () => {
     expect(logout.url.searchParams.get("scope")).toBe("local");
     expect(session.keys()).toEqual(["unrelated-app-state"]);
     expect(controller.getState()).toEqual({ status: "anonymous", notice: "signed_out" });
+  });
+
+  it("still signs out locally and clears every auth key when the sign-out request fails", async () => {
+    for (const status of [500, 503]) {
+      const session = new MemoryStorage();
+      session.setItem("unrelated-app-state", "keep");
+      const server = fakeServer();
+      server.state.logoutStatus = status;
+      const { controller } = app(session, server);
+      await controller.signIn("agent-test@example.com", "correct-password");
+      expect(session.keys()).toContain(AUTH_STORAGE_KEY);
+      await controller.signOut();
+      expect(server.calls.some((c) => c.url.pathname === "/auth/v1/logout")).toBe(true);
+      expect(session.keys()).toEqual(["unrelated-app-state"]);
+      expect(controller.getState()).toEqual({ status: "anonymous", notice: "signed_out" });
+      // A reload in this tab finds nothing to restore.
+      const reloaded = app(session, fakeServer()).controller;
+      await reloaded.start();
+      expect(reloaded.getState()).toEqual({ status: "anonymous" });
+    }
   });
 
   it("wrong credentials give the generic error; the API's message is not passed on", async () => {

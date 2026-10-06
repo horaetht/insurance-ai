@@ -65,6 +65,12 @@ export function createAuthStorage(getSessionStorage: () => Storage | undefined):
   };
 }
 
+/**
+ * True for the auth session key and the keys the Supabase client derives from it: `<key>-user`, `<key>-code-verifier`,
+ * `<key>-flow-<id>-code-verifier`, `<key>-flows-code-verifier`. A look-alike such as `<key>ority` is not one.
+ */
+export const isAuthKey = (key: string): boolean => key === AUTH_STORAGE_KEY || key.startsWith(`${AUTH_STORAGE_KEY}-`);
+
 /** Removes every auth key (session, user, PKCE verifiers) from sessionStorage, leaving other app data alone. */
 export function clearAuthKeys(getSessionStorage: () => Storage | undefined, storage: AuthStorage): void {
   for (const suffix of ["", "-user", "-code-verifier"]) storage.removeItem(`${AUTH_STORAGE_KEY}${suffix}`);
@@ -74,7 +80,7 @@ export function clearAuthKeys(getSessionStorage: () => Storage | undefined, stor
     const keys: string[] = [];
     for (let i = 0; i < session.length; i += 1) {
       const key = session.key(i);
-      if (key?.startsWith(AUTH_STORAGE_KEY)) keys.push(key);
+      if (key !== null && isAuthKey(key)) keys.push(key);
     }
     for (const key of keys) session.removeItem(key);
   } catch {

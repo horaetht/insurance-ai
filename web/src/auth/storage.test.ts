@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTH_STORAGE_KEY, clearAuthKeys, createAuthStorage } from "./storage";
+import { AUTH_STORAGE_KEY, clearAuthKeys, createAuthStorage, isAuthKey } from "./storage";
 import { MemoryStorage } from "./testStorage";
 
 describe("auth session storage", () => {
@@ -37,5 +37,22 @@ describe("auth session storage", () => {
     }
     clearAuthKeys(() => session, storage);
     expect(session.keys()).toEqual(["unrelated-app-state"]);
+  });
+});
+
+describe("auth key boundary", () => {
+  it("clears the session key and the Supabase-derived keys only, not look-alike keys", () => {
+    const session = new MemoryStorage();
+    const { storage } = createAuthStorage(() => session);
+    const auth = [
+      AUTH_STORAGE_KEY, `${AUTH_STORAGE_KEY}-user`, `${AUTH_STORAGE_KEY}-code-verifier`,
+      `${AUTH_STORAGE_KEY}-flow-abc-code-verifier`, `${AUTH_STORAGE_KEY}-flows-code-verifier`,
+    ];
+    const unrelated = [`${AUTH_STORAGE_KEY}ority`, `${AUTH_STORAGE_KEY}_backup`, "insurance-ai-agent", "x-insurance-ai-agent-auth"];
+    for (const key of [...auth, ...unrelated]) session.setItem(key, "x");
+    clearAuthKeys(() => session, storage);
+    expect(session.keys().sort()).toEqual([...unrelated].sort());
+    for (const key of auth) expect(isAuthKey(key), key).toBe(true);
+    for (const key of unrelated) expect(isAuthKey(key), key).toBe(false);
   });
 });

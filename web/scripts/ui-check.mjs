@@ -33,13 +33,14 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers
 // Stubs Supabase Auth (sign-in, sign-out) and GET /api/me for one page. /api/me answers 401 to anything but the
 // synthetic Bearer token. Replace stub.me / stub.token to change the answers; calls are recorded.
 async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token = () => ({ status: 200, json: SESSION }) } = {}) {
-  const stub = { me, token, meCalls: [], tokenCalls: 0, logoutScopes: [] };
+  const stub = { me, token, meCalls: [], tokenCalls: 0, grants: [], logoutScopes: [] };
   await page.route(`${AUTH_ORIGIN}/**`, async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
     const path = new URL(request.url()).pathname;
     if (path === "/auth/v1/token") {
       stub.tokenCalls += 1;
+      stub.grants.push(new URL(request.url()).searchParams.get("grant_type"));
       const reply = await stub.token();
       return route.fulfill({ status: reply.status, json: reply.json, headers: CORS });
     }
@@ -94,7 +95,7 @@ async function eventually(predicate, timeout = 2000) {
 
 // Opens the app signed in as the synthetic agent (a session seeded once into this tab's sessionStorage, as after a
 // login), or signed out with { signedIn: false }. page.auth is the stubAuth control.
-async function open(browser, viewport, caseId, base = url, { signedIn = true, auth = {}, waitUntil = "networkidle" } = {}) {
+async function open(browser, viewport, caseId, base = url, { signedIn = true, session = SESSION, auth = {}, waitUntil = "networkidle" } = {}) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
@@ -112,7 +113,7 @@ async function open(browser, viewport, caseId, base = url, { signedIn = true, au
       if (sessionStorage.getItem("ui-check-seeded")) return; // once per tab: a reload or a logout must not re-seed
       sessionStorage.setItem("ui-check-seeded", "1");
       sessionStorage.setItem(key, value);
-    }, [AUTH_KEY, JSON.stringify(SESSION)]);
+    }, [AUTH_KEY, JSON.stringify(session)]);
   }
   await page.goto(base, { waitUntil });
   if (signedIn && waitUntil === "networkidle") await page.locator(".topbar").waitFor({ timeout: 5000 });
@@ -676,8 +677,23 @@ async function authFlows(browser) {
     check(!(await appShown(page)), "logout: app still shown");
     check(page.auth.logoutScopes.includes("local"), `logout: not this session only: ${page.auth.logoutScopes}`);
     check((await authKeys(page)).length === 0, "logout: auth keys left in sessionStorage");
+    check((await page.evaluate(() => Object.keys(localStorage))).length === 0, "logout: localStorage not empty");
     await page.reload({ waitUntil: "networkidle" });
     check(await page.locator(".auth-card").isVisible(), "logout: reload restored a signed-out session");
+    await page.close();
+  }
+
+  // An expired session is refreshed by supabase-js (refresh_token grant); the new session stays in sessionStorage,
+  // localStorage stays empty, and the app opens after /api/me.
+  {
+    const expired = { ...SESSION, access_token: "expired.access.token", expires_at: 1_000_000_000, refresh_token: "ui-check-old-refresh" };
+    const page = await open(browser, "ipad-portrait", null, url, { session: expired, waitUntil: "load" });
+    check(await eventually(() => appShown(page), 4000), "refresh: app not shown after refreshing an expired session");
+    check(page.auth.grants.includes("refresh_token"), `refresh: no refresh_token grant (${page.auth.grants})`);
+    check(page.auth.meCalls.at(-1) === `Bearer ${ACCESS_TOKEN}`, "refresh: /api/me not called with the refreshed token");
+    const stored = await page.evaluate((key) => ({ token: JSON.parse(sessionStorage.getItem(key) ?? "{}").access_token, local: Object.keys(localStorage) }), AUTH_KEY);
+    check(stored.token === ACCESS_TOKEN, "refresh: refreshed session not kept in sessionStorage");
+    check(stored.local.length === 0, `refresh: localStorage holds ${stored.local.join(", ")}`);
     await page.close();
   }
 

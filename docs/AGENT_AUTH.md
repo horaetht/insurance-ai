@@ -150,7 +150,8 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 `web/src/auth/`。只在本機實作及測試，尚未在 Preview 或真實 Supabase 驗證。
 
 - **Client**：`@supabase/supabase-js`，只用 `VITE_SUPABASE_URL`（必須是 `https://<20 字元 ref>.supabase.co`）及 `VITE_SUPABASE_PUBLISHABLE_KEY`（`sb_publishable_…` 或 legacy anon JWT）。`sb_secret_…`、service-role JWT 或無法辨認的 key 一律拒絕，app 停在「此環境未設定登入」。沒有設定時同樣如此，不會發出任何 request。
-- **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留，關閉分頁或瀏覽器 session 即消失）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 前綴 `insurance-ai-agent-auth`。Token 自動 refresh。
+- **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留，關閉分頁或瀏覽器 session 即消失）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 是 `insurance-ai-agent-auth`，加上 supabase-js 由它衍生的 `insurance-ai-agent-auth-…` key。Token 自動 refresh。
+- **sessionStorage 不是 XSS 防護**：它的目的只是避免關閉分頁後仍保持登入（共用 iPad）。如果 app 發生 XSS，同源的 JavaScript 仍然可以讀取 sessionStorage 內的 session 及 token；防止 XSS 靠的是 React 的轉義（app 沒有使用 `dangerouslySetInnerHTML` 或動態 script）及不把不受信任的內容當 HTML。
 - **登入**：email + password（`signInWithPassword`），沒有 sign-up、重設密碼、magic link、OAuth。錯誤只分兩種通用訊息：「登入失敗，請檢查電郵地址及密碼。」或「服務暫時無法使用，請稍後再試。」，不透露 email 是否存在，不顯示 Supabase 的錯誤；失敗後清空密碼欄。
 - **身份**：登入成功後以 `Authorization: Bearer <access token>` 呼叫 `GET /api/me`，UI 的 `user_id`、`display_name`、`role`、`status` 只來自它的回應（並檢查格式）。`user_metadata`、`app_metadata`、JWT role claim 及 email 都不用作授權。Token refresh 後不另外呼叫 `/api/me`（伺服器每個 request 都查 `agent_profiles`）；只在載入、登入及重試時呼叫。
 - **AuthGate**：四種狀態。loading 只顯示「正在確認登入狀態…」；anonymous 只顯示登入頁；blocked 顯示原因；authenticated 才 render app。`/api/me` 確認之前，app 的任何部分都不在 DOM 內。
@@ -165,11 +166,12 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
   | 403 `forbidden` 或其他 403 | 登出，顯示「帳戶目前無法使用」 |
   | 503 `auth_not_configured`／`auth_unavailable`、網絡錯誤 | **保留 session**，顯示「服務暫時無法使用」及「重試」、「登出」 |
 
-- **受保護 API**：`authorizedFetch(path, init)` 是唯一加上 token 的地方：只接受本 app 的 `/api/` 路徑，從 Supabase session 即時取得 token，放在 `Authorization` header（不放 URL、body 或 log，也不另存於 React state）。沒有 session 時不發出 request。回應 401／403 時同樣更新上表的狀態；503 只交給呼叫者顯示暫時錯誤。`/api/needs-analysis` 經它發出；成功（200）的行為不變。
-- **登出**：`signOut({ scope: "local" })`（伺服器只撤銷這個 session，不影響同一用戶其他裝置），再清除 sessionStorage 內所有 `insurance-ai-agent-auth*` key（其他資料不動），回到登入頁。登出請求失敗（例如離線）時仍會清除本機資料。
+- **受保護 API**：`authorizedFetch(path, init)` 是唯一加上 token 的地方：路徑必須以 `/` 開頭，以本 app 的 origin 解析並正規化後仍在同一 origin 的 `/api/` 之下（`//host`、`/\host`、`/api/../x`、編碼的 `..`、絕對 URL、`javascript:`、`data:` 一律拒絕）；token 從 Supabase session 即時取得，放在 `Authorization` header，**覆寫**呼叫者自帶的 Authorization（不放 URL、body 或 log，也不另存於 React state）。沒有 session 時不發出 request。回應 401／403 時同樣更新上表的狀態，但只限請求發出後沒有登出或重新登入；舊 session 的回應不會影響新 session。503 只交給呼叫者顯示暫時錯誤。`/api/needs-analysis` 經它發出；成功（200）的行為不變。
+- **登出**：按下「登出」後 app **立即**消失（先轉為 loading），再執行 `signOut({ scope: "local" })`（伺服器只撤銷這個 session，不影響同一用戶其他裝置）。supabase-js 的登出請求沒有 timeout，所以最多等 3 秒；之後不論成功、失敗或逾時，都清除 sessionStorage 內的 auth key（`insurance-ai-agent-auth` 及 `insurance-ai-agent-auth-…`；`insurance-ai-agent-authority` 之類的其他 key 不動），回到登入頁。401／403 的清理同樣先離開 app，再在背景登出。一個卡住的登出請求會令下一次登入稍等，直至它完成或失敗（supabase-js 內部依次處理）。
+- **多分頁**：supabase-js 會以 BroadcastChannel 把其他分頁的 `SIGNED_OUT` 傳到這個分頁，但不會清除這個分頁自己的 sessionStorage。所以收到 `SIGNED_OUT` 時，先檢查這個分頁是否真的已沒有 session，才回到登入頁；避免顯示「已登出」而重新整理後又恢復登入。
 - **`#/review`**：不在 AuthGate 之內，保持現有行為（API 只限本機 loopback、不部署）；role gate 屬之後的 issue。
 - **Bundle**：supabase-js 在獨立的 `supabase` chunk。`npm run build` 之後執行 `scripts/bundle-check.mjs`：bundle 內出現伺服器變數名稱、伺服器模組標記、`sb_secret_` key 值、非 anon 的 JWT，或建置環境內任何 secret 的值，build 即失敗。
-- **已知行為**：supabase-js 載入時會以一個隨機 key 測試 localStorage（寫入後立即刪除），並讀取它自己的 debug 設定 key；session 及 token **從不**寫入 localStorage（ui:check 確認登入後 localStorage 是空的）。
+- **已知行為**：supabase-js 載入時會以一個隨機 key 測試 localStorage（寫入後立即刪除），並讀取它自己的 debug 設定 key；session 及 token **從不**寫入 localStorage（ui:check 在登入、token refresh 及登出後都確認 localStorage 是空的）。
 
 **測試**（不連網）：`src/auth/*.test.ts` 以假的 Supabase client 及 `/api` 測試狀態轉換、錯誤處理、登出、token refresh、`authorizedFetch`；`supabase.test.ts` 以**真實的 supabase-js** 配合假的 Auth API 證明 session 只存在 sessionStorage、重新整理可還原、過期會 refresh、登出只撤銷本 session，而且 localStorage 從未被讀寫（Node 環境）。`ui:check`（Chromium）以合成 session 及 stub 測試登入頁、錯誤、loading、blocked、重試、登出、重新整理、Bearer header，以及 token 不出現在 DOM、URL、console。
 

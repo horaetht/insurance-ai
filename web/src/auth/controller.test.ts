@@ -1,10 +1,13 @@
 // AuthController (#54) against a fake Supabase Auth client and a fake /api. No network, no DOM.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AuthController, classifyLoginError, parseAgent, type AuthBackend, type AuthState } from "./controller";
+import { AuthController, classifyLoginError, parseAgent, protectedApiPath, type AuthBackend, type AuthState } from "./controller";
 
 const TOKEN = "header.payload-TOKEN-SECRET-VALUE.signature";
 const NEW_TOKEN = "header.payload-REFRESHED-TOKEN.signature";
 const AGENT = { user_id: "00000000-0000-4000-8000-0000000000c1", display_name: "Synthetic Agent", role: "agent", status: "active" };
+const ORIGIN = "https://app.example";
+// The page origin is injected (Node has no window); a short sign-out timeout keeps the tests fast.
+const OPTIONS = { origin: ORIGIN, signOutTimeoutMs: 50 };
 
 type Listener = (event: string, session: { access_token: string } | null) => void;
 
@@ -73,7 +76,7 @@ afterEach(() => {
 describe("start", () => {
   it("without configuration: blocked, and nothing can be sent", async () => {
     const api = fakeApi(() => json(AGENT));
-    const controller = new AuthController(null, api.fetchImpl, () => {});
+    const controller = new AuthController(null, api.fetchImpl, () => {}, OPTIONS);
     await controller.start();
     expect(controller.getState()).toEqual({ status: "blocked", reason: "not_configured" });
     expect(await controller.signIn("a@example.com", "x")).toBe("not_configured");
@@ -83,7 +86,7 @@ describe("start", () => {
 
   it("with no stored session: the login page, and no /api/me call", async () => {
     const api = fakeApi(() => json(AGENT));
-    const controller = new AuthController(fakeBackend().backend, api.fetchImpl, () => {});
+    const controller = new AuthController(fakeBackend().backend, api.fetchImpl, () => {}, OPTIONS);
     expect(controller.getState()).toEqual({ status: "loading" });
     await controller.start();
     expect(controller.getState()).toEqual({ status: "anonymous" });
@@ -93,7 +96,7 @@ describe("start", () => {
   it("with a stored session (a reload in the same tab): /api/me with the Bearer token, then the app", async () => {
     let release!: () => void;
     const api = fakeApi(() => new Promise<Response>((resolve) => { release = () => resolve(json(AGENT)); }));
-    const controller = new AuthController(fakeBackend(TOKEN).backend, api.fetchImpl, () => {});
+    const controller = new AuthController(fakeBackend(TOKEN).backend, api.fetchImpl, () => {}, OPTIONS);
     const started = controller.start();
     await vi.waitFor(() => expect(api.requests).toHaveLength(1));
     expect(controller.getState()).toEqual({ status: "loading" }); // nothing of the app before /api/me answers
@@ -111,7 +114,7 @@ describe("sign-in", () => {
   it("valid credentials: /api/me, then the agent the server returned", async () => {
     const { backend } = fakeBackend();
     const api = fakeApi(() => json(AGENT));
-    const controller = new AuthController(backend, api.fetchImpl, () => {});
+    const controller = new AuthController(backend, api.fetchImpl, () => {}, OPTIONS);
     await controller.start();
     const seen = states(controller);
     expect(await controller.signIn(" agent@example.com ", "correct-password")).toBeNull();
@@ -122,7 +125,7 @@ describe("sign-in", () => {
 
   it("bad credentials: one generic error, no /api/me call, still on the login page", async () => {
     const api = fakeApi(() => json(AGENT));
-    const controller = new AuthController(fakeBackend().backend, api.fetchImpl, () => {});
+    const controller = new AuthController(fakeBackend().backend, api.fetchImpl, () => {}, OPTIONS);
     await controller.start();
     expect(await controller.signIn("agent@example.com", "wrong")).toBe("invalid");
     expect(await controller.signIn("", "x")).toBe("empty");
@@ -150,7 +153,7 @@ describe("sign-in", () => {
   ])("a 403 %s from /api/me signs out (this session only) and blocks as %s", async (code, reason) => {
     const { backend } = fakeBackend();
     const clear = vi.fn();
-    const controller = new AuthController(backend, fakeApi(() => json({ error: code }, 403)).fetchImpl, clear);
+    const controller = new AuthController(backend, fakeApi(() => json({ error: code }, 403)).fetchImpl, clear, OPTIONS);
     await controller.start();
     await controller.signIn("agent@example.com", "correct-password");
     expect(controller.getState()).toEqual({ status: "blocked", reason });
@@ -162,7 +165,7 @@ describe("sign-in", () => {
 
   it("a 401 from /api/me signs out and returns to login", async () => {
     const { backend } = fakeBackend();
-    const controller = new AuthController(backend, fakeApi(() => json({ error: "unauthenticated" }, 401)).fetchImpl, () => {});
+    const controller = new AuthController(backend, fakeApi(() => json({ error: "unauthenticated" }, 401)).fetchImpl, () => {}, OPTIONS);
     await controller.start();
     await controller.signIn("agent@example.com", "correct-password");
     expect(controller.getState()).toEqual({ status: "anonymous", notice: "session_expired" });
@@ -174,7 +177,7 @@ describe("sign-in", () => {
       const { backend } = fakeBackend();
       const clear = vi.fn();
       let answer: () => Response | Promise<Response> = reply;
-      const controller = new AuthController(backend, fakeApi(() => answer()).fetchImpl, clear);
+      const controller = new AuthController(backend, fakeApi(() => answer()).fetchImpl, clear, OPTIONS);
       await controller.start();
       await controller.signIn("agent@example.com", "correct-password");
       expect(controller.getState()).toEqual({ status: "blocked", reason: "unavailable" });
@@ -196,7 +199,7 @@ describe("identity comes only from /api/me", () => {
     ]) {
       expect(parseAgent(body), JSON.stringify(body)).toBeNull();
     }
-    const controller = new AuthController(fakeBackend(TOKEN).backend, fakeApi(() => json({ ...AGENT, role: "superuser" })).fetchImpl, () => {});
+    const controller = new AuthController(fakeBackend(TOKEN).backend, fakeApi(() => json({ ...AGENT, role: "superuser" })).fetchImpl, () => {}, OPTIONS);
     await controller.start();
     expect(controller.getState()).toEqual({ status: "blocked", reason: "unavailable" });
   });
@@ -207,7 +210,7 @@ describe("identity comes only from /api/me", () => {
       data: { session: { access_token: TOKEN, user: { user_metadata: { role: "admin" }, app_metadata: { role: "admin" } } } as never },
       error: null,
     });
-    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, () => {});
+    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, () => {}, OPTIONS);
     await controller.start();
     expect(controller.getState()).toMatchObject({ status: "authenticated", agent: { role: "agent" } });
   });
@@ -217,21 +220,22 @@ describe("sign-out and session changes", () => {
   it("signOut ends this session only, clears the stored keys and shows the login page", async () => {
     const { backend } = fakeBackend(TOKEN);
     const clear = vi.fn();
-    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, clear);
+    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, clear, OPTIONS);
     await controller.start();
     const seen = states(controller);
     await controller.signOut();
     expect(backend.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(clear).toHaveBeenCalledTimes(1);
     expect(controller.getState()).toEqual({ status: "anonymous", notice: "signed_out" });
-    expect(seen).toEqual(["anonymous"]); // no flash of another state from the client's own SIGNED_OUT event
+    // The app goes at once (loading), then the login page; no flash from the client's own SIGNED_OUT event.
+    expect(seen).toEqual(["loading", "anonymous"]);
   });
 
   it("still clears the stored keys when the sign-out request fails (offline)", async () => {
     const { backend } = fakeBackend(TOKEN);
     backend.signOut.mockRejectedValueOnce(new TypeError("offline"));
     const clear = vi.fn();
-    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, clear);
+    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, clear, OPTIONS);
     await controller.start();
     await controller.signOut();
     expect(clear).toHaveBeenCalledTimes(1);
@@ -240,17 +244,27 @@ describe("sign-out and session changes", () => {
 
   it("an expired session (refresh failed, SIGNED_OUT from the client) returns to login", async () => {
     const fake = fakeBackend(TOKEN);
-    const controller = new AuthController(fake.backend, fakeApi(() => json(AGENT)).fetchImpl, () => {});
+    const controller = new AuthController(fake.backend, fakeApi(() => json(AGENT)).fetchImpl, () => {}, OPTIONS);
     await controller.start();
     fake.setToken(null);
     fake.emit("SIGNED_OUT");
-    expect(controller.getState()).toEqual({ status: "anonymous", notice: "session_expired" });
+    await vi.waitFor(() => expect(controller.getState()).toEqual({ status: "anonymous", notice: "session_expired" }));
+  });
+
+  it("a SIGNED_OUT broadcast from another tab is ignored while this tab still has its own session", async () => {
+    const fake = fakeBackend(TOKEN);
+    const controller = new AuthController(fake.backend, fakeApi(() => json(AGENT)).fetchImpl, () => {}, OPTIONS);
+    await controller.start();
+    fake.emit("SIGNED_OUT"); // supabase-js BroadcastChannel: the other tab signed out; this tab's storage is intact
+    await new Promise((r) => setTimeout(r, 10));
+    expect(controller.getState()).toEqual({ status: "authenticated", agent: AGENT }); // no "signed out" UI that a reload would undo
+    expect(fake.backend.getSession).toHaveBeenCalledTimes(2); // checked this tab's own session
   });
 
   it("a refreshed token needs no /api/me call and is used by the next request", async () => {
     const fake = fakeBackend(TOKEN);
     const api = fakeApi(() => json(AGENT));
-    const controller = new AuthController(fake.backend, api.fetchImpl, () => {});
+    const controller = new AuthController(fake.backend, api.fetchImpl, () => {}, OPTIONS);
     await controller.start();
     fake.setToken(NEW_TOKEN);
     fake.emit("TOKEN_REFRESHED");
@@ -265,7 +279,7 @@ describe("authorizedFetch", () => {
   const signedIn = async (other: () => Response) => {
     const fake = fakeBackend(TOKEN);
     const api = fakeApi(() => json(AGENT), other);
-    const controller = new AuthController(fake.backend, api.fetchImpl, () => {});
+    const controller = new AuthController(fake.backend, api.fetchImpl, () => {}, OPTIONS);
     await controller.start();
     return { ...fake, ...api, controller };
   };
@@ -311,5 +325,102 @@ describe("authorizedFetch", () => {
     expect(await response?.json()).toEqual({ status: "error", error: "auth_unavailable" }); // body still readable
     expect(outage.controller.getState().status).toBe("authenticated");
     expect(outage.backend.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("hardening (#54 review)", () => {
+  const never = () => new Promise<never>(() => {});
+
+  it("A. logout hides the app at once; a sign-out request that never answers is cut off and storage is still cleared", async () => {
+    const { backend } = fakeBackend(TOKEN);
+    backend.signOut.mockImplementation(never);
+    const clear = vi.fn();
+    const controller = new AuthController(backend, fakeApi(() => json(AGENT)).fetchImpl, clear, OPTIONS);
+    await controller.start();
+    const done = controller.signOut();
+    expect(controller.getState()).toEqual({ status: "loading" }); // synchronously: the app is unmounted before any network
+    expect(clear).not.toHaveBeenCalled();
+    await done; // resolves after the 50 ms timeout, not never
+    expect(backend.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toEqual({ status: "anonymous", notice: "signed_out" });
+  });
+
+  it("B. a 401 / 403 refusal leaves the app at once, even when the sign-out request hangs", async () => {
+    for (const [status, body, expected] of [
+      [401, { status: "error", error: "unauthenticated" }, { status: "anonymous", notice: "session_expired" }],
+      [403, { status: "error", error: "account_disabled" }, { status: "blocked", reason: "account_disabled" }],
+    ] as const) {
+      const fake = fakeBackend(TOKEN);
+      fake.backend.signOut.mockImplementation(never);
+      const clear = vi.fn();
+      const controller = new AuthController(fake.backend, fakeApi(() => json(AGENT), () => json(body, status)).fetchImpl, clear, OPTIONS);
+      await controller.start();
+      const pending = controller.authorizedFetch("/api/needs-analysis", { method: "POST" });
+      await vi.waitFor(() => expect(controller.getState()).toEqual(expected)); // before the 50 ms sign-out timeout
+      expect(clear).not.toHaveBeenCalled();
+      expect((await pending)?.status).toBe(status);
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(controller.getState()).toEqual(expected);
+    }
+    // The same at start-up: /api/me 401 with a hanging sign-out shows the login page at once.
+    const fake = fakeBackend(TOKEN);
+    fake.backend.signOut.mockImplementation(never);
+    const controller = new AuthController(fake.backend, fakeApi(() => json({ error: "unauthenticated" }, 401)).fetchImpl, () => {}, OPTIONS);
+    void controller.start();
+    await vi.waitFor(() => expect(controller.getState()).toEqual({ status: "anonymous", notice: "session_expired" }), { timeout: 40, interval: 2 });
+  });
+
+  it("C. a caller-supplied Authorization header is replaced by the current session's token", async () => {
+    const fake = fakeBackend(TOKEN);
+    const api = fakeApi(() => json(AGENT));
+    const controller = new AuthController(fake.backend, api.fetchImpl, () => {}, OPTIONS);
+    await controller.start();
+    await controller.authorizedFetch("/api/needs-analysis", { headers: { Authorization: "Bearer attacker-chosen", "x-other": "kept" } });
+    await controller.authorizedFetch("/api/needs-analysis", { headers: new Headers([["authorization", "Basic xyz"]]) });
+    expect(api.requests.slice(1).map((r) => r.headers.get("authorization"))).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+    expect(api.requests[1].headers.get("x-other")).toBe("kept");
+  });
+
+  it("D. a refusal for a request sent under session A does not end session B", async () => {
+    const fake = fakeBackend(TOKEN);
+    let answerA!: (r: Response) => void;
+    let calls = 0;
+    const api = fakeApi(() => json(AGENT), () => {
+      calls += 1;
+      return calls === 1 ? (new Promise<Response>((resolve) => { answerA = resolve; }) as unknown as Response) : json({ status: "ok" });
+    });
+    const controller = new AuthController(fake.backend, api.fetchImpl, () => {}, OPTIONS);
+    await controller.start();
+    const requestA = controller.authorizedFetch("/api/needs-analysis", { method: "POST" });
+    await vi.waitFor(() => expect(answerA).toBeTypeOf("function"));
+    await controller.signOut(); // A signs out ...
+    expect(await controller.signIn("b@example.com", "correct-password")).toBeNull(); // ... B signs in
+    expect(controller.getState().status).toBe("authenticated");
+    const signOutsBefore = fake.backend.signOut.mock.calls.length;
+    answerA(json({ status: "error", error: "account_disabled" }, 403)); // A's old request is refused late
+    expect((await requestA)?.status).toBe(403); // the caller still gets the response
+    expect(controller.getState().status).toBe("authenticated"); // B is untouched
+    expect(fake.backend.signOut.mock.calls.length).toBe(signOutsBefore);
+  });
+
+  it("E. only normalized same-origin /api/ paths may carry the token", async () => {
+    expect(protectedApiPath("/api/needs-analysis", ORIGIN)).toBe("/api/needs-analysis");
+    expect(protectedApiPath("/api/me?x=1", ORIGIN)).toBe("/api/me?x=1");
+    expect(protectedApiPath("/api/a/../me", ORIGIN)).toBe("/api/me"); // still under /api/ after normalization
+    for (const path of [
+      "/api/../x", "/api/%2e%2e/x", "/api/%2E%2E/%2E%2E/x", String.raw`/api\..\x`, "//evil.example/api/x", String.raw`/\evil.example/api/x`,
+      "https://evil.example/api/x", `${ORIGIN}/api/me`, "javascript:alert(1)", "data:text/plain,x", "api/me", "/other", "",
+    ]) {
+      expect(protectedApiPath(path, ORIGIN), path).toBeNull();
+    }
+    expect(protectedApiPath("/api/me", null)).toBeNull(); // no known origin: nothing is sent
+    const fake = fakeBackend(TOKEN);
+    const api = fakeApi(() => json(AGENT));
+    const controller = new AuthController(fake.backend, api.fetchImpl, () => {}, OPTIONS);
+    await controller.start();
+    await expect(controller.authorizedFetch("/api/../x")).rejects.toThrow();
+    await controller.authorizedFetch("/api/a/../needs-analysis");
+    expect(api.requests.map((r) => r.path)).toEqual(["/api/me", "/api/needs-analysis"]);
   });
 });

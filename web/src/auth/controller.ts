@@ -40,6 +40,14 @@ export interface AuthBackend {
 }
 
 const BLOCKING_CODES: ReadonlySet<string> = new Set(["no_profile", "account_disabled", "forbidden"]);
+/** supabase-js gives its /logout request no timeout; local cleanup never waits longer than this. */
+export const SIGN_OUT_TIMEOUT_MS = 3_000;
+
+export interface AuthControllerOptions {
+  /** This app's origin: the only place a Bearer token may go. Default: the page's own origin. */
+  origin?: string | null;
+  signOutTimeoutMs?: number;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The /api/me body as an Agent, or null if it is not exactly what the server promises. */
@@ -80,11 +88,20 @@ export class AuthController {
   private readonly backend: AuthBackend | null;
   private readonly fetchImpl: typeof fetch;
   private readonly clearStorage: () => void;
+  private readonly origin: string | null;
+  private readonly signOutTimeoutMs: number;
 
-  constructor(backend: AuthBackend | null, fetchImpl: typeof fetch, clearStorage: () => void) {
+  constructor(
+    backend: AuthBackend | null,
+    fetchImpl: typeof fetch,
+    clearStorage: () => void,
+    { origin = globalThis.location?.origin ?? null, signOutTimeoutMs = SIGN_OUT_TIMEOUT_MS }: AuthControllerOptions = {},
+  ) {
     this.backend = backend;
     this.fetchImpl = fetchImpl;
     this.clearStorage = clearStorage;
+    this.origin = origin;
+    this.signOutTimeoutMs = signOutTimeoutMs;
   }
 
   getState = (): AuthState => this.state;
@@ -105,15 +122,24 @@ export class AuthController {
     this.started = true;
     if (!this.backend) return this.set({ status: "blocked", reason: "not_configured" });
     this.backend.onAuthStateChange((event) => {
-      // Signed out here, by another call, or because a token refresh failed: back to the login page. A refreshed
-      // token needs no /api/me call: every protected request is checked by the server anyway.
-      if (event === "SIGNED_OUT" && !this.endingSession && this.state.status !== "blocked" && this.state.status !== "anonymous") {
-        this.generation += 1;
-        this.set({ status: "anonymous", notice: "session_expired" });
-      }
+      // A refreshed token needs no /api/me call: every protected request is checked by the server anyway.
+      if (event !== "SIGNED_OUT" || this.endingSession) return;
+      if (this.state.status === "blocked" || this.state.status === "anonymous") return;
+      // SIGNED_OUT also arrives from other tabs (supabase-js BroadcastChannel), whose sign-out does not touch this
+      // tab's sessionStorage. Believe it only if this tab's own session is gone too (a failed refresh, or a sign-out
+      // here). Checked after the callback returns: supabase-js holds its lock while it runs callbacks.
+      const generation = this.generation;
+      setTimeout(() => void this.signedOutElsewhere(generation), 0);
     });
     await this.resume();
   };
+
+  private async signedOutElsewhere(generation: number) {
+    const token = await this.accessToken();
+    if (token || generation !== this.generation) return; // this tab still has its own session, or something newer won
+    this.generation += 1;
+    this.set({ status: "anonymous", notice: "session_expired" });
+  }
 
   private async resume() {
     const generation = ++this.generation;
@@ -162,14 +188,15 @@ export class AuthController {
    * network) keeps the session and shows a temporary error.
    */
   private async refuse(response: Response): Promise<void> {
+    // The new state is set first, so the app is gone before the (possibly slow) sign-out request runs.
     if (response.status === 401) {
-      await this.endSession();
-      return this.set({ status: "anonymous", notice: "session_expired" });
+      this.set({ status: "anonymous", notice: "session_expired" });
+      return this.endSession();
     }
-    const code = response.status === 403 ? await errorCode(response) : null;
     if (response.status === 403) {
-      await this.endSession();
-      return this.set({ status: "blocked", reason: code && BLOCKING_CODES.has(code) ? (code as BlockReason) : "forbidden" });
+      const code = await errorCode(response);
+      this.set({ status: "blocked", reason: code && BLOCKING_CODES.has(code) ? (code as BlockReason) : "forbidden" });
+      return this.endSession();
     }
     this.set({ status: "blocked", reason: "unavailable" });
   }
@@ -196,9 +223,10 @@ export class AuthController {
 
   /** Sign out of this browser session (the server revokes this session only), clear the stored keys, show login. */
   signOut = async (): Promise<void> => {
-    this.generation += 1;
+    const generation = ++this.generation;
+    this.set({ status: "loading" }); // the app unmounts now, not when the network answers
     await this.endSession();
-    this.set({ status: "anonymous", notice: "signed_out" });
+    if (generation === this.generation) this.set({ status: "anonymous", notice: "signed_out" });
   };
 
   /** From a blocked screen back to the login page (the session was already ended). */
@@ -213,13 +241,20 @@ export class AuthController {
     await this.resume();
   };
 
+  /**
+   * signOut({ scope: "local" }) (the server revokes this session only), waiting at most signOutTimeoutMs, then the
+   * stored keys are cleared whatever happened. A failure or timeout is not shown: the user is signed out locally.
+   */
   private async endSession() {
     this.endingSession = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.backend?.signOut({ scope: "local" });
-    } catch {
-      // Offline or already invalid: the local copy is cleared below either way.
+      await Promise.race([
+        Promise.resolve(this.backend?.signOut({ scope: "local" })).catch(() => undefined),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.signOutTimeoutMs); }),
+      ]);
     } finally {
+      clearTimeout(timer);
       this.clearStorage();
       this.endingSession = false;
     }
@@ -231,7 +266,8 @@ export class AuthController {
    * the caller still gets the response to show its own message.
    */
   authorizedFetch = async (path: string, init: RequestInit = {}): Promise<Response | null> => {
-    if (!path.startsWith("/api/")) throw new Error("authorizedFetch is only for this app's /api/ routes");
+    const target = protectedApiPath(path, this.origin);
+    if (!target) throw new Error("authorizedFetch is only for this app's /api/ routes");
     if (!this.backend) return null;
     const token = await this.accessToken();
     if (!token) {
@@ -239,12 +275,34 @@ export class AuthController {
       return null;
     }
     const headers = new Headers(init.headers);
-    headers.set("authorization", `Bearer ${token}`);
-    const response = await this.fetchImpl(path, { ...init, headers });
-    if (response.status === 401 || (response.status === 403 && BLOCKING_CODES.has((await errorCode(response)) ?? ""))) {
+    headers.set("authorization", `Bearer ${token}`); // replaces any Authorization the caller passed
+    const requestGeneration = this.generation;
+    const response = await this.fetchImpl(target, { ...init, headers });
+    const refused = response.status === 401 || (response.status === 403 && BLOCKING_CODES.has((await errorCode(response)) ?? ""));
+    // A reply to a request sent under an older session (signed out, signed in again since) must not end this one.
+    // Checked after reading the body, which is itself an await.
+    if (refused && requestGeneration === this.generation) {
       this.generation += 1;
       await this.refuse(response);
     }
     return response;
   };
+}
+
+/**
+ * The normalized same-origin path for a protected API call, or null. Only a path-absolute reference ("/api/…") is
+ * accepted; it is resolved against this app's origin and must stay on that origin and under /api/ after
+ * normalization, so "//host", "/\host", "/api/../x", encoded dot segments, absolute URLs and javascript: / data: are
+ * all refused. The Bearer token can only ever go to <origin>/api/….
+ */
+export function protectedApiPath(path: string, origin: string | null): string | null {
+  if (!origin || typeof path !== "string" || !path.startsWith("/")) return null;
+  let url: URL;
+  try {
+    url = new URL(path, origin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== new URL(origin).origin || !url.pathname.startsWith("/api/")) return null;
+  return `${url.pathname}${url.search}`;
 }

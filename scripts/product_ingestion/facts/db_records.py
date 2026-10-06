@@ -13,6 +13,7 @@ Nothing is approved: every record is needs_review. Records are refused (listed i
 rather than altered when they do not fit the schema.
 """
 import argparse
+import hashlib
 import json
 import sys
 import uuid
@@ -119,6 +120,58 @@ def transform(product_docs, manifest, batch):
                        "facts_out": len(records), "evidence_rows": sum(len(r["evidence"]) for r in records),
                        "products": products, "conflict_groups": conflict_groups(records),
                        "unrepresentable": unrepresentable}}
+
+
+# ---------------------------------------------------------------------------------------------------
+# Semantic fingerprint (#34.4): the database's public.product_fact_fingerprint, computed offline so a bulk manifest
+# can be checked against Development before anything is written. PostgreSQL prints jsonb with object keys ordered
+# by length, then bytes, and ", " / ": " separators; the database stays the authority (it recomputes on insert).
+
+def _jsonb_string(value):
+    out = ['"']
+    for char in value:
+        if char == '"':
+            out.append('\\"')
+        elif char == "\\":
+            out.append("\\\\")
+        elif char in "\b\f\n\r\t":
+            out.append({"\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}[char])
+        elif ord(char) < 0x20:
+            out.append(f"\\u{ord(char):04x}")
+        else:
+            out.append(char)
+    out.append('"')
+    return "".join(out)
+
+
+def jsonb_text(value):
+    """PostgreSQL's jsonb::text for a JSON value (integers, strings, booleans, null, lists, objects)."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _jsonb_string(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("jsonb has no NaN or infinity")
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(jsonb_text(item) for item in value) + "]"
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda key: (len(key.encode("utf-8")), key.encode("utf-8")))
+        return "{" + ", ".join(f"{_jsonb_string(key)}: {jsonb_text(value[key])}" for key in keys) + "}"
+    raise TypeError(f"not a JSON value: {type(value).__name__}")
+
+
+def semantic_fingerprint(fact_type, category, fact_aspect, value, conditions):
+    """sha256 of jsonb_build_array(fact_type, category, fact_aspect, value, conditions)::text, as the database."""
+    text = jsonb_text([fact_type, category, fact_aspect, value, conditions])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------------------------------

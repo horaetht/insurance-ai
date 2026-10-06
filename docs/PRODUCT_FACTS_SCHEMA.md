@@ -655,3 +655,41 @@ Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函�
 ### 測試
 
 `tests/fixtures/product-facts/policy-writer-batch.json` 由 `python -m tests.product_facts_synthetic --write` 產生。Python 測試（`tests/test_write_facts_policy.py`）及 PGlite 測試（`web/db/productFactsPolicyImport.test.ts`）共用這份資料。
+
+## 21. 批量匯入條款事實（#34.4）
+
+工具：`python -m scripts.product_ingestion.facts.policy_bulk`。
+
+### `manifest`（只在本機執行）
+
+- 把未處理的比對結果固定成一份 manifest：`data/staging/policy-facts/<slug>-bulk-manifest.json`。這份檔案已被 gitignore，因為內含 PDF 原文。
+- 已完成的案例要用 `--completed` 逐一列明，並記錄在 manifest 中。
+- 內容：
+  - **CONFIRMS：** 目標事實的內容及語義指紋，每份條款文件各一次呼叫（保留所有不同的片段）。
+  - **REFINES／CONFLICTS：** 新事實 id、指紋、證據數目，以及唯一一個目標事實。
+  - **NEW_CONTRACTUAL_ONLY：** 新事實 id、指紋、證據數目。
+  - **UNMATCHED：** 原因、條款原文及冊子候選事實，狀態為 awaiting_human_classification。UNMATCHED 不會進入任何批次。
+  - 各輸入檔案的 SHA-256，以及每個批次的預期改動。
+- 同樣的輸入一定得到同樣的 manifest。
+- `db_records.semantic_fingerprint` 用與資料庫相同的方法計算指紋（jsonb 文字格式加 sha256）。已用 Development 全部事實核對。
+
+### 批次
+
+- **CONFIRMS：** 同一事實類型放在一起，每批最多 8 項。
+- **REFINES：** 每批最多 7 項，先匯入事實，再建立關係。
+- **NEW：** 每批最多 10 項，而且證據不超過 80 段。
+
+### `run --manifest … --batch <id> [--apply]`（Development）
+
+- 每次只執行一個批次，沒有「全部執行」。
+- 不加 `--apply` 時只讀取及做 dry-run。
+- 寫入前，逐項讀取實際狀態：
+  - 未處理或已完成都屬正常；只做了一部分的 CONFIRMS 會從缺少的片段繼續。
+  - 內容或權威不同、有不在 manifest 的條款證據、同一 id 已有內容不同的事實、目標事實狀態不符，都會在寫入前停止。
+- 寫入後檢查：
+  - 數目等於寫入前加上預期改動；
+  - 覆核事件、文件及 source 數目不變；
+  - 批次以外的事實及證據完全不變；
+  - 每項都已完成。
+- 只使用 `product_fact_confirm_contractual`、`write_facts` 及 `product_fact_relate`，不會直接用 SQL 寫入。
+- 開始前會檢查 manifest 記錄的輸入檔案 SHA-256。檔案若有改動，就會停止。

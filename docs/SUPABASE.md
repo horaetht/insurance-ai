@@ -138,7 +138,7 @@ Vercel：Preview 環境指向 Development project，Production 環境指向 Prod
 
 - 寫入工具及本機覆核 API（`web/server/productFactReview.ts`）：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`、`SUPABASE_SECRET_KEY`，只接受 Development 的 ref。
 - Agent 伺服器端驗證（#52，`web/server/auth.ts`；Vercel 的 `/api/me` 及 `/api/needs-analysis`）：`SUPABASE_URL`（必須正是 `https://<Development ref>.supabase.co`）、`SUPABASE_SECRET_KEY`，及同一個 Development guard。全部只在伺服器讀取；未設定時受保護的路由回應 503 `auth_not_configured`。access token 以 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證，不使用任何 JWT secret。
-- 瀏覽器目前不讀取任何 Supabase 變數（`SUPABASE_PUBLISHABLE_KEY` 留待登入頁的 issue）。
+- 瀏覽器登入（#54，`web/src/auth/`）：`VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（即上表的 URL 及 publishable key，以 `VITE_` 前綴在 build 時放入瀏覽器 bundle）。只可以是 publishable key（或 legacy anon key）；secret／service-role key 會被 app 拒絕，`npm run build` 的 bundle check 亦會失敗。
 
 ## 寫入資料庫前的規則
 

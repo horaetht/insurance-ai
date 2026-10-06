@@ -1,17 +1,65 @@
-// Run `npm run build` first. Starts the dev server (fresh dependency cache) and checks the app
-// renders without console or page errors, then serves dist/ in Chromium and checks, on desktop
-// and iPad sizes: no horizontal overflow, a real 44×44px hit area for every visible control,
-// regression flows for stale drafts, number input, blocked presentation, goals, AI needs review
-// and client wording; then saves screenshots for PR review. AI responses are stubbed with
-// page.route, so no model or provider is ever called.
-// Only synthetic fixtures are rendered. Exits non-zero on any failure.
+// Starts the dev server (fresh dependency cache) and checks the app renders without console or page
+// errors, then builds its own copy of the app (synthetic browser auth settings) and serves it in
+// Chromium, checking on desktop and iPad sizes: no horizontal overflow, a real 44×44px hit area for
+// every visible control, regression flows for stale drafts, number input, blocked presentation,
+// goals, AI needs review, client wording and agent login (#54); then saves screenshots for PR review.
+// AI responses, GET /api/me and Supabase Auth are stubbed with page.route, so no model, provider or
+// Supabase project is ever called. Only synthetic fixtures and accounts are used. Exits non-zero on any failure.
 import { readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { createServer, preview } from "vite";
+import { build, createServer, preview } from "vite";
+
+// Synthetic browser auth settings (#54): the app shows nothing but the login page without them. Set before Vite
+// starts so the dev server and the build both see them. Every request to this host is answered by stubAuth.
+const AUTH_ORIGIN = "https://uicheckprojectref000.supabase.co";
+process.env.VITE_SUPABASE_URL = AUTH_ORIGIN;
+process.env.VITE_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ui_check_synthetic";
+const AUTH_KEY = "insurance-ai-agent-auth";
+const AGENT = { user_id: "00000000-0000-4000-8000-0000000000c1", display_name: "測試顧問", role: "agent", status: "active" };
+const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+// A JWT-shaped synthetic token (never verified here: /api/me is stubbed). It must never reach the DOM, a URL or a log.
+const ACCESS_TOKEN = `${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: AGENT.user_id, aud: "authenticated", role: "authenticated", exp: 4102444800, marker: "ui-check" })}.dWktY2hlY2stc2lnbmF0dXJl`;
+const SESSION = {
+  access_token: ACCESS_TOKEN, token_type: "bearer", expires_in: 3600, expires_at: 4102444800, refresh_token: "ui-check-refresh-token",
+  // Metadata claiming admin must change nothing: the app trusts /api/me only.
+  user: { id: AGENT.user_id, aud: "authenticated", role: "authenticated", email: "agent-test@example.com", app_metadata: { provider: "email", role: "admin" }, user_metadata: { role: "admin" } },
+};
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST, OPTIONS" };
+
+// Stubs Supabase Auth (sign-in, sign-out) and GET /api/me for one page. /api/me answers 401 to anything but the
+// synthetic Bearer token. Replace stub.me / stub.token to change the answers; calls are recorded.
+async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token = () => ({ status: 200, json: SESSION }) } = {}) {
+  const stub = { me, token, meCalls: [], tokenCalls: 0, logoutScopes: [] };
+  await page.route(`${AUTH_ORIGIN}/**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
+    const path = new URL(request.url()).pathname;
+    if (path === "/auth/v1/token") {
+      stub.tokenCalls += 1;
+      const reply = await stub.token();
+      return route.fulfill({ status: reply.status, json: reply.json, headers: CORS });
+    }
+    if (path === "/auth/v1/logout") {
+      stub.logoutScopes.push(new URL(request.url()).searchParams.get("scope"));
+      return route.fulfill({ status: 204, headers: CORS });
+    }
+    failures.push(`unexpected Supabase call ${request.method()} ${path}`);
+    return route.fulfill({ status: 404, json: {}, headers: CORS });
+  });
+  await page.route("**/api/me", async (route) => {
+    const authorization = route.request().headers().authorization;
+    stub.meCalls.push(authorization);
+    if (authorization !== `Bearer ${ACCESS_TOKEN}`) return route.fulfill({ status: 401, json: { error: "unauthenticated" } });
+    const reply = await stub.me();
+    if (reply.delay) await new Promise((r) => setTimeout(r, reply.delay));
+    return route.fulfill({ status: reply.status, json: reply.json });
+  });
+  return stub;
+}
 
 const outDir = fileURLToPath(new URL("../../docs/screenshots/interview-prototype/", import.meta.url));
 const examplesDir = fileURLToPath(new URL("../../data/examples/", import.meta.url));
@@ -44,18 +92,35 @@ async function eventually(predicate, timeout = 2000) {
   }
 }
 
-async function open(browser, viewport, caseId, base = url) {
+// Opens the app signed in as the synthetic agent (a session seeded once into this tab's sessionStorage, as after a
+// login), or signed out with { signedIn: false }. page.auth is the stubAuth control.
+async function open(browser, viewport, caseId, base = url, { signedIn = true, auth = {}, waitUntil = "networkidle" } = {}) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
-  // Error replies from the stubbed AI endpoint are deliberate; everything else must succeed.
-  const expected = (u) => u.includes(AI_PATH);
-  page.on("console", (m) => ["error", "warning"].includes(m.type()) && !expected(m.location().url) && failures.push(`${viewport}: console ${m.type()} ${m.text()}`));
+  // Error replies from the stubbed AI, /api/me and Supabase Auth endpoints are deliberate; everything else must succeed.
+  const expected = (u) => u.includes(AI_PATH) || u.includes("/api/me") || u.startsWith(AUTH_ORIGIN);
+  page.on("console", (m) => {
+    if (m.text().includes(ACCESS_TOKEN)) failures.push(`${viewport}: access token written to the console`);
+    if (["error", "warning"].includes(m.type()) && !expected(m.location().url)) failures.push(`${viewport}: console ${m.type()} ${m.text()}`);
+  });
+  page.on("request", (r) => r.url().includes(ACCESS_TOKEN) && failures.push(`${viewport}: access token in a URL`));
   page.on("response", (r) => r.status() >= 400 && !expected(r.url()) && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
-  await page.goto(base, { waitUntil: "networkidle" });
+  page.auth = await stubAuth(page, auth);
+  if (signedIn) {
+    await page.addInitScript(([key, value]) => {
+      if (sessionStorage.getItem("ui-check-seeded")) return; // once per tab: a reload or a logout must not re-seed
+      sessionStorage.setItem("ui-check-seeded", "1");
+      sessionStorage.setItem(key, value);
+    }, [AUTH_KEY, JSON.stringify(SESSION)]);
+  }
+  await page.goto(base, { waitUntil });
+  if (signedIn && waitUntil === "networkidle") await page.locator(".topbar").waitFor({ timeout: 5000 });
   if (caseId) await page.selectOption(".case-select select", caseId);
   return page;
 }
+
+const authKeys = (page) => page.evaluate((key) => Object.keys(sessionStorage).filter((k) => k.startsWith(key)), AUTH_KEY);
 
 const tab = (page, name) => page.locator(".tabs").getByRole("button", { name }).click();
 const field = (page, label) => page.locator(".field", { has: page.locator(`label:text-is("${label}")`) });
@@ -326,6 +391,10 @@ async function regressions(browser) {
     let calls = 0;
     await page.route(`**${AI_PATH}`, async (route) => {
       calls += 1;
+      // #54: every analysis request carries the session's Bearer token, and never in the URL or body.
+      const request = route.request();
+      check(request.headers().authorization === `Bearer ${ACCESS_TOKEN}`, `${viewport}/ai: request without the Bearer token`);
+      check(!(request.postData() ?? "").includes(ACCESS_TOKEN), `${viewport}/ai: token in the request body`);
       const next = replies.shift();
       await (next ? next(route) : route.fulfill({ status: 500, json: { status: "error", error: "provider_error" } }));
     });
@@ -497,6 +566,15 @@ async function regressions(browser) {
     check((await review.innerText()).includes("未能從描述中識別保險需要"), `${viewport}/ai: no-need message missing`);
     check(await confirm.isDisabled(), `${viewport}/ai: confirm enabled with no need`);
     check(same(await goals(), settled), `${viewport}/ai: no-need result changed goals`);
+
+    // #54: a temporary auth outage keeps the session; a disabled account ends it and blocks the app.
+    await failure(() => reply(503, { status: "error", error: "auth_unavailable" }), "暫時未能完成", "auth unavailable");
+    check(await page.locator(".topbar").isVisible(), `${viewport}/ai: auth_unavailable left the app`);
+    reply(403, { status: "error", error: "account_disabled" });
+    await analyze.click();
+    check(await eventually(async () => (await textOf(page.locator(".auth-message"))).includes("帳戶已停用"), 3000), `${viewport}/ai: disabled account not blocked`);
+    check((await page.locator(".topbar").count()) === 0, `${viewport}/ai: app still shown after account_disabled`);
+    check((await authKeys(page)).length === 0, `${viewport}/ai: session kept after account_disabled`);
     await page.close();
   }
 
@@ -530,6 +608,133 @@ const shots = [
   { viewport: "ipad-portrait", name: "presentation", caseId: "synthetic-009", present: true },
 ];
 
+// 7. Agent login (#54). Nothing of the app before /api/me confirms the agent; sessionStorage only; generic errors.
+async function authFlows(browser) {
+  const appShown = (page) => page.locator(".topbar").count().then((n) => n > 0);
+  const messageOf = (page) => textOf(page.locator(".auth-message, .auth-error, .auth-notice"));
+
+  // Signed out: the login page only, with proper fields and no sign-up or reset link.
+  for (const viewport of ["desktop", "ipad-portrait", "phone"]) {
+    const page = await open(browser, viewport, null, url, { signedIn: false });
+    check(await page.locator(".auth-card").isVisible(), `${viewport}/login: login page not shown`);
+    check(!(await appShown(page)), `${viewport}/login: app rendered without a session`);
+    const email = page.getByLabel("電郵地址");
+    const password = page.getByLabel("密碼");
+    check((await email.getAttribute("autocomplete")) === "username", `${viewport}/login: email autocomplete`);
+    check((await password.getAttribute("autocomplete")) === "current-password", `${viewport}/login: password autocomplete`);
+    check((await email.getAttribute("type")) === "email" && (await password.getAttribute("type")) === "password", `${viewport}/login: field types`);
+    check((await page.getByText(/註冊|忘記密碼|sign up|reset/i).count()) === 0, `${viewport}/login: sign-up or reset link shown`);
+    check(page.auth.meCalls.length === 0, `${viewport}/login: /api/me called without a session`);
+    await checkLayout(page, `${viewport}/login`);
+    await mkdir(outDir, { recursive: true });
+    await page.screenshot({ path: `${outDir}${viewport}-login.png` });
+    await page.close();
+    console.log(`checked ${viewport}/login`);
+  }
+
+  // Wrong credentials, a service outage, then a keyboard-only sign-in; reload keeps the session; logout ends it.
+  {
+    const page = await open(browser, "ipad-portrait", null, url, {
+      signedIn: false,
+      auth: { token: () => ({ status: 400, json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" } }) },
+    });
+    const email = page.getByLabel("電郵地址");
+    const password = page.getByLabel("密碼");
+    const submit = page.getByRole("button", { name: "登入", exact: true });
+    await email.fill("agent-test@example.com");
+    await password.fill("wrong-password");
+    await submit.click();
+    check(await eventually(async () => (await messageOf(page)).includes("登入失敗，請檢查電郵地址及密碼。"), 3000), `login: bad credentials message: ${await messageOf(page)}`);
+    check(!(await page.content()).includes("Invalid login credentials"), "login: raw Supabase error shown");
+    check((await password.inputValue()) === "", "login: password kept after a failed attempt");
+    page.auth.token = () => ({ status: 503, json: { msg: "upstream unavailable" } });
+    await password.fill("any-password");
+    await submit.click();
+    check(await eventually(async () => (await messageOf(page)).includes("服務暫時無法使用"), 3000), `login: outage message: ${await messageOf(page)}`);
+    check(page.auth.meCalls.length === 0, "login: /api/me called after a failed sign-in");
+
+    page.auth.token = () => ({ status: 200, json: SESSION });
+    await password.fill("correct-password");
+    await password.press("Enter"); // keyboard only
+    check(await eventually(() => appShown(page), 3000), "login: app not shown after sign-in");
+    check((await textOf(page.locator(".account-name"))) === AGENT.display_name, "login: agent name not from /api/me");
+    check(page.auth.meCalls.at(-1) === `Bearer ${ACCESS_TOKEN}`, "login: /api/me without the Bearer token");
+    const stored = await page.evaluate((key) => ({ session: sessionStorage.getItem(key) !== null, local: Object.keys(localStorage) }), AUTH_KEY);
+    check(stored.session, "login: session not in sessionStorage");
+    check(stored.local.length === 0, `login: localStorage holds ${stored.local.join(", ")}`);
+    check(!(await page.content()).includes(ACCESS_TOKEN), "login: access token in the DOM");
+    check(!page.url().includes(ACCESS_TOKEN), "login: access token in the URL");
+
+    const signIns = page.auth.tokenCalls;
+    const checks = page.auth.meCalls.length;
+    await page.reload({ waitUntil: "networkidle" });
+    check(await eventually(() => appShown(page), 3000), "reload: session not restored in the same tab");
+    check(page.auth.tokenCalls === signIns && page.auth.meCalls.length === checks + 1, "reload: signed in again instead of restoring");
+
+    await page.getByRole("button", { name: "登出", exact: true }).click();
+    check(await eventually(async () => (await messageOf(page)).includes("已登出"), 3000), "logout: login page not shown");
+    check(!(await appShown(page)), "logout: app still shown");
+    check(page.auth.logoutScopes.includes("local"), `logout: not this session only: ${page.auth.logoutScopes}`);
+    check((await authKeys(page)).length === 0, "logout: auth keys left in sessionStorage");
+    await page.reload({ waitUntil: "networkidle" });
+    check(await page.locator(".auth-card").isVisible(), "logout: reload restored a signed-out session");
+    await page.close();
+  }
+
+  // While /api/me is pending, only the neutral loading screen exists.
+  {
+    const page = await open(browser, "ipad-portrait", null, url, { auth: { me: () => ({ status: 200, json: AGENT, delay: 1500 }) }, waitUntil: "domcontentloaded" });
+    check(await eventually(() => page.locator(".auth-loading").isVisible(), 1000), "loading: no loading screen");
+    check(!(await appShown(page)), "loading: app rendered before /api/me answered");
+    check(await eventually(() => appShown(page), 4000), "loading: app not shown after /api/me");
+    await page.close();
+  }
+
+  // Refused accounts: blocked, signed out, nothing of the app.
+  for (const [code, message] of [["no_profile", "帳戶尚未啟用"], ["account_disabled", "帳戶已停用"], ["forbidden", "帳戶目前無法使用"]]) {
+    const page = await open(browser, "ipad-portrait", null, url, { auth: { me: () => ({ status: 403, json: { error: code } }) }, waitUntil: "load" });
+    check(await eventually(async () => (await messageOf(page)).includes(message), 3000), `${code}: message: ${await messageOf(page)}`);
+    check(!(await appShown(page)), `${code}: app shown`);
+    check((await authKeys(page)).length === 0, `${code}: session kept`);
+    if (code === "account_disabled") {
+      await checkLayout(page, "ipad-portrait/blocked");
+      await page.screenshot({ path: `${outDir}ipad-portrait-account-disabled.png` });
+    }
+    await page.getByRole("button", { name: "返回登入" }).click();
+    check(await page.locator(".auth-card form").isVisible(), `${code}: no way back to login`);
+    await page.close();
+  }
+
+  // A temporary outage keeps the session and offers a retry.
+  {
+    const page = await open(browser, "ipad-portrait", null, url, { auth: { me: () => ({ status: 503, json: { error: "auth_unavailable" } }) }, waitUntil: "load" });
+    check(await eventually(async () => (await messageOf(page)).includes("服務暫時無法使用"), 3000), "503: message");
+    check(!(await appShown(page)), "503: app shown");
+    check((await authKeys(page)).length > 0, "503: session discarded on a temporary outage");
+    page.auth.me = () => ({ status: 200, json: AGENT });
+    await page.getByRole("button", { name: "重試" }).click();
+    check(await eventually(() => appShown(page), 3000), "503: retry did not reach the app");
+    await page.close();
+  }
+
+  // 401 from /api/me, and from a protected API call, returns to login.
+  {
+    const page = await open(browser, "ipad-portrait", null, url, { auth: { me: () => ({ status: 401, json: { error: "unauthenticated" } }) }, waitUntil: "load" });
+    check(await eventually(async () => (await messageOf(page)).includes("登入已過期"), 3000), "401: not back at login");
+    check((await authKeys(page)).length === 0, "401: session kept");
+    await page.close();
+
+    const signedIn = await open(browser, "ipad-portrait", "synthetic-001");
+    await signedIn.route(`**${AI_PATH}`, (route) => route.fulfill({ status: 401, json: { status: "error", error: "unauthenticated" } }));
+    const panel = signedIn.locator(".needs-analysis");
+    await panel.locator("textarea").fill("想補足醫療保障");
+    await panel.locator(".analysis-actions button").click();
+    check(await eventually(async () => (await messageOf(signedIn)).includes("登入已過期"), 3000), "ai 401: not back at login");
+    check(!(await appShown(signedIn)), "ai 401: app still shown");
+    await signedIn.close();
+  }
+}
+
 // Dev mode: the page must render the workspace with no console/page errors or failed requests.
 // A separate, forced dependency cache reproduces a first `npm run dev` without touching node_modules/.vite.
 async function devSmoke(browser) {
@@ -553,13 +758,18 @@ async function devSmoke(browser) {
   }
 }
 
-const server = await preview({ preview: { port: 4173, strictPort: true } });
+// A production build of its own, with the synthetic browser auth settings (the real dist/ has none in CI).
+const builtDir = join(tmpdir(), "insurance-ai-ui-check-dist");
+await build({ build: { outDir: builtDir, emptyOutDir: true }, logLevel: "warn" });
+const server = await preview({ build: { outDir: builtDir }, preview: { port: 4173, strictPort: true } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
 
 try {
   await devSmoke(browser);
   console.log("checked dev mode");
+  await authFlows(browser);
+  console.log("checked agent login");
   await regressions(browser);
   await mkdir(outDir, { recursive: true });
   for (const shot of shots) {

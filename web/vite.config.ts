@@ -18,5 +18,9 @@ export default defineConfig(({ mode }) => {
       productFactReviewApi(supabaseEnv),
     ],
     server: { fs: { allow: [".."] } },
+    // The browser Supabase Auth client (#54) in a chunk of its own, so neither chunk passes Vite's 500 kB warning.
+    build: {
+      rolldownOptions: { output: { codeSplitting: { groups: [{ name: "supabase", test: /node_modules[\\/]@supabase[\\/]/ }] } } },
+    },
   };
 });

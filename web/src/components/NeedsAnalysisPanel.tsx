@@ -11,6 +11,7 @@ import {
   type SuggestibleField,
 } from "../domain/needsAnalysis";
 import { FAILURE_MESSAGES, requestNeedsAnalysis, type AnalysisFailure } from "../api/needsAnalysis";
+import { useAuth } from "../auth/AuthProvider";
 
 interface Props {
   client: Client;
@@ -40,6 +41,7 @@ const toggled = <T,>(set: ReadonlySet<T>, item: T) => {
 // Free-text needs input. The AI result is only a proposal: nothing reaches the client record
 // until 確認套用, and then only the goals and field changes left selected.
 export function NeedsAnalysisPanel({ client, onChange }: Props) {
+  const auth = useAuth();
   const [text, setText] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function NeedsAnalysisPanel({ client, onChange }: Props) {
     request.current = controller;
     setPhase({ kind: "loading" });
     try {
-      const response = await requestNeedsAnalysis(text, controller.signal);
+      const response = await requestNeedsAnalysis(text, auth.authorizedFetch, controller.signal);
       if (controller.signal.aborted) return;
       setPhase(
         response.ok

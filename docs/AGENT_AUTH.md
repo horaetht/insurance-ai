@@ -1,14 +1,16 @@
 # Agent 帳戶與登入設計（Login / Agent Account phase）
 
-此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49）及伺服器端驗證（#52）**；沒有登入頁、沒有瀏覽器 session，也沒有任何帳戶，所以實際上還沒有人可以登入。不要聲稱登入已經存在。
+此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者只在本機測試，尚未 merge，亦未在 Preview 或真實 Supabase 驗證；也沒有任何帳戶，所以實際上還沒有人可以登入。不要聲稱登入已經可用。
 
 ## 現況（2026-10-06）
 
 - 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用。
 - **沒有 bootstrap 任何 admin 或 profile**：`agent_profiles` 及 `agent_profile_events` 都是空的，Development 的**一次性 bootstrap 仍未使用**。
 - 沒有任何真實 agent 帳戶，也沒有建立 auth user。
-- **伺服器端驗證已實作（#52）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
-- **未實作**：前端登入頁、瀏覽器 supabase-js、AuthGate、sessionStorage、admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移。
+- **伺服器端驗證已實作（#52，PR #53，未 merge）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
+- **前端登入已在本機實作及測試（#54，疊加在 #53 之上，未 merge）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
+- **尚未在遠端驗證**：真實 Supabase Auth 登入、真實 JWKS、以真 token 呼叫 `/api/me`、Preview 端到端、真實帳戶／bootstrap、Production auth。所有測試都用合成 session 及 stub。
+- **未實作**：admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移、重設密碼、MFA。
 - 遠端 Auth 設定（包括 sign-up）及 Vercel 環境變數沒有改動。
 
 ## 原則
@@ -143,9 +145,37 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 **測試**（不連網，不用真實 Supabase）：`web/server/testAuth.ts` 以本機產生的 ES256／RS256 金鑰簽發 token，並以假的 JWKS 及 `agent_profiles` 回應；`auth.test.ts`、`me.test.ts` 及 `needsAnalysis.test.ts` 涵蓋上述各項。
 
+## 前端登入（#54）
+
+`web/src/auth/`。只在本機實作及測試，尚未在 Preview 或真實 Supabase 驗證。
+
+- **Client**：`@supabase/supabase-js`，只用 `VITE_SUPABASE_URL`（必須是 `https://<20 字元 ref>.supabase.co`）及 `VITE_SUPABASE_PUBLISHABLE_KEY`（`sb_publishable_…` 或 legacy anon JWT）。`sb_secret_…`、service-role JWT 或無法辨認的 key 一律拒絕，app 停在「此環境未設定登入」。沒有設定時同樣如此，不會發出任何 request。
+- **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留，關閉分頁或瀏覽器 session 即消失）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 前綴 `insurance-ai-agent-auth`。Token 自動 refresh。
+- **登入**：email + password（`signInWithPassword`），沒有 sign-up、重設密碼、magic link、OAuth。錯誤只分兩種通用訊息：「登入失敗，請檢查電郵地址及密碼。」或「服務暫時無法使用，請稍後再試。」，不透露 email 是否存在，不顯示 Supabase 的錯誤；失敗後清空密碼欄。
+- **身份**：登入成功後以 `Authorization: Bearer <access token>` 呼叫 `GET /api/me`，UI 的 `user_id`、`display_name`、`role`、`status` 只來自它的回應（並檢查格式）。`user_metadata`、`app_metadata`、JWT role claim 及 email 都不用作授權。Token refresh 後不另外呼叫 `/api/me`（伺服器每個 request 都查 `agent_profiles`）；只在載入、登入及重試時呼叫。
+- **AuthGate**：四種狀態。loading 只顯示「正在確認登入狀態…」；anonymous 只顯示登入頁；blocked 顯示原因；authenticated 才 render app。`/api/me` 確認之前，app 的任何部分都不在 DOM 內。
+- **`/api/me` 結果**：
+
+  | 回應 | 結果 |
+  | --- | --- |
+  | 200 | 進入 app |
+  | 401 `unauthenticated` | 登出本 session，回到登入頁（「登入已過期」） |
+  | 403 `no_profile` | 登出，顯示「帳戶尚未啟用」 |
+  | 403 `account_disabled` | 登出，顯示「帳戶已停用」 |
+  | 403 `forbidden` 或其他 403 | 登出，顯示「帳戶目前無法使用」 |
+  | 503 `auth_not_configured`／`auth_unavailable`、網絡錯誤 | **保留 session**，顯示「服務暫時無法使用」及「重試」、「登出」 |
+
+- **受保護 API**：`authorizedFetch(path, init)` 是唯一加上 token 的地方：只接受本 app 的 `/api/` 路徑，從 Supabase session 即時取得 token，放在 `Authorization` header（不放 URL、body 或 log，也不另存於 React state）。沒有 session 時不發出 request。回應 401／403 時同樣更新上表的狀態；503 只交給呼叫者顯示暫時錯誤。`/api/needs-analysis` 經它發出；成功（200）的行為不變。
+- **登出**：`signOut({ scope: "local" })`（伺服器只撤銷這個 session，不影響同一用戶其他裝置），再清除 sessionStorage 內所有 `insurance-ai-agent-auth*` key（其他資料不動），回到登入頁。登出請求失敗（例如離線）時仍會清除本機資料。
+- **`#/review`**：不在 AuthGate 之內，保持現有行為（API 只限本機 loopback、不部署）；role gate 屬之後的 issue。
+- **Bundle**：supabase-js 在獨立的 `supabase` chunk。`npm run build` 之後執行 `scripts/bundle-check.mjs`：bundle 內出現伺服器變數名稱、伺服器模組標記、`sb_secret_` key 值、非 anon 的 JWT，或建置環境內任何 secret 的值，build 即失敗。
+- **已知行為**：supabase-js 載入時會以一個隨機 key 測試 localStorage（寫入後立即刪除），並讀取它自己的 debug 設定 key；session 及 token **從不**寫入 localStorage（ui:check 確認登入後 localStorage 是空的）。
+
+**測試**（不連網）：`src/auth/*.test.ts` 以假的 Supabase client 及 `/api` 測試狀態轉換、錯誤處理、登出、token refresh、`authorizedFetch`；`supabase.test.ts` 以**真實的 supabase-js** 配合假的 Auth API 證明 session 只存在 sessionStorage、重新整理可還原、過期會 refresh、登出只撤銷本 session，而且 localStorage 從未被讀寫（Node 環境）。`ui:check`（Chromium）以合成 session 及 stub 測試登入頁、錯誤、loading、blocked、重試、登出、重新整理、Bearer header，以及 token 不出現在 DOM、URL、console。
+
 ## 之後的 issue（未實作）
 
-- 前端登入／登出、AuthGate；瀏覽器 Auth session 使用 `sessionStorage`；瀏覽器呼叫 API 時帶上 access token，並為 401／403 顯示訊息。
+- Preview 推出及端到端驗證：Preview 的伺服器變數（#52）及 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`、確認 Development 使用非對稱 JWT signing keys、合成帳戶（需決定是否使用一次性 bootstrap）。
 - Admin CLI：經 Auth Admin API 建立帳戶、停用時同步 ban；Development ref 關卡。
 - Review role gate 及 `reviewer_mismatch`。
 - Development 及 Vercel Preview 推出（設定伺服器環境變數、確認 Development 使用非對稱 JWT signing keys）。Production 需另行授權。
@@ -154,7 +184,9 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 ## 已知限制
 
 - 停用只改資料庫的 status。受保護的 API 每個 request 都查 status（#52），所以停用即時生效；但已發出的 JWT 本身在到期前仍然有效（可用於直接呼叫 Supabase Auth），同步 Auth ban 屬 admin CLI issue。
-- 瀏覽器目前不會送出 access token（登入頁屬之後的 issue），所以部署後 `/api/needs-analysis` 對所有瀏覽器 request 都回應 401 或 503（沒有伺服器設定時是 `auth_not_configured`）；表單會顯示「AI 分析暫時未能完成」。這是預期的過渡狀態。
+- 部署時必須同時有瀏覽器變數（`VITE_SUPABASE_*`，build 時）及伺服器變數（#52）。沒有瀏覽器變數時 app 只顯示「此環境未設定登入」；只有瀏覽器變數而沒有伺服器變數時，登入後 `/api/me` 回應 503，顯示「服務暫時無法使用」。
+- 每次載入都會呼叫一次 `/api/me`；登入狀態在前端的副本可能落後，但伺服器每個受保護的 request 都重新檢查，所以停用仍即時生效（下一個 API 呼叫即會被拒絕並回到封鎖畫面）。
+- sessionStorage 在同一分頁內有效：在共用 iPad 上離開前仍應按「登出」；關閉分頁亦會清除。
 - 尚未在真實環境驗證：Development 是否已使用非對稱 JWT signing keys（JWKS 有金鑰）；如果仍是 legacy HS256，所有 token 都會被拒絕（fail closed）。Vercel 打包後的 function 能否讀取 `supabase/development-project.json`（Development guard）亦需在 Preview 驗證；讀取失敗時同樣是 503 `auth_not_configured`。
 - 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。

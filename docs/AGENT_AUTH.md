@@ -1,14 +1,15 @@
 # Agent 帳戶與登入設計（Login / Agent Account phase）
 
-此文件記錄內部 agent 登入的設計及已作出的決定。**目前只實作了資料庫基礎（#49）**：沒有登入頁、沒有 session、沒有 JWT 驗證，API 亦未受登入保護。不要聲稱登入已經存在。
+此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49）及伺服器端驗證（#52）**；沒有登入頁、沒有瀏覽器 session，也沒有任何帳戶，所以實際上還沒有人可以登入。不要聲稱登入已經存在。
 
 ## 現況（2026-10-06）
 
 - 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用。
 - **沒有 bootstrap 任何 admin 或 profile**：`agent_profiles` 及 `agent_profile_events` 都是空的，Development 的**一次性 bootstrap 仍未使用**。
 - 沒有任何真實 agent 帳戶，也沒有建立 auth user。
-- 前端（登入頁、supabase-js、AuthGate）及伺服器端（JWT／JWKS 驗證、`/api/me`、API 保護、review role gate、`reviewer_mismatch`）都**未實作**。
-- 遠端 Auth 設定（包括 sign-up）沒有改動。
+- **伺服器端驗證已實作（#52）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
+- **未實作**：前端登入頁、瀏覽器 supabase-js、AuthGate、sessionStorage、admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移。
+- 遠端 Auth 設定（包括 sign-up）及 Vercel 環境變數沒有改動。
 
 ## 原則
 
@@ -108,17 +109,54 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 1. **Review role gate**：queue／detail 給 manager 及 admin 讀取；approve／reject／correct 需要 manager 或 admin，**並且**已驗證的 session `user_id` 等於 `PRODUCT_FACT_REVIEWER_ID`，否則回應 `reviewer_mismatch`。`PRODUCT_FACT_REVIEWER_ID` 本身在這個 phase 不變，亦不為 `reviewer_id` 加 FK；reviewer 身份遷移不屬 #49。
 2. **共用 iPad**：Phase 1 瀏覽器 Auth session 使用 `sessionStorage`，不是 `localStorage`（關閉分頁即需重新登入）。屬之後的前端 issue。
 
+## 伺服器端驗證（#52）
+
+`web/server/auth.ts`。所有受保護的路由先呼叫 `requireAgent(request, { roles? })`，成功時回傳 `{ user_id, display_name, role, status: "active" }`，失敗時以固定錯誤碼拒絕。
+
+1. **Access token**：只接受 `Authorization: Bearer <Supabase access token>`（scheme 不分大小寫，最長 8192 字元）。以 `jose` 對 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證：
+   - 只接受非對稱簽名（ES256、RS256）；HS256（legacy 共用 secret）及未簽名的 token 一律拒絕，不讀取 `SUPABASE_JWT_SECRET`。
+   - 驗證簽名、`exp`、`iss = <SUPABASE_URL>/auth/v1`、`aud = authenticated`；`sub` 必須是小寫 UUID。
+   - 金鑰集快取 10 分鐘；遇到未知 `kid`（金鑰輪換）會重新取得，但最多每 30 秒一次，避免被用作放大攻擊。
+2. **每個 request 都查 `agent_profiles`**：以已驗證的 `sub`，經 Data API 以 `SUPABASE_SECRET_KEY` 讀取 `user_id, display_name, role, status`。不跨 request 快取授權狀態，所以停用在下一個 request 即時生效。用戶的 token 不會轉發到 Data API。
+3. **授權只來自 `agent_profiles`**：profile 必須存在、`status = active`、role 是 agent／manager／admin 之一，並在 `roles` 允許之內。request body、header、query、`user_metadata`、`app_metadata` 及 JWT 的 `role` claim 都不影響身份或權限。
+
+| 狀態 | 錯誤碼 | 情況 |
+| --- | --- | --- |
+| 401 | `unauthenticated` | 沒有或無效的 token（格式、簽名、過期、iss、aud、sub、演算法、未知 kid）；附 `WWW-Authenticate: Bearer` |
+| 403 | `no_profile` | token 有效，但沒有 profile |
+| 403 | `account_disabled` | profile 已停用 |
+| 403 | `forbidden` | role 不在允許之內，或 profile 的 role／status 不合法 |
+| 503 | `auth_not_configured` | 伺服器沒有完整的 Development Supabase 設定 |
+| 503 | `auth_unavailable` | 無法取得金鑰集或 profile（網絡、Supabase 錯誤、非預期回應） |
+
+`auth_unavailable` 是在指定的錯誤碼之外新增的：它與 `auth_not_configured` 一樣拒絕 request，但能分開「設定缺失」及「暫時無法查核」。回應只有固定錯誤碼，不含 token 內容、JOSE 或 Supabase 的錯誤訊息、email 或帳戶資料。Log 只記錄 `auth error=<code>`，token 驗證成功後再加 `user=<uuid>`；不記錄 token、Authorization header、email 或 secret。
+
+**路由**
+
+- `GET /api/me`（`web/server/me.ts`，Vercel `api/me.ts`）：任何 active agent；回傳 `{ user_id, display_name, role, status }`，不含 email、auth metadata 或時間戳；`cache-control: no-store`。錯誤回應為 `{ "error": "<code>" }`。
+- `POST /api/needs-analysis`：任何 active agent／manager／admin。驗證在讀取 body **之前**、在呼叫 AI provider 之前進行；未登入、無 profile、停用或未設定時，provider 呼叫次數為 0（有測試證明）。錯誤沿用該 API 的格式 `{ "status": "error", "error": "<code>" }`。
+- 本機覆核 API（#33）**不變**：仍然只限本機 loopback、不部署到 Vercel，reviewer 仍來自 `PRODUCT_FACT_REVIEWER_ID`。`requireAgent(request, { roles: ["manager", "admin"] })` 可供日後的 review role gate 使用，但這次沒有接上。
+
+**環境變數**（全部只在伺服器讀取，不可加 `VITE_` 前綴）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`，以及 Development guard 的 `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`（兩者及 URL 都必須是 `supabase/development-project.json` 的 ref）。任何一項缺少或不符，受保護的路由都回應 503 `auth_not_configured`。沒有 Production 設定；這次沒有設定任何 Vercel 環境變數。
+
+**超時**：取得金鑰集及查 profile 各最多 2 秒（金鑰集通常已快取）。`/api/needs-analysis` 的 30 秒預算已計入這 4 秒（有測試）。
+
+**測試**（不連網，不用真實 Supabase）：`web/server/testAuth.ts` 以本機產生的 ES256／RS256 金鑰簽發 token，並以假的 JWKS 及 `agent_profiles` 回應；`auth.test.ts`、`me.test.ts` 及 `needsAnalysis.test.ts` 涵蓋上述各項。
+
 ## 之後的 issue（未實作）
 
-- 伺服器 auth：JWT（JWKS）驗證、每個請求查 `agent_profiles` 的 status 及 role、`/api/me`。
+- 前端登入／登出、AuthGate；瀏覽器 Auth session 使用 `sessionStorage`；瀏覽器呼叫 API 時帶上 access token，並為 401／403 顯示訊息。
 - Admin CLI：經 Auth Admin API 建立帳戶、停用時同步 ban；Development ref 關卡。
-- 前端登入／登出、AuthGate；`/api/needs-analysis` 加登入保護。
 - Review role gate 及 `reviewer_mismatch`。
-- Development 及 Vercel Preview 推出。Production 需另行授權。
+- Development 及 Vercel Preview 推出（設定伺服器環境變數、確認 Development 使用非對稱 JWT signing keys）。Production 需另行授權。
+- #51：撤銷 service_role 的 MAINTAIN 權限。
 
 ## 已知限制
 
-- 停用只改資料庫的 status。在日後的伺服器層每個請求查 status 之前，已發出的 JWT 本身不會失效；同步 Auth ban 屬 admin CLI issue。
+- 停用只改資料庫的 status。受保護的 API 每個 request 都查 status（#52），所以停用即時生效；但已發出的 JWT 本身在到期前仍然有效（可用於直接呼叫 Supabase Auth），同步 Auth ban 屬 admin CLI issue。
+- 瀏覽器目前不會送出 access token（登入頁屬之後的 issue），所以部署後 `/api/needs-analysis` 對所有瀏覽器 request 都回應 401 或 503（沒有伺服器設定時是 `auth_not_configured`）；表單會顯示「AI 分析暫時未能完成」。這是預期的過渡狀態。
+- 尚未在真實環境驗證：Development 是否已使用非對稱 JWT signing keys（JWKS 有金鑰）；如果仍是 legacy HS256，所有 token 都會被拒絕（fail closed）。Vercel 打包後的 function 能否讀取 `supabase/development-project.json`（Development guard）亦需在 Preview 驗證；讀取失敗時同樣是 503 `auth_not_configured`。
+- 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。
 - 同一 transaction 內對同一 profile 的同一欄位作兩次改動（例如 agent → manager → admin）會被拒絕（fail closed）；函式每次只作一項改動。同一 transaction 內建立後再改名可以。
 - 並發的正確性以 advisory lock 及 row lock 保證（見上文），但 PGlite 只有一條連線，**不能證明並發情況**；測試只證明 REPEATABLE READ／SERIALIZABLE 下規則仍然成立。

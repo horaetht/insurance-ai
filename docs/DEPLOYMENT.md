@@ -32,7 +32,7 @@
 
 ## AI 分析需求供應商設定
 
-預設不設任何變數，`/api/needs-analysis` 回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
+`/api/needs-analysis` 先要求 active agent（#52，見 [AGENT_AUTH.md](AGENT_AUTH.md)）：沒有 Development Supabase 伺服器變數時回應 JSON 503 `auth_not_configured`；沒有有效 access token 時回應 401 `unauthenticated`。登入頁尚未實作，瀏覽器不會送出 token，所以部署版本目前無法使用 AI 分析，表單顯示「暫時未能完成」。通過驗證後，未設 AI 變數時回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
 
 計劃供應商為 **Azure OpenAI**（`AI_PROVIDER=azure_openai`）。直接 OpenAI（`openai`）、Anthropic（`anthropic`）及本地示範（`stub`）保留，但只在明確選擇時啟用。
 
@@ -62,7 +62,7 @@
 1. 確認 #6 已批准資料政策，且使用者授權在哪個環境啟用。
 2. Vercel → Settings → Environment Variables：新增上表變數，環境只選 Preview（可限定分支），key 設為 Sensitive。不要勾選 Production。
 3. 重新部署該 Preview（環境變數只在新部署生效）。
-4. 用 `vercel curl /api/needs-analysis --deployment <preview URL>` 以虛構文字測試：GET 應為 JSON 405；POST 應為 JSON 200 並通過格式驗證；17 KB 請求應為 JSON 413；`vercel logs` 不應有例外、設定值或請求內容。
+4. 用 `vercel curl /api/needs-analysis --deployment <preview URL>` 以虛構文字測試：GET 應為 JSON 405；沒有 token 的 POST 應為 JSON 401（或未設 Supabase 變數時 503 `auth_not_configured`），而且不會呼叫 AI；帶合成 Development agent 的 access token 時，POST 應為 JSON 200 並通過格式驗證，17 KB 請求應為 JSON 413（需要先有登入流程或合成帳戶，另行授權）；`vercel logs` 不應有例外、token、設定值或請求內容。
 5. 停用時刪除變數並重新部署；確認回應回到 JSON 503。
 
 Production 啟用需另行確認，步驟相同但環境選 Production。

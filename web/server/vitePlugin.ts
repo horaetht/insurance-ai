@@ -7,6 +7,8 @@ import {
   MAX_REVIEW_BODY_BYTES, REVIEW_PREFIX, createReviewServiceFromEnv, handleProductFactReviewRequest, reviewError, type ReviewService,
 } from "./productFactReview.ts";
 import { createProviderFromEnv } from "./providers.ts";
+import type { AgentAuth } from "./auth.ts";
+import { ME_PATH, handleMeRequest } from "./me.ts";
 
 export const NEEDS_ANALYSIS_PATH = "/api/needs-analysis";
 
@@ -52,7 +54,7 @@ async function send(response: Response, res: ServerResponse) {
   res.end(await response.text());
 }
 
-export function createNeedsAnalysisMiddleware(provider: NeedsAnalysisProvider | null): Connect.NextHandleFunction {
+export function createNeedsAnalysisMiddleware(provider: NeedsAnalysisProvider | null, auth: AgentAuth): Connect.NextHandleFunction {
   return (req, res, next) => {
     if (req.url?.split("?")[0] !== NEEDS_ANALYSIS_PATH) return next();
     const handle = async () => {
@@ -68,17 +70,44 @@ export function createNeedsAnalysisMiddleware(provider: NeedsAnalysisProvider | 
         if (typeof value === "string") headers.set(key, value);
       }
       const request = new Request(`http://localhost${req.url}`, { method, headers, body: body && new Uint8Array(body) });
-      await send(await handleNeedsAnalysisRequest(request, provider), res);
+      await send(await handleNeedsAnalysisRequest(request, provider, auth), res);
     };
     handle().catch(next);
   };
 }
 
-export function needsAnalysisApi(env: Record<string, string | undefined>): Plugin {
-  const middleware = createNeedsAnalysisMiddleware(createProviderFromEnv(env));
+export function needsAnalysisApi(env: Record<string, string | undefined>, auth: AgentAuth): Plugin {
+  const middleware = createNeedsAnalysisMiddleware(createProviderFromEnv(env), auth);
   return {
     name: "needs-analysis-api",
     configureServer: (server) => void server.middlewares.use(middleware),
+    configurePreviewServer: (server) => void server.middlewares.use(middleware),
+  };
+}
+
+// GET /api/me (#52). Headers only: there is no request body.
+export function createMeMiddleware(auth: AgentAuth): Connect.NextHandleFunction {
+  return (req, res, next) => {
+    if (req.url?.split("?")[0] !== ME_PATH) return next();
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (typeof value === "string") headers.set(key, value);
+    }
+    const request = new Request(`http://localhost${req.url}`, { method: req.method ?? "GET", headers });
+    handleMeRequest(request, auth).then((response) => send(response, res)).catch(next);
+  };
+}
+
+// Agent auth for the dev / preview server, from the same server-only environment as the Vercel functions. Without a
+// Development configuration every protected route answers 503 auth_not_configured; the reasons are logged once.
+export function meApi({ auth, problems }: { auth: AgentAuth; problems: readonly string[] }): Plugin {
+  const middleware = createMeMiddleware(auth);
+  return {
+    name: "me-api",
+    configureServer: (server) => {
+      if (problems.length) server.config.logger.info(`agent auth: ${problems.join(", ")} (protected routes answer auth_not_configured)`);
+      server.middlewares.use(middleware);
+    },
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };
 }

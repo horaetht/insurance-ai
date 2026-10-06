@@ -13,7 +13,9 @@
 //
 // Mounted only by the local Vite dev/preview server (vitePlugin.ts), for loopback clients only. It is not a
 // Vercel function: it must not be deployed before authentication exists.
-import { readFileSync } from "node:fs";
+import { developmentProjectRef, isDevelopmentRef, secretKeyHeaders } from "./supabaseEnv.ts";
+
+export { developmentProjectRef };
 
 export const REVIEW_PREFIX = "/api/product-facts/review";
 export const MAX_REVIEW_BODY_BYTES = 64 * 1024;
@@ -228,20 +230,9 @@ export async function handleProductFactReviewRequest(request: Request, service: 
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Supabase Development transport. Same guard as the Python writers: SUPABASE_PROJECT_REF and
+// Supabase Development transport. Same guard as the Python writers (supabaseEnv.ts): SUPABASE_PROJECT_REF and
 // EXPECTED_SUPABASE_PROJECT_REF must both equal supabase/development-project.json; there is no Production
 // configuration. The secret key is read from the server environment only and never logged or returned.
-
-const DEVELOPMENT_CONFIG = new URL("../../supabase/development-project.json", import.meta.url);
-
-export function developmentProjectRef(read: (url: URL) => string = (url) => readFileSync(url, "utf8")): string | null {
-  try {
-    const ref = (JSON.parse(read(DEVELOPMENT_CONFIG)) as { project_ref?: unknown }).project_ref;
-    return typeof ref === "string" && /^[a-z0-9]{20}$/.test(ref) ? ref : null;
-  } catch {
-    return null;
-  }
-}
 
 export type ReviewConfigProblem = "not_development" | "missing_secret" | "invalid_reviewer";
 
@@ -251,7 +242,7 @@ export function createReviewServiceFromEnv(
 ): { service: ReviewService; problems: ReviewConfigProblem[] } {
   const problems: ReviewConfigProblem[] = [];
   const ref = env.SUPABASE_PROJECT_REF;
-  if (!developmentRef || ref !== developmentRef || env.EXPECTED_SUPABASE_PROJECT_REF !== developmentRef) problems.push("not_development");
+  if (!isDevelopmentRef(env, developmentRef)) problems.push("not_development");
   const secret = env.SUPABASE_SECRET_KEY;
   if (!secret) problems.push("missing_secret");
   const reviewer = env.PRODUCT_FACT_REVIEWER_ID ?? "";
@@ -261,8 +252,7 @@ export function createReviewServiceFromEnv(
 
   const rpc: ReviewRpc = async (fn, request) => {
     if (!REVIEW_FUNCTIONS.includes(fn)) throw new ReviewRpcError("database_error");
-    const headers: Record<string, string> = { apikey: secret, "content-type": "application/json", accept: "application/json" };
-    if (secret.startsWith("eyJ")) headers.authorization = `Bearer ${secret}`; // legacy JWT service_role key
+    const headers = { ...secretKeyHeaders(secret), "content-type": "application/json" };
     let response: Response;
     try {
       response = await fetchImpl(`https://${ref}.supabase.co/rest/v1/rpc/${fn}`, {

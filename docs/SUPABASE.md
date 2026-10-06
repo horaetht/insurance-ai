@@ -132,7 +132,13 @@ PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的
 | `SUPABASE_PUBLISHABLE_KEY` | publishable key（舊稱 anon key）；受 RLS 限制 | 可以，但目前產品目錄對瀏覽器角色全部拒絕 |
 | `SUPABASE_SECRET_KEY` | secret key（舊稱 service_role key）；**略過 RLS** | **絕不可以**：只放伺服器端，不可加 `VITE_` 前綴，不可放進 repo |
 
-Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。目前 Vercel 部署出去的程式都沒有讀取這些變數。只有本機執行的工具會讀取：寫入工具及本機覆核 API（`web/server/productFactReview.ts`）讀取 `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` 及 `SUPABASE_SECRET_KEY`，而且只接受 Development 的 ref。
+Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。**目前沒有在 Vercel 設定任何這些變數。**
+
+讀取這些變數的程式：
+
+- 寫入工具及本機覆核 API（`web/server/productFactReview.ts`）：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`、`SUPABASE_SECRET_KEY`，只接受 Development 的 ref。
+- Agent 伺服器端驗證（#52，`web/server/auth.ts`；Vercel 的 `/api/me` 及 `/api/needs-analysis`）：`SUPABASE_URL`（必須正是 `https://<Development ref>.supabase.co`）、`SUPABASE_SECRET_KEY`，及同一個 Development guard。全部只在伺服器讀取；未設定時受保護的路由回應 503 `auth_not_configured`。access token 以 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證，不使用任何 JWT secret。
+- 瀏覽器目前不讀取任何 Supabase 變數（`SUPABASE_PUBLISHABLE_KEY` 留待登入頁的 issue）。
 
 ## 寫入資料庫前的規則
 

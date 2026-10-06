@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "insurer": {
+    "slug": "manulife-hk",
+    "name_en": "Manulife Hong Kong",
+    "name_zh_hk": "宏利香港"
+  },
+  "products": [
+    {
+      "product_name_zh_hk": "精選定期壽險",
+      "product_name_en_hk": "ManuTerm",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/manuterm.html",
+      "documents": [
+        {
+          "filename": "manu-term.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/manu-term.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "優越終身保",
+      "product_name_en_hk": "ManuPremier Protector",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/manupremier-protector.html",
+      "documents": [
+        {
+          "filename": "manupremier-protector.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/manupremier-protector.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "萬用壽險",
+      "product_name_en_hk": "Universal Life",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/universal-life.html",
+      "documents": [
+        {
+          "filename": "universal-life.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/universal-life.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "宏利晉悅自願醫保靈活計劃",
+      "product_name_en_hk": "Manulife Supreme VHIS Flexi Plan",
+      "category": "health",
+      "subcategory": "vhis",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/health/vhis/voluntary-health-insurance-scheme/manulife-supreme-vhis-flexi-plan.html",
+      "documents": [
+        {
+          "filename": "vhis-supreme-leaflet.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/vhis-supreme-leaflet.pdf"
+        },
+        {
+          "filename": "smart-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/smart-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "smart",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-06-000-03"
+          }
+        },
+        {
+          "filename": "advance-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/advance-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "advance",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-01-000-06"
+          }
+        },
+        {
+          "filename": "advance-22800-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/advance-22800-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "advance",
+            "deductible": {"amount": 22800, "currency": "HKD"},
+            "certified_plan_number": "F00041-03-000-06"
+          }
+        },
+        {
+          "filename": "deluxe-0-ded-policy-provision-current.pdf",
+          "document_type": "policy_provisions",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-supreme-vhis-flexi-plan/deluxe-0-ded-policy-provision-current.pdf",
+          "language": "zh-HK",
+          "scope": {
+            "plan_option": "deluxe",
+            "deductible": {"amount": 0, "currency": "HKD"},
+            "certified_plan_number": "F00041-10-000-01"
+          }
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "活耀人生危疾保 PRO",
+      "product_name_en_hk": "Manulife Bright Care PRO",
+      "category": "health",
+      "subcategory": "critical_illness",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/health/critical-illness-protection/manulife-bright-care-pro.html",
+      "documents": [
+        {
+          "filename": "manulife-bright-care-pro.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/health/manulife-bright-care-pro.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "宏摯家傳承保險計劃",
+      "product_name_en_hk": "Genesis Centurion Insurance Plan",
+      "category": "wealth",
+      "subcategory": "savings",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/save/savings/genesis-centurion.html",
+      "documents": [
+        {
+          "filename": "genesis-centurion.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/save/genesis-centurion.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "宏瑞終身即期年金保險計劃",
+      "product_name_en_hk": "GoldenStart Whole Life Immediate Annuity Insurance Plan",
+      "category": "wealth",
+      "subcategory": "retirement",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/save/savings/goldenstart.html",
+      "documents": [
+        {
+          "filename": "goldenstart.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/save/goldenstart.pdf"
+        }
+      ]
+    }
+  ]
+}

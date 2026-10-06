@@ -1,0 +1,7 @@
+{
+  "https://www.manulife.com.hk/zh-hk/individual/products.html": "index.html",
+  "https://www.manulife.com.hk/zh-hk/individual/products/save/savings/synthetic-savings-plan.html": "synthetic-savings-plan.html",
+  "https://www.manulife.com.hk/zh-hk/individual/products/protect/critical-illness/synthetic-ci-plan.html": "synthetic-ci-plan.html",
+  "https://www.manulife.com.hk/zh-hk/individual/products/protect/medical/synthetic-malformed-plan.html": "synthetic-malformed-plan.html",
+  "https://www.manulife.com.hk/zh-hk/individual/products/protect/accident/traversal.html": "../../test_data_contracts.py"
+}

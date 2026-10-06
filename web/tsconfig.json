@@ -17,5 +17,5 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "server", "vite.config.ts", "../api"]
+  "include": ["src", "server", "db", "vite.config.ts", "../api"]
 }

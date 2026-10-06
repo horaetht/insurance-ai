@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "insurer": {
+    "slug": "manulife-hk",
+    "name_en": "Manulife Hong Kong",
+    "name_zh_hk": "宏利香港"
+  },
+  "products": [
+    {
+      "product_name_zh_hk": "合成測試終身保",
+      "product_name_en_hk": "Synthetic Protector",
+      "category": "life",
+      "subcategory": "life_protection",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/life/life-protection/synthetic-protector.html",
+      "documents": [
+        {
+          "filename": "synthetic-protector.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/life/synthetic-protector.pdf"
+        }
+      ]
+    },
+    {
+      "product_name_zh_hk": "合成測試儲蓄計劃",
+      "product_name_en_hk": "Synthetic Saver",
+      "category": "wealth",
+      "subcategory": "savings",
+      "product_page_url": "https://www.manulife.com.hk/zh-hk/individual/products/wealth/savings/synthetic-saver.html",
+      "documents": [
+        {
+          "filename": "synthetic-saver.pdf",
+          "document_type": "product_brochure",
+          "source_url": "https://www.manulife.com.hk/content/dam/insurance/hk/zh-hk/documents/products/wealth/synthetic-saver.pdf"
+        }
+      ]
+    }
+  ]
+}

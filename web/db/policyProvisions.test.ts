@@ -161,6 +161,20 @@ describe("contractual evidence and brochure facts", () => {
     await attempt({ plan_option: "甲", deductible_amount: "22800", deductible_currency: "HKD" }, "00000000-0000-4000-8000-0000000003c3");
   });
 
+  it("the semantic fingerprint separates deductible amounts and currencies, not key order (#34.1)", async () => {
+    const fp = async (conditions: Record<string, unknown>, value: Record<string, unknown> = { amount: 22800, currency: "HKD" }) =>
+      (await service<{ f: string }>("select public.product_fact_fingerprint('deductible_options', 'health_benefits', null, $1::jsonb, $2::jsonb) as f", [
+        JSON.stringify(value), JSON.stringify(conditions),
+      ]))[0].f;
+    const scope = (amount: unknown, currency: unknown) => ({ plan_option: "精選", deductible_amount: amount, deductible_currency: currency });
+    expect(await fp(scope(0, "HKD"))).not.toBe(await fp(scope(22800, "HKD")));
+    expect(await fp(scope(22800, "HKD"))).not.toBe(await fp(scope(22800, "USD")));
+    expect(await fp(scope(22800, "HKD"))).toBe(await fp({ deductible_currency: "HKD", plan_option: "精選", deductible_amount: 22800 }));
+    expect(await fp(scope(22800, "HKD"), { currency: "HKD", amount: 22800 })).toBe(await fp(scope(22800, "HKD")));
+    // jsonb keeps types apart, so a string amount would be a different fact: the Python normaliser refuses it first
+    expect(await fp(scope("22800", "HKD"))).not.toBe(await fp(scope(22800, "HKD")));
+  });
+
   it("nothing here approves: deciding still needs the review functions and a reviewer", async () => {
     const fact = brochureFact("grace_period");
     expect(await sqlError(service("update public.product_facts set review_status = 'approved' where id = $1", [fact.id]))).toBe("23514");

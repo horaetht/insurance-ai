@@ -103,6 +103,7 @@ CONDITION_KEYS = (
 BUSINESS_KEYS = {key for key, _kind, business, active, _ in CONDITION_KEYS if business and active}
 PERSON_ROLES = {"insured", "policyholder"}
 _CJK = re.compile(r"[一-鿿]")
+_CURRENCY_CODE = re.compile(r"^[A-Z]{3}$")  # ISO 4217 style: HKD, USD; never HK$ or 港元
 
 # product_documents.document_type → source authority. A brochure summarises the contract; only the policy
 # provisions are contractual. No document type maps to a "marketing" level because marketing claims are never
@@ -155,12 +156,17 @@ def normalise_conditions(conditions):
             business[key] = value
         else:
             raise ConditionError(f"condition key {key!r} is not in the vocabulary")
+    # Value contract for the deductible keys (#34.1). The database checks only that a key is in the vocabulary, not
+    # its value type, so this application-owned check is the one that holds. Zero is a real deductible: write 0.
     if ("deductible_amount" in business) != ("deductible_currency" in business):
         raise ConditionError("deductible_amount and deductible_currency must be given together")
     if "deductible_amount" in business and (not isinstance(business["deductible_amount"], int)
                                             or isinstance(business["deductible_amount"], bool)
                                             or business["deductible_amount"] < 0):
         raise ConditionError("deductible_amount must be an integer >= 0")
+    if "deductible_currency" in business and not (isinstance(business["deductible_currency"], str)
+                                                  and _CURRENCY_CODE.match(business["deductible_currency"])):
+        raise ConditionError("deductible_currency must be an upper-case three-letter currency code such as HKD")
     if business != conditions or aspect is not None:
         metadata["original_conditions"] = conditions
     return business, aspect, metadata

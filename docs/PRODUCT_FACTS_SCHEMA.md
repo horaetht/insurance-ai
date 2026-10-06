@@ -512,8 +512,11 @@ Migration：`20261008120000_product_fact_review_functions.sql`。**只在本地�
 ### 詞彙
 
 - 本機詞彙新增兩個條件：`deductible_amount`（integer）及 `deductible_currency`（enum），共 29 個條件。
-- `normalise_conditions` 要求兩者同時出現，而且金額是 ≥ 0 的整數。
-- 資料庫只檢查條件 key 是否在詞彙內，不檢查數值類型。
+- `normalise_conditions` 要求兩者同時出現（#34.1）：
+  - `deductible_amount` 必須是 ≥ 0 的整數。0 也要寫出，不可省略；不接受字串或 boolean。
+  - `deductible_currency` 必須是三個大寫英文字母的貨幣代碼，例如 `HKD`；不接受 `HK$` 或 `港元`。
+  - 語義指紋會隨金額及貨幣不同而不同，但 key 的次序不影響指紋。
+- 資料庫只檢查條件 key 是否在詞彙內，不檢查數值類型。這是已知缺口：數值類型只由 application 端（`normalise_conditions`）把關。
 - Development 詞彙仍然是 27 個。要寫入條款事實前，須另行批准詞彙的 dry-run 及 apply。
 
 ### 覆核頁

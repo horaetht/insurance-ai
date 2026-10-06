@@ -151,7 +151,10 @@ export function supabaseProfileLookup(baseUrl: string, secret: string, fetchImpl
     let rows: unknown;
     try {
       const response = await fetchImpl(url, { headers: secretKeyHeaders(secret), signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) });
-      if (!response.ok) throw new AuthError("auth_unavailable");
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {}); // release the connection; the error body is never read
+        throw new AuthError("auth_unavailable");
+      }
       rows = await response.json();
     } catch {
       throw new AuthError("auth_unavailable");

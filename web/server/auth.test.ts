@@ -187,6 +187,8 @@ describe("profile checks", () => {
       (s: ReturnType<typeof fakeSupabase>["state"]) => { s.profileBody = "not json"; },
       (s: ReturnType<typeof fakeSupabase>["state"]) => { s.profileBody = JSON.stringify({ rows: [] }); },
       (s: ReturnType<typeof fakeSupabase>["state"]) => { s.profileBody = JSON.stringify([{ user_id: IDS.agent }]); },
+      // More than one row for a primary key cannot happen; if it ever does, refuse rather than pick one.
+      (s: ReturnType<typeof fakeSupabase>["state"]) => { s.profileBody = JSON.stringify([s.profiles.get(IDS.agent), s.profiles.get(IDS.admin)]); },
     ]) {
       const { auth, state } = fakeSupabase([key]);
       setup(state);

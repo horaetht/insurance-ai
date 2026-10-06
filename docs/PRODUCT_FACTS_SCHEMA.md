@@ -1,6 +1,6 @@
 # Product Facts 資料庫 schema（#31，設計）
 
-狀態：#31 設計已批准；#31.5 已完成加固。**只有本地 migration 及測試，尚未套用到任何 Supabase 項目。**
+狀態：#31 設計已批准；#31.5 已完成加固。本文件涉及的 migration（`20261006120000` 至 `20261009120000`）已經逐個授權套用到 Development `insurance-ai-dev`，**從未套用到 Production**。Development 現有 418 項事實（證據 801 段），數目及校驗碼見 `docs/PHASE_34_REPORT.md`。
 
 - Migration：`supabase/migrations/20261006120000_product_facts_schema.sql`
 - 詞彙種子：`data/catalog/product-fact-vocabulary.json`
@@ -351,7 +351,7 @@ staging 事實 JSON ─→ db_records.transform（唯一的轉換路徑）─→
 
 ## 17. 人工覆核流程（#33）
 
-Migration：`20261008120000_product_fact_review_functions.sql`。**只在本地，未套用到 Development。**
+Migration：`20261008120000_product_fact_review_functions.sql`。已授權套用到 Development，從未套用到 Production。
 
 ### 動作
 
@@ -717,9 +717,9 @@ Migration：`20261009120000_product_fact_contractual_workflow.sql`。所有函�
 
 `policy_bulk manifest --completed-from-manifest <較早的 manifest>`：把一份已全部套用的 manifest 中所有事實視為已完成，新的 manifest 就只包含新增的工作。
 
-### VHIS 的 5 項（現時狀態：proposed）
+### VHIS 的 5 項（現時狀態：approved，已匯入 Development）
 
-全部建議分類為 REFINES，詳細理由見決定檔案。
+5 項全部由產品負責人批准為 REFINES，已經匯入 Development，並各自建立 refines 關係。詳細理由見決定檔案。
 
 - **地域範圍（智選、精選）：** 條款與冊子對「亞洲」的釋義相同（條款第 37 頁、冊子註 5），都包括澳洲及新西蘭。條款另外列出了個別保障項目的地域例外。
 - **病房級別（智選、精選、優選）：** 條款把冊子表格中兩行合併成一條規則說明。冊子第 19 頁的保障表也列明「亞洲以外（只適用於急症治療）」及「美國（只適用於急症治療）」所適用的病房，與條款相同。

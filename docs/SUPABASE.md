@@ -1,11 +1,23 @@
 # Supabase 開發流程（#26）
 
-## 現況（2026-10-03）
+## 現況（Phase 34 結束，2026-10-05）
 
-- repo **沒有**連接任何遠端 Supabase project：沒有 project ref、URL、publishable／anon key、service role／secret key，亦沒有 `.env` 或 Vercel 環境變數參考 Supabase。
-- 沒有 development／production 之分，因為目前未有任何 project 與 repo 關聯。
-- repo 內只有 `supabase/config.toml`（`supabase init` 產生的本地設定，不含 secret）、`supabase/migrations/` 及 `supabase/seed.sql`。
-- 所有 migration **未曾套用到任何遠端 project**；驗證只在 PGlite（WASM 版 PostgreSQL 17）中進行，見下文。
+- **Development**：project `insurance-ai-dev`（ref `pnpqygovifkiblnlxcnd`，記錄在 `supabase/development-project.json`；ref 不是 secret）。
+  - 8 個 migration（`20261002120000` 至 `20261009120000`）已經逐個授權，以 `supabase db push` 套用；本機與遠端的 migration 清單一致。
+  - 沒有執行 `seed.sql`。
+- **Production**：從未套用任何 migration，也沒有寫入任何資料。repo 不含 Production 的 project ref、URL 或 key。
+- repo 不含任何 key 或資料庫密碼。寫入工具及本機覆核 API 只從伺服器端的環境變數讀取 `SUPABASE_SECRET_KEY`。
+- Development 已有 Product Catalog 及 Product Facts 資料。事實全部經寫入工具建立，除了 Phase 33 的 3 項覆核決定外，全部仍是 needs_review。Phase 34 結束時的基準如下（重算方法見 `supabase/checks/phase34_baseline.sql` 及 `docs/PHASE_34_REPORT.md`）：
+
+| 項目 | 數目 |
+| --- | --- |
+| Catalog（insurers／products／versions／documents／sources） | 1 / 7 / 7 / 11 / 18 |
+| 事實類型／條件 | 103 / 29 |
+| product_facts | 418 |
+| product_fact_evidence | 801 |
+| product_fact_review_events | 4 |
+| product_fact_authority_events | 81 |
+| product_fact_relations | 20 |
 
 ## 環境分工
 
@@ -21,9 +33,9 @@
 - 每個 migration 先在 Local（PGlite 測試）通過，再推到 Development，人手檢查後才可考慮 Production。
 - Production 不執行 `seed.sql`，不用來測試 migration。
 
-## 需要用戶人手完成的步驟（尚未進行）
+## 需要用戶人手完成的步驟（Development 已完成）
 
-本 repo 的自動化工具不會建立或修改任何遠端資源。如決定使用 Development project：
+`insurance-ai-dev` 已按以下步驟建立及連結；Production 仍未進行任何步驟。本 repo 的自動化工具不會建立或修改任何遠端資源。日後如要另建 Development project：
 
 1. 在 Supabase Dashboard 建立**新的** project，名稱清楚標示，例如 `insurance-ai-dev`；region 按團隊資料政策選擇（香港用戶可考慮 Singapore／Tokyo，須團隊確認）。
 2. 建立時保留預設的 Data API 設定即可。migration 已明確設定權限，所以無論「automatically expose new tables」是否開啟，結果都相同。
@@ -78,7 +90,7 @@ npx supabase@2.117.0 migration up # 只套用未執行的 migration
 | `SUPABASE_PUBLISHABLE_KEY` | publishable key（舊稱 anon key）；受 RLS 限制 | 可以，但目前產品目錄對瀏覽器角色全部拒絕 |
 | `SUPABASE_SECRET_KEY` | secret key（舊稱 service_role key）；**略過 RLS** | **絕不可以**：只放伺服器端，不可加 `VITE_` 前綴，不可放進 repo |
 
-Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。目前所有程式都沒有讀取這些變數。
+Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。目前 Vercel 部署出去的程式都沒有讀取這些變數。只有本機執行的工具會讀取：寫入工具及本機覆核 API（`web/server/productFactReview.ts`）讀取 `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` 及 `SUPABASE_SECRET_KEY`，而且只接受 Development 的 ref。
 
 ## 寫入資料庫前的規則
 

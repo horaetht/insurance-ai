@@ -94,6 +94,40 @@ describe("CONFIRMS: one fact, brochure and policy evidence, contractual authorit
     expect(await count("product_fact_review_events")).toBe(0); // not a review decision
   });
 
+  it("final audit guard: one confirmation is exactly one event; a direct change is still audited as a system event", async () => {
+    const all = () => service<Record<string, unknown>>(
+      `select product_fact_id, event_type, old_authority, new_authority, product_document_id, evidence_ids, actor_kind, actor_id,
+              correlation_id, transaction_id from public.product_fact_authority_events order by seq`);
+    // A. the RPC: product_summary / needs_review → contractual, one canonical event, no authority_changed beside it
+    const fact = brochureFact("grace_period");
+    expect(await factRow(fact.id)).toMatchObject({ source_authority: "product_summary", review_status: "needs_review" });
+    const correlation = randomUUID();
+    const result = await confirm(fact.id, { correlation_id: correlation }) as { evidence_ids: string[] };
+    const policyRows = (await evidenceOf(fact.id)).filter((e) => e.document_type === "policy_provisions");
+    expect(policyRows).toHaveLength(1);
+    expect(result.evidence_ids).toEqual([policyRows[0].id]);
+    expect((await factRow(fact.id)).source_authority).toBe("contractual");
+    const events = await all();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ product_fact_id: fact.id, event_type: "contractual_evidence_attached", old_authority: "product_summary",
+      new_authority: "contractual", product_document_id: policyDoc, evidence_ids: [policyRows[0].id], actor_kind: "reviewer",
+      actor_id: REVIEWER, correlation_id: correlation });
+    expect(Number(events[0].transaction_id)).toBeGreaterThan(0);
+
+    // B. a direct authority change outside the RPC, in a controlled transaction: one system event
+    const other = brochureFact("annual_benefit_limit", "甲");
+    await asServiceRole(db, async (tx) => {
+      await tx.query(`insert into public.product_fact_evidence (product_fact_id, product_document_id, page_number, evidence_text)
+                      values ($1, $2, 52, '合成保障表')`, [other.id, policyDoc]);
+      await tx.query("update public.product_facts set source_authority = 'contractual' where id = $1", [other.id]);
+    });
+    const after = await all();
+    expect(after).toHaveLength(2);
+    expect(after[1]).toMatchObject({ product_fact_id: other.id, event_type: "authority_changed", old_authority: "product_summary",
+      new_authority: "contractual", actor_kind: "system", actor_id: null, product_document_id: null });
+    expect(after.filter((e) => e.product_fact_id === fact.id)).toHaveLength(1); // still one for the confirmed fact
+  });
+
   it("an approved fact stays approved with the same reviewer, time and note", async () => {
     const fact = brochureFact("grace_period");
     await rpc("product_fact_review_approve", { fact_id: fact.id, reviewer_id: REVIEWER, note: "核對冊子" });

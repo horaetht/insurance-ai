@@ -1,5 +1,5 @@
 // Shared PGlite setup for the catalog database tests: every supabase/migrations/*.sql file in order, then the
-// dev seed, with the anon / authenticated / service_role roles that Supabase provides.
+// dev seed, with the anon / authenticated / service_role roles that Supabase provides and a minimal auth.users.
 import { readFileSync, readdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
@@ -15,9 +15,14 @@ export const CATALOG_TABLES = ["insurers", "products", "product_versions", "prod
 // Product Facts (#31). Every public table must be listed here: the access tests check them all.
 export const FACT_TABLES = ["product_fact_types", "product_condition_keys", "product_facts", "product_fact_evidence"];
 // Append-only, so service_role has SELECT and INSERT only: review audit log (#33), authority audit log and fact
-// relations (#34.2).
-export const APPEND_ONLY_TABLES = ["product_fact_review_events", "product_fact_authority_events", "product_fact_relations"];
-export const PUBLIC_TABLES = [...CATALOG_TABLES, ...FACT_TABLES, ...APPEND_ONLY_TABLES];
+// relations (#34.2), agent profile audit log (#49).
+export const APPEND_ONLY_TABLES = [
+  "product_fact_review_events", "product_fact_authority_events", "product_fact_relations", "agent_profile_events",
+];
+// Never deleted, so service_role has SELECT, INSERT and UPDATE only: agent profiles (#49).
+export const NO_DELETE_TABLES = ["agent_profiles"];
+export const AGENT_TABLES = ["agent_profiles", "agent_profile_events"];
+export const PUBLIC_TABLES = [...CATALOG_TABLES, ...FACT_TABLES, ...APPEND_ONLY_TABLES, ...NO_DELETE_TABLES];
 
 // defaultGrants: Supabase's usual default privileges, where new public tables and functions are granted to all
 // three API roles. A project created without "automatically expose new tables" has none; both must behave the same.
@@ -28,6 +33,10 @@ export async function createDatabase(defaultGrants: boolean, { withSeed = true }
     create role authenticated nologin;
     create role service_role nologin bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
+    -- Supabase Auth owns auth.users; the migrations only reference its primary key (agent_profiles, #49). Nothing else
+    -- of Supabase Auth is modelled, and the API roles get no privilege on it here.
+    create schema auth;
+    create table auth.users (id uuid primary key);
   `);
   if (defaultGrants) {
     await database.exec(`

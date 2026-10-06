@@ -3,8 +3,9 @@
 ## 現況（Phase 34 結束，2026-10-05）
 
 - **Development**：project `insurance-ai-dev`（ref `pnpqygovifkiblnlxcnd`，記錄在 `supabase/development-project.json`；ref 不是 secret）。
-  - 8 個 migration（`20261002120000` 至 `20261009120000`）已經逐個授權，以 `supabase db push` 套用；本機與遠端的 migration 清單一致。
+  - 9 個 migration（`20261002120000` 至 `20261010120000`）已經逐個授權，以 `supabase db push` 套用；本機與遠端的 migration 清單一致。
   - 沒有執行 `seed.sql`。
+  - `20261011120000_agent_profiles.sql`（#49）**只在本機及 PGlite 測試**，未套用到 Development；套用需另行授權，先 `db push --dry-run`。
 - **Production**：從未套用任何 migration，也沒有寫入任何資料。repo 不含 Production 的 project ref、URL 或 key。
 - repo 不含任何 key 或資料庫密碼。寫入工具及本機覆核 API 只從伺服器端的環境變數讀取 `SUPABASE_SECRET_KEY`。
 - Development 已有 Product Catalog 及 Product Facts 資料。事實全部經寫入工具建立，除了 Phase 33 的 3 項覆核決定外，全部仍是 needs_review。Phase 34 結束時的基準如下（重算方法見 `supabase/checks/phase34_baseline.sql` 及 `docs/PHASE_34_REPORT.md`）：
@@ -78,9 +79,23 @@ npx supabase@2.117.0 migration up # 只套用未執行的 migration
 
 `cd web && npm test` 會在 PGlite 中執行 `supabase/migrations/*.sql`（按時間戳順序）及 `seed.sql`，並模擬 Supabase 的 `anon`／`authenticated`／`service_role` 角色。測試分兩種 project 情況：有及沒有 Supabase 預設 table 權限。
 
+PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的 `auth.users (id uuid primary key)`，讓 `agent_profiles` 的 FK 及 RESTRICT 刪除限制可以測試。它不模擬 Supabase Auth 的其他部分（登入、session、JWT、ban、帳戶設定），這些只能在 Development 驗證。
+
 能證明：SQL 可以在 PostgreSQL 17 解析及執行；FK、unique、check、NOT NULL、trigger 及刪除限制；瀏覽器角色無法讀寫或 TRUNCATE；`service_role` 只有 SELECT／INSERT／UPDATE／DELETE（TRUNCATE 被明確撤銷，因為 Supabase project 預設權限可能會自動授予）。
 
 **不能證明**：遠端 project 已有的物件是否衝突、Supabase 平台的實際預設權限、PostgREST／Data API 行為、Supabase advisors 結果、網絡及連線設定。這些只能在 Development project 驗證。
+
+## Agent 帳戶資料庫基礎（#49）
+
+設計及規則詳見 [AGENT_AUTH.md](AGENT_AUTH.md)。重點：
+
+- `public.agent_profiles` 是 role（agent／manager／admin）及 status（active／disabled）**唯一的授權來源**。不使用 `auth.users` 的 `user_metadata`／`app_metadata` 或 JWT role claim 作授權判斷。
+- 沒有瀏覽器存取：RLS 開啟、沒有 policy，`anon`／`authenticated` 沒有任何 table 或 function 權限。所有改動經 service_role 專用的 `agent_profile_*` 函式，每次改動與 `agent_profile_events` 審計事件在同一 transaction 內，由資料庫雙向強制。
+- `auth.users` 永不硬刪：`agent_profiles.user_id` 是 `ON DELETE RESTRICT`；離職用 disabled。
+- 不開放 public sign-up；帳戶由 admin 建立（admin CLI 及 Auth Admin API 屬之後的 issue）。
+- 不儲存真實客戶資料，也不複製 email。
+- `supabase/config.toml` 的 `[auth]` 設定（關閉 sign-up、密碼最短 12）**只影響本機 Supabase stack**，不會改變遠端 `insurance-ai-dev` 的 Auth 設定；遠端設定由用戶在 Dashboard 手動處理。
+- Reviewer 身份（`PRODUCT_FACT_REVIEWER_ID`、`reviewer_id`）不在 #49 範圍，沒有改動，也沒有加 FK。
 
 ## 環境變數命名（日後使用，目前未設定）
 

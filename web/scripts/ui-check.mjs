@@ -806,6 +806,19 @@ async function authFlows(browser) {
     check(page.auth.logoutScopes.includes("local") && page.auth.logoutsAnswered === 0, `${label}: sign-out request not sent and held (${page.auth.logoutScopes}, ${page.auth.logoutsAnswered})`);
     check(!(await appShown(page)), `${label}: app still shown`);
 
+    // A copy of the tab opened now gets a copy of this tab's sessionStorage (window.open) while this page keeps running:
+    // what a reload at this instant would find. A real reload alone is weaker: it aborts the held /logout, and the
+    // aborted request lets an old client clear storage while the page unloads.
+    const copyCalls = { me: 0, supabase: 0 };
+    await page.context().route("**/api/me", (route) => { copyCalls.me += 1; return route.fulfill({ status: 200, json: AGENT }); });
+    await page.context().route(`${AUTH_ORIGIN}/**`, (route) => { copyCalls.supabase += 1; return route.fulfill({ status: 204, headers: CORS }); });
+    const [copy] = await Promise.all([page.waitForEvent("popup"), page.evaluate(() => void window.open(location.href))]);
+    await copy.waitForLoadState("load");
+    check(await eventually(() => copy.locator(".auth-card form").isVisible(), 3000), `${label}: a copy of the tab did not show the login page`);
+    check(!(await appShown(copy)), `${label}: a copy of the tab restored the app`);
+    check(copyCalls.me === 0 && copyCalls.supabase === 0, `${label}: a copy of the tab called /api/me ${copyCalls.me}x, Supabase ${copyCalls.supabase}x`);
+    await copy.close();
+
     const meCalls = page.auth.meCalls.length;
     const tokenCalls = page.auth.tokenCalls;
     await page.reload({ waitUntil: "networkidle" }); // immediately, while /logout is still unanswered

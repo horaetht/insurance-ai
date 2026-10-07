@@ -207,7 +207,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 
 **測試**（不連網）：`src/auth/*.test.ts` 以假的 Supabase client 及 `/api` 測試狀態轉換、錯誤處理、登出、token refresh、`authorizedFetch`；`supabase.test.ts` 以**真實的 supabase-js** 配合假的 Auth API 證明 session 只存在 sessionStorage、重新整理可還原、過期會 refresh、登出只撤銷本 session，而且 localStorage 從未被讀寫（Node 環境）。`ui:check`（Chromium）以合成 session 及 stub 測試登入頁、錯誤、loading、blocked、重試、登出、重新整理、Bearer header，以及 token 不出現在 DOM、URL、console。
 
-**#57 的測試刻意令登出請求一直不回應**，不以等待後的結果判定：controller（假 client）及 `supabase.test.ts`（真實 supabase-js）在每次狀態改變的當下記錄 storage，證明 account_disabled、401、一般登出的畫面出現時 auth key 已是 0、伺服器仍收到以舊 token 發出的 `scope=local` 登出、立即重新整理顯示登入頁且沒有 `/api/me` 或 token 請求；另有逾時後舊 client 的 refresh／登出遲到、及登出未完成時重新登入的測試。`ui:check` 以 Playwright 攔住 `/auth/v1/logout` 不回應，用 MutationObserver 在訊息第一次出現的同一個 DOM 變動中讀取 sessionStorage，再立即重新整理。把次序改回舊做法（先顯示畫面、或登出完成後才清除、或清除時不隔離舊 client）會令這些測試失敗（已驗證）。
+**#57 的測試刻意令登出請求一直不回應**，不以等待後的結果判定：controller（假 client）及 `supabase.test.ts`（真實 supabase-js）在每次狀態改變的當下記錄 storage，證明 account_disabled、401、一般登出的畫面出現時 auth key 已是 0、伺服器仍收到以舊 token 發出的 `scope=local` 登出、立即重新整理顯示登入頁且沒有 `/api/me` 或 token 請求；另有逾時後舊 client 的 refresh／登出遲到、及登出未完成時重新登入的測試。`ui:check` 以 Playwright 攔住 `/auth/v1/logout` 不回應，用 MutationObserver 在訊息第一次出現的同一個 DOM 變動中讀取 sessionStorage；然後以 `window.open` 複製分頁（新分頁得到當下 sessionStorage 的副本，原頁面不會卸載），確認副本只顯示登入頁、沒有 `/api/me`；最後再實際重新整理。只靠實際重新整理不足夠：它會中止被攔住的登出請求，令舊做法也可能在頁面卸載時剛好清除 storage（已在 Chromium 觀察到）。把次序改回舊做法（先顯示畫面、或登出完成後才清除、或清除時不隔離舊 client）會令這些測試失敗（已驗證）。
 
 ## 之後的 issue（未實作）
 

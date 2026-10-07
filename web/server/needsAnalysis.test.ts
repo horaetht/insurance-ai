@@ -658,7 +658,7 @@ describe("POST /api/needs-analysis requires an active agent", () => {
       [await bearer({ sub: IDS.disabled }), 403, "account_disabled"],
     ];
     for (const [headers, status, error] of refused) expect(await call(headers), error).toEqual([status, error]);
-    expect(await call(await bearer(), undefined, createAgentAuthFromEnv({}).auth)).toEqual([503, "auth_not_configured"]);
+    expect(await call(await bearer(), undefined, createAgentAuthFromEnv({}, { platform: "local" }).auth)).toEqual([503, "auth_not_configured"]);
     fake.state.profileStatus = 500;
     expect(await call(await bearer())).toEqual([503, "auth_unavailable"]);
     expect(openaiSdk.create).not.toHaveBeenCalled();

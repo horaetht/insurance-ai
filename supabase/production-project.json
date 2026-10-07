@@ -1,0 +1,5 @@
+{
+  "purpose": "The only Supabase project that Production agent auth may use (#56). A project ref is not a secret. null until the Production project exists and its ref is reviewed: until then every Production build fails its auth preflight and Production agent auth answers 503 auth_not_configured.",
+  "project_ref": null,
+  "name": null
+}

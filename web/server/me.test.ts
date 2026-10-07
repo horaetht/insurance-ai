@@ -41,7 +41,7 @@ describe("GET /api/me", () => {
       .toMatchObject({ status: 403, body: { error: "account_disabled" } });
     expect(await reply(await handleMeRequest(withBearer(await accessToken(key, { sub: IDS.stranger })), auth)))
       .toMatchObject({ status: 403, body: { error: "no_profile" } });
-    const unconfigured = createAgentAuthFromEnv({}).auth;
+    const unconfigured = createAgentAuthFromEnv({}, { platform: "local" }).auth;
     expect(await reply(await handleMeRequest(withBearer(await accessToken(key)), unconfigured)))
       .toMatchObject({ status: 503, body: { error: "auth_not_configured" } });
     expect(await reply(await handleMeRequest(new Request("http://localhost/api/me", { method: "POST" }), auth)))

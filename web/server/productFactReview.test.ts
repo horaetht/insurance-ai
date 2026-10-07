@@ -163,6 +163,15 @@ describe("Development transport and guard", () => {
       expect(built.rpc).toBeNull();
       expect(problems).toContain("not_development");
     }
+    // #56 lets agent auth use a Production project; the review API stays Development-only in every deployment.
+    const prod = "prodprojectref000000";
+    for (const env of [
+      { ...good, SUPABASE_PROJECT_REF: prod, EXPECTED_SUPABASE_PROJECT_REF: prod, VERCEL: "1", VERCEL_ENV: "production" },
+      { ...good, SUPABASE_PROJECT_REF: prod, EXPECTED_SUPABASE_PROJECT_REF: prod },
+    ]) {
+      const { service: built, problems } = createReviewServiceFromEnv(env, { fetchImpl: vi.fn() });
+      expect([built.rpc, problems]).toEqual([null, ["not_development"]]);
+    }
     const { service: noSecret, problems } = createReviewServiceFromEnv({ ...good, SUPABASE_SECRET_KEY: "" }, { fetchImpl: vi.fn() });
     expect([noSecret.rpc, problems]).toEqual([null, ["missing_secret"]]);
     const { service: badReviewer, problems: reviewerProblems } = createReviewServiceFromEnv({ ...good, PRODUCT_FACT_REVIEWER_ID: "admin" }, { fetchImpl: vi.fn() });

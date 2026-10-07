@@ -3,6 +3,7 @@
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthError, createAgentAuthFromEnv, type AgentRole } from "./auth.ts";
+import { developmentProjectRef, productionProjectRef } from "./supabaseEnv.ts";
 import { IDS, TEST_ENV, TEST_ISSUER, TEST_REF, TEST_SECRET, accessToken, fakeSupabase, signingKey, withBearer, type SigningKey } from "./testAuth.ts";
 
 let key: SigningKey;
@@ -89,7 +90,7 @@ describe("access token verification", () => {
   it("refuses HS256 (the legacy shared secret) and unsigned tokens, even with SUPABASE_JWT_SECRET in the environment", async () => {
     const jwtSecret = "legacy-jwt-secret-that-must-not-be-used-000000";
     const fake = fakeSupabase([key]);
-    const { auth } = createAgentAuthFromEnv({ ...TEST_ENV, SUPABASE_JWT_SECRET: jwtSecret }, { fetchImpl: fake.fetchImpl, developmentRef: TEST_REF });
+    const { auth } = createAgentAuthFromEnv({ ...TEST_ENV, SUPABASE_JWT_SECRET: jwtSecret }, { platform: "local", fetchImpl: fake.fetchImpl, developmentRef: TEST_REF });
     const now = Math.floor(Date.now() / 1000);
     const claims = { iss: TEST_ISSUER, aud: "authenticated", sub: IDS.admin, exp: now + 3600 };
     const hs256 = await new SignJWT(claims).setProtectedHeader({ alg: "HS256", kid: "key-1" }).sign(new TextEncoder().encode(jwtSecret));
@@ -122,7 +123,7 @@ describe("access token verification", () => {
     down.state.jwksStatus = 500;
     expect(await outcome(down.auth.requireAgent(withBearer(await accessToken(key))))).toBe("auth_unavailable");
     const failing = fakeSupabase([key]);
-    const { auth } = createAgentAuthFromEnv(TEST_ENV, {
+    const { auth } = createAgentAuthFromEnv(TEST_ENV, { platform: "local",
       fetchImpl: (async () => { throw new TypeError("network down"); }) as typeof fetch, developmentRef: TEST_REF,
     });
     expect(await outcome(auth.requireAgent(withBearer(await accessToken(key))))).toBe("auth_unavailable");
@@ -215,30 +216,120 @@ describe("identity comes only from the verified token and agent_profiles", () =>
   });
 });
 
-describe("configuration", () => {
-  const notConfigured = async (env: Record<string, string | undefined>, developmentRef: string | null = TEST_REF) => {
-    const fake = fakeSupabase([key]);
-    const { auth, problems } = createAgentAuthFromEnv(env, { fetchImpl: fake.fetchImpl, developmentRef });
+describe("configuration (#56): the deployment picks the one project agent auth may use", () => {
+  // Synthetic refs: TEST_REF plays the committed Development project, PROD_REF the committed Production project.
+  const PROD_REF = "prodprojectref000000";
+  const REFS = { developmentRef: TEST_REF, productionRef: PROD_REF };
+  const envFor = (ref: string, extra: Record<string, string | undefined> = {}) => ({
+    SUPABASE_URL: `https://${ref}.supabase.co`, SUPABASE_SECRET_KEY: TEST_SECRET, SUPABASE_PROJECT_REF: ref, EXPECTED_SUPABASE_PROJECT_REF: ref, ...extra,
+  });
+  type Options = Parameters<typeof createAgentAuthFromEnv>[1];
+  const problemsOf = (env: Record<string, string | undefined>, options: Options) => createAgentAuthFromEnv(env, options).problems;
+  /** A refused configuration: every request is 503 auth_not_configured and nothing reaches the network. */
+  const refused = async (env: Record<string, string | undefined>, options: Omit<Options, "fetchImpl">) => {
+    const fetchImpl = vi.fn(async () => Response.json({}));
+    const { auth, problems } = createAgentAuthFromEnv(env, { ...options, fetchImpl: fetchImpl as unknown as typeof fetch });
     const code = await outcome(auth.requireAgent(withBearer(await accessToken(key))));
-    expect(fake.state.jwksCalls + fake.state.profileRequests.length).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
     return [code, problems];
   };
 
-  it("is configured only with the Development ref, its exact https URL and a secret", async () => {
-    expect(createAgentAuthFromEnv(TEST_ENV, { developmentRef: TEST_REF }).problems).toEqual([]);
-    expect(await notConfigured({})).toEqual(["auth_not_configured", ["not_development", "missing_url", "missing_secret"]]);
-    expect(await notConfigured({ ...TEST_ENV, SUPABASE_SECRET_KEY: "" })).toEqual(["auth_not_configured", ["missing_secret"]]);
-    expect(await notConfigured({ ...TEST_ENV, EXPECTED_SUPABASE_PROJECT_REF: "productionref0000000" })).toEqual(["auth_not_configured", ["not_development"]]);
-    expect(await notConfigured(TEST_ENV, null)).toEqual(["auth_not_configured", ["not_development", "invalid_url"]]);
+  it.each([
+    // [platform, VERCEL_ENV, project the variables name, problems]
+    ["vercel", "production", PROD_REF, []],
+    ["vercel", "production", TEST_REF, ["wrong_project"]], // Production pointed at Development
+    ["vercel", "preview", TEST_REF, []],
+    ["vercel", "preview", PROD_REF, ["wrong_project"]], // Preview pointed at Production
+    ["vercel", "development", TEST_REF, []], // vercel dev
+    ["vercel", "development", PROD_REF, ["wrong_project"]],
+    ["local", undefined, TEST_REF, []],
+    ["local", undefined, PROD_REF, ["wrong_project"]],
+    ["local", "production", PROD_REF, ["wrong_project"]], // a local process is Development whatever VERCEL_ENV says
+    ["local", "production", TEST_REF, []],
+  ] as const)("%s with VERCEL_ENV=%s and the variables naming %s: %j", async (platform, vercelEnv, ref, expected) => {
+    const env = envFor(ref, { VERCEL_ENV: vercelEnv });
+    expect(problemsOf(env, { platform, ...REFS })).toEqual(expected);
+    if (expected.length) expect(await refused(env, { platform, ...REFS })).toEqual(["auth_not_configured", expected]);
+  });
+
+  it("a Vercel deployment whose environment is missing or unknown is refused, never treated as Production or Development", async () => {
+    for (const vercelEnv of [undefined, "", "Production", "staging", "prod", " production"]) {
+      for (const ref of [PROD_REF, TEST_REF]) {
+        expect(await refused(envFor(ref, { VERCEL_ENV: vercelEnv }), { platform: "vercel", ...REFS }), `${vercelEnv}/${ref}`)
+          .toEqual(["auth_not_configured", ["unknown_environment"]]);
+      }
+    }
+  });
+
+  it("Production is refused while the committed Production ref is not set (null), even with consistent variables", async () => {
+    for (const productionRef of [null, ""]) {
+      for (const ref of [PROD_REF, TEST_REF]) {
+        expect(await refused(envFor(ref, { VERCEL_ENV: "production" }), { platform: "vercel", developmentRef: TEST_REF, productionRef }))
+          .toEqual(["auth_not_configured", ["project_not_set"]]);
+      }
+    }
+    // Preview and local do not need it.
+    expect(problemsOf(envFor(TEST_REF, { VERCEL_ENV: "preview" }), { platform: "vercel", developmentRef: TEST_REF, productionRef: null })).toEqual([]);
+  });
+
+  it("two variables that are wrong in the same way do not pass: the expected ref comes from the committed file", async () => {
+    const OTHER = "someotherprojectref0";
+    expect(await refused(envFor(OTHER, { VERCEL_ENV: "production" }), { platform: "vercel", ...REFS })).toEqual(["auth_not_configured", ["wrong_project"]]);
+    expect(await refused(envFor(OTHER, { VERCEL_ENV: "preview" }), { platform: "vercel", ...REFS })).toEqual(["auth_not_configured", ["wrong_project"]]);
+  });
+
+  it("the URL and both refs must all name the same committed project", async () => {
+    const production = { platform: "vercel", ...REFS } as const;
+    const prod = envFor(PROD_REF, { VERCEL_ENV: "production" });
+    for (const env of [
+      { ...prod, SUPABASE_URL: `https://${TEST_REF}.supabase.co` }, // URL ≠ refs
+      { ...prod, SUPABASE_PROJECT_REF: TEST_REF },
+      { ...prod, EXPECTED_SUPABASE_PROJECT_REF: TEST_REF },
+      { ...prod, SUPABASE_PROJECT_REF: undefined },
+    ]) {
+      expect(await refused(env, production)).toEqual(["auth_not_configured", ["wrong_project"]]);
+    }
+    // A configured Production deployment talks to the Production project only.
+    const urls: string[] = [];
+    const { auth } = createAgentAuthFromEnv(prod, { ...production, fetchImpl: (async (input: string | URL) => {
+      urls.push(String(input));
+      return new Response("down", { status: 500 });
+    }) as typeof fetch });
+    expect(await outcome(auth.requireAgent(withBearer(await accessToken(key))))).toBe("auth_unavailable");
+    expect(urls).toEqual([`https://${PROD_REF}.supabase.co/auth/v1/.well-known/jwks.json`]);
+  });
+
+  it("needs an exact https URL and a secret", async () => {
+    const local = { platform: "local", ...REFS } as const;
+    expect(problemsOf(TEST_ENV, local)).toEqual([]);
+    expect(await refused({}, local)).toEqual(["auth_not_configured", ["wrong_project", "missing_url", "missing_secret"]]);
+    expect(await refused({}, { platform: "vercel", ...REFS })).toEqual(["auth_not_configured", ["unknown_environment", "missing_url", "missing_secret"]]);
+    expect(await refused({ ...TEST_ENV, SUPABASE_SECRET_KEY: "" }, local)).toEqual(["auth_not_configured", ["missing_secret"]]);
+    expect(await refused(TEST_ENV, { platform: "local", developmentRef: null, productionRef: PROD_REF })).toEqual(["auth_not_configured", ["project_not_set"]]);
     for (const url of [
       `http://${TEST_REF}.supabase.co`, `https://${TEST_REF}.supabase.co/rest/v1`, `https://${TEST_REF}.supabase.co?x=1`,
-      "https://productionref0000000.supabase.co", `https://${TEST_REF}.supabase.co.evil.example`, `https://user:pw@${TEST_REF}.supabase.co`,
-      `https://${TEST_REF}.supabase.co:8443`, "not a url",
+      `https://${TEST_REF}.supabase.co.evil.example`, `https://user:pw@${TEST_REF}.supabase.co`, `https://${TEST_REF}.supabase.co:8443`, "not a url",
     ]) {
-      expect(await notConfigured({ ...TEST_ENV, SUPABASE_URL: url }), url).toEqual(["auth_not_configured", ["invalid_url"]]);
+      expect(await refused({ ...TEST_ENV, SUPABASE_URL: url }, local), url).toEqual(["auth_not_configured", ["invalid_url"]]);
     }
     // A trailing slash is the same URL.
-    expect(createAgentAuthFromEnv({ ...TEST_ENV, SUPABASE_URL: `${TEST_ENV.SUPABASE_URL}/` }, { developmentRef: TEST_REF }).problems).toEqual([]);
+    expect(problemsOf({ ...TEST_ENV, SUPABASE_URL: `${TEST_ENV.SUPABASE_URL}/` }, local)).toEqual([]);
+  });
+
+  it("logs nothing but codes when refused (the Functions log `config_error=<codes>`)", () => {
+    const { problems } = createAgentAuthFromEnv(envFor(TEST_REF, { VERCEL_ENV: "production" }), { platform: "vercel", ...REFS });
+    expect(problems.join(",")).toBe("wrong_project");
+  });
+});
+
+describe("committed project files (#56)", () => {
+  it("the Production ref is not set yet, and the Development ref is the committed Development project", () => {
+    expect(productionProjectRef()).toBeNull();
+    expect(developmentProjectRef()).toMatch(/^[a-z0-9]{20}$/);
+    expect(productionProjectRef(() => JSON.stringify({ project_ref: "prodprojectref000000" }))).toBe("prodprojectref000000");
+    for (const body of ["{}", "not json", JSON.stringify({ project_ref: "TOO-SHORT" }), JSON.stringify({ project_ref: 12 })]) {
+      expect(productionProjectRef(() => body), body).toBeNull();
+    }
   });
 });
 

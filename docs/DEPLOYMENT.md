@@ -32,7 +32,7 @@
 
 ## AI 分析需求供應商設定
 
-`/api/needs-analysis` 先要求 active agent（#52，見 [AGENT_AUTH.md](AGENT_AUTH.md)）：沒有 Development Supabase 伺服器變數時回應 JSON 503 `auth_not_configured`；沒有有效 access token 時回應 401 `unauthenticated`。瀏覽器登入（#54）在 build 時需要 `VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（只可以是 publishable key；見下文「Agent 登入變數」）；沒有這兩個變數時 app 只顯示「此環境未設定登入」。目前 Vercel 沒有設定任何 auth 變數，也沒有帳戶，所以部署版本暫時無法登入或使用 AI 分析。通過驗證後，未設 AI 變數時回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
+`/api/needs-analysis` 先要求 active agent（#52，見 [AGENT_AUTH.md](AGENT_AUTH.md)）：沒有這個部署可用的 Supabase 伺服器變數時回應 JSON 503 `auth_not_configured`；沒有有效 access token 時回應 401 `unauthenticated`。瀏覽器登入（#54）在 build 時需要 `VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（只可以是 publishable key；見下文「Agent 登入變數」）；沒有這兩個變數時 app 只顯示「此環境未設定登入」。Production 沒有任何 auth 變數或帳戶：#53／#54 合併後，Production 在完成「Agent 登入變數」所列步驟前無法登入或使用 AI 分析（#56 的 build preflight 令這樣的 Production build 失敗，先前的 Production 版本保持上線）。通過驗證後，未設 AI 變數時回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
 
 計劃供應商為 **Azure OpenAI**（`AI_PROVIDER=azure_openai`）。直接 OpenAI（`openai`）、Anthropic（`anthropic`）及本地示範（`stub`）保留，但只在明確選擇時啟用。
 
@@ -75,19 +75,23 @@ Production 啟用需另行確認，步驟相同但環境選 Production。
 | `anthropic` | `ANTHROPIC_API_KEY`；可選 `AI_MODEL`（預設 `claude-opus-5-5`） | |
 | `stub` | 無 | 本地關鍵字示範，並非 AI，不可用於試用 |
 
-## Agent 登入變數（#52、#54；尚未設定）
+## Agent 登入變數（#52、#54、#56）
 
-登入需要以下變數，**目前 Vercel 沒有設定任何一個**。設定須另行授權，先只在 Preview（指向 Development project），Production 另行處理（Production auth 未設計，伺服器端驗證目前只接受 Development ref）。
+登入需要以下六個變數。**Preview**：2026-10-07 經授權只為分支 `feature/frontend-agent-login` 設定（指向 Development project）。**Production：沒有設定**，需另行授權。
 
-| 變數 | 位置 | 值 |
-|---|---|---|
-| `VITE_SUPABASE_URL` | 瀏覽器（build 時放入 bundle） | `https://<Development ref>.supabase.co` |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | 瀏覽器（build 時放入 bundle） | Development 的 **publishable** key（`sb_publishable_…`）。不可以是 secret／service-role key：app 會拒絕，`npm run build` 的 bundle check 亦會失敗 |
-| `SUPABASE_URL` | 伺服器 | 同上 URL |
-| `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` | 伺服器 | Development ref（Development guard） |
-| `SUPABASE_SECRET_KEY` | 伺服器，Sensitive | Development secret key；只供伺服器查 `agent_profiles`，絕不加 `VITE_` 前綴 |
+| 變數 | 位置 | Preview 的值 | Production 的值 |
+|---|---|---|---|
+| `VITE_SUPABASE_URL` | 瀏覽器（build 時放入 bundle） | `https://<Development ref>.supabase.co` | `https://<Production ref>.supabase.co` |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | 瀏覽器（build 時放入 bundle） | Development 的 **publishable** key（`sb_publishable_…`） | Production 的 publishable key |
+| `SUPABASE_URL` | 伺服器 | 同上 URL | 同上 URL |
+| `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` | 伺服器 | Development ref | Production ref |
+| `SUPABASE_SECRET_KEY` | 伺服器，**Sensitive** | Development secret key（`sb_secret_…`） | Production 專用的 secret key（`sb_secret_…`），不可沿用 Development 的 |
 
-`VITE_*` 變數在 build 時固定，改動後需要重新部署。設定前要確認 Development 已使用非對稱 JWT signing keys；Preview 端到端驗證（真實登入、`/api/me`、AI 分析、停用帳戶即時失效）亦需要一個合成帳戶，涉及一次性 bootstrap，要另行決定。
+- 伺服器只接受這個部署的 **committed** ref：Production 是 `supabase/production-project.json`，其他是 `supabase/development-project.json`（[AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」）。單靠環境變數不能把 Preview 指向 Production 或把 Production 指向 Development。
+- **Build preflight**（#56）：`npm run build` 在打包前核對上表六個變數、URL／ref、前後端同一 project、key 類型及 `VITE_*` 不含 secret；失敗時只列出代碼及變數名稱。**`production-project.json` 的 ref 仍是 `null`，所以目前每個 Production build 都會失敗**，Vercel 繼續提供上一個 Production 版本。
+- 正式 ref 只能在 Production project 建立並核對後，以 PR 提交到 `supabase/production-project.json`（ref 不是 secret）；不可填假值或 Development ref。
+- `VITE_*` 變數在 build 時固定，改動後需要重新部署。Production project 必須使用非對稱 JWT signing key（ES256／RS256），legacy HS256 token 一律被拒。
+- Vercel 的 System Environment Variables（`VERCEL_ENV`）必須保持自動提供：Function 沒有 `VERCEL_ENV` 時 agent auth 一律拒絕（`unknown_environment`）。2026-10-07 唯讀查核：已開啟。
 
 ## 本地與 CI 驗證
 

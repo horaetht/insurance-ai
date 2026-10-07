@@ -93,7 +93,7 @@ export function fakeSupabase(keys: SigningKey[]) {
     }
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
-  return { state, fetchImpl, auth: createAgentAuthFromEnv(TEST_ENV, { fetchImpl, developmentRef: TEST_REF }).auth };
+  return { state, fetchImpl, auth: createAgentAuthFromEnv(TEST_ENV, { platform: "local", fetchImpl, developmentRef: TEST_REF }).auth };
 }
 
 export const withBearer = (token: string, init: RequestInit = {}, url = "http://localhost/api/me") =>

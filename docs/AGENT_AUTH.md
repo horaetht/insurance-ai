@@ -1,15 +1,16 @@
 # Agent 帳戶與登入設計（Login / Agent Account phase）
 
-此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者只在本機測試，尚未 merge，亦未在 Preview 或真實 Supabase 驗證；也沒有任何帳戶，所以實際上還沒有人可以登入。不要聲稱登入已經可用。
+此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者尚未 merge，只在 Preview（Development project、合成測試帳戶）驗證過；Production 沒有任何 auth 設定或帳戶，所以實際上還沒有人可以在正式網址登入。不要聲稱登入已經可用。
 
-## 現況（2026-10-06）
+## 現況（2026-10-07）
 
-- 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用。
-- **沒有 bootstrap 任何 admin 或 profile**：`agent_profiles` 及 `agent_profile_events` 都是空的，Development 的**一次性 bootstrap 仍未使用**。
-- 沒有任何真實 agent 帳戶，也沒有建立 auth user。
+- 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用，**也還沒有 Production Supabase project**。
+- Development 的一次性 bootstrap **已在 Preview 端到端驗證時使用**（2026-10-07，經授權）：兩個合成測試帳戶（`@example.com`，名稱標示「（測試）」），一個 bootstrap admin、一個已停用的 agent，共 3 筆稽核事件；保留不刪。
+- 沒有任何真實 agent 帳戶。
+- **環境隔離（#56，未 merge）**：agent auth 依部署環境只接受一個 committed project；Production 的 ref（`supabase/production-project.json`）**尚未設定（`null`）**，所以 Production build 會失敗，Production auth 回應 503。見下文「環境隔離」。
 - **伺服器端驗證已實作（#52，PR #53，未 merge）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
 - **前端登入已在本機實作及測試（#54，疊加在 #53 之上，未 merge）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
-- **尚未在遠端驗證**：真實 Supabase Auth 登入、真實 JWKS、以真 token 呼叫 `/api/me`、Preview 端到端、真實帳戶／bootstrap、Production auth。所有測試都用合成 session 及 stub。
+- **Preview 端到端已驗證（2026-10-07，Development project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。**Production auth 尚未設定或驗證。** 本機測試仍只用合成 session 及 stub。
 - **未實作**：admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移、重設密碼、MFA。
 - 遠端 Auth 設定（包括 sign-up）及 Vercel 環境變數沒有改動。
 
@@ -128,7 +129,7 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 | 403 | `no_profile` | token 有效，但沒有 profile |
 | 403 | `account_disabled` | profile 已停用 |
 | 403 | `forbidden` | role 不在允許之內，或 profile 的 role／status 不合法 |
-| 503 | `auth_not_configured` | 伺服器沒有完整的 Development Supabase 設定 |
+| 503 | `auth_not_configured` | 伺服器沒有這個部署可用的完整 Supabase 設定（見「環境隔離」） |
 | 503 | `auth_unavailable` | 無法取得金鑰集或 profile（網絡、Supabase 錯誤、非預期回應） |
 
 `auth_unavailable` 是在指定的錯誤碼之外新增的：它與 `auth_not_configured` 一樣拒絕 request，但能分開「設定缺失」及「暫時無法查核」。回應只有固定錯誤碼，不含 token 內容、JOSE 或 Supabase 的錯誤訊息、email 或帳戶資料。Log 只記錄 `auth error=<code>`，token 驗證成功後再加 `user=<uuid>`；不記錄 token、Authorization header、email 或 secret。
@@ -139,7 +140,37 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 - `POST /api/needs-analysis`：任何 active agent／manager／admin。驗證在讀取 body **之前**、在呼叫 AI provider 之前進行；未登入、無 profile、停用或未設定時，provider 呼叫次數為 0（有測試證明）。錯誤沿用該 API 的格式 `{ "status": "error", "error": "<code>" }`。
 - 本機覆核 API（#33）**不變**：仍然只限本機 loopback、不部署到 Vercel，reviewer 仍來自 `PRODUCT_FACT_REVIEWER_ID`。`requireAgent(request, { roles: ["manager", "admin"] })` 可供日後的 review role gate 使用，但這次沒有接上。
 
-**環境變數**（全部只在伺服器讀取，不可加 `VITE_` 前綴）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`，以及 Development guard 的 `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`（兩者及 URL 都必須是 `supabase/development-project.json` 的 ref）。任何一項缺少或不符，受保護的路由都回應 503 `auth_not_configured`。沒有 Production 設定；這次沒有設定任何 Vercel 環境變數。
+**環境變數**（全部只在伺服器讀取，不可加 `VITE_` 前綴）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`、`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`。三個 ref（兩個變數及 URL 的 host）都必須是這個部署的 committed ref，見下文「環境隔離」。任何一項缺少或不符，受保護的路由都回應 503 `auth_not_configured`，Function log 只記錄 `agent auth config_error=<代碼>`。
+
+### 環境隔離（#56）
+
+Agent auth 依部署環境只接受一個 Supabase project；期望的 ref 一律來自 Git 內的 committed 檔案，**不是**只比較兩個可能同時填錯的環境變數（`web/server/supabaseEnv.ts`）。
+
+| 執行位置 | 判斷 | 只接受 |
+| --- | --- | --- |
+| Vercel Function，`VERCEL_ENV=production` | Production | `supabase/production-project.json` 的 ref |
+| Vercel Function，`VERCEL_ENV=preview` 或 `development`（`vercel dev`） | Development | `supabase/development-project.json` 的 ref |
+| Vercel Function，`VERCEL_ENV` 缺少、空白或其他值 | 未知 | 不接受任何 project（`unknown_environment`） |
+| 本機（Vite dev／preview server、測試） | Development，**不理會** `VERCEL_ENV` | `supabase/development-project.json` 的 ref |
+
+- 執行位置由程式入口決定（`api/*.ts` 傳入 `platform: "vercel"`，`vite.config.ts` 傳入 `"local"`），沒有預設值。
+- **Production ref 尚未提供**：`production-project.json` 的 `project_ref` 是 `null`（沒有假值，也不沿用 Development ref）。在設定之前，Production auth 一律回應 503（`project_not_set`），Production build 亦會失敗。
+- 拒絕代碼：`unknown_environment`、`project_not_set`、`wrong_project`（refs 或 URL 不是該 committed ref，包括 Preview 指向 Production、Production 指向 Development）、`missing_url`、`invalid_url`、`missing_secret`。
+- 本機覆核 API（#33）及 Python writers **不變**，在任何環境都只接受 Development。
+
+**Build preflight**（`web/server/authPreflight.ts`，在 `vite build` 開始時執行，見 `vite.config.ts`）。它讀取 Vite 及伺服器會看到的全部變數（`.env` 檔及環境變數；Vercel 上即該環境的 project 變數），有問題時 build 失敗，訊息只有代碼及變數名稱，**從不輸出值**：
+
+| Build | 規則 |
+| --- | --- |
+| Vercel Production | 六個變數全部必須存在；兩個 URL 及兩個 ref 變數都必須是 committed Production ref；committed ref 為 `null` 時一律失敗 |
+| Vercel Preview／`vercel dev` | 六個都沒有設定可以（app 顯示「此環境未設定登入」）；有任何一個就必須六個齊全並指向 committed Development ref |
+| Vercel，`VERCEL_ENV` 未知或缺少 | 失敗（`VERCEL_ENV` 單獨存在時亦按該環境判斷，不當作本機） |
+| 本機（CI、ui:check、開發者電腦） | 瀏覽器設定可以是合成值（ui:check），但不可以是 Production project；伺服器 ref 變數如有設定，必須是 Development |
+| 任何環境 | `VITE_*` 不可含 secret（`sb_secret_…`、非 anon 的 JWT、或任何伺服器 secret 的值） |
+
+另外：`VITE_SUPABASE_URL` 與 `SUPABASE_URL` 必須是同一個 project（`frontend_backend_mismatch`）；部署時 `VITE_SUPABASE_PUBLISHABLE_KEY` 必須是 `sb_publishable_…`、`SUPABASE_SECRET_KEY` 必須是 `sb_secret_…`（legacy JWT key 不接受）。Build 之後的 `scripts/bundle-check.mjs` 不變，繼續檢查 bundle 不含 secret。
+
+Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一個 project（新格式的 key 不含 ref）。key 填錯 project 時 runtime 仍然 fail closed（查 profile 失敗 → 503 `auth_unavailable`），須在 staged Production 驗證中確認。
 
 **超時**：取得金鑰集及查 profile 各最多 2 秒（金鑰集通常已快取）。`/api/needs-analysis` 的 30 秒預算已計入這 4 秒（有測試）。
 
@@ -177,10 +208,9 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 ## 之後的 issue（未實作）
 
-- Preview 推出及端到端驗證：Preview 的伺服器變數（#52）及 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`、確認 Development 使用非對稱 JWT signing keys、合成帳戶（需決定是否使用一次性 bootstrap）。
+- Production 推出（需另行授權）：建立 Production Supabase project、套用 migrations、Auth 設定及非對稱 signing key、提交 `production-project.json` 的正式 ref、Vercel Production 變數、首位 admin bootstrap、staged Production 驗證後才 promote。
 - Admin CLI：經 Auth Admin API 建立帳戶、停用時同步 ban；Development ref 關卡。
 - Review role gate 及 `reviewer_mismatch`。
-- Development 及 Vercel Preview 推出（設定伺服器環境變數、確認 Development 使用非對稱 JWT signing keys）。Production 需另行授權。
 - #51：撤銷 service_role 的 MAINTAIN 權限。
 
 ## 已知限制
@@ -189,7 +219,7 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 - 部署時必須同時有瀏覽器變數（`VITE_SUPABASE_*`，build 時）及伺服器變數（#52）。沒有瀏覽器變數時 app 只顯示「此環境未設定登入」；只有瀏覽器變數而沒有伺服器變數時，登入後 `/api/me` 回應 503，顯示「服務暫時無法使用」。
 - 每次載入都會呼叫一次 `/api/me`；登入狀態在前端的副本可能落後，但伺服器每個受保護的 request 都重新檢查，所以停用仍即時生效（下一個 API 呼叫即會被拒絕並回到封鎖畫面）。
 - sessionStorage 在同一分頁內有效：在共用 iPad 上離開前仍應按「登出」；關閉分頁亦會清除。
-- 尚未在真實環境驗證：Development 是否已使用非對稱 JWT signing keys（JWKS 有金鑰）；如果仍是 legacy HS256，所有 token 都會被拒絕（fail closed）。Vercel 打包後的 function 能否讀取 `supabase/development-project.json`（Development guard）亦需在 Preview 驗證；讀取失敗時同樣是 503 `auth_not_configured`。
+- Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取，但要到 staged Production 才能實際驗證；讀取失敗時是 503 `auth_not_configured`（fail closed）。Production project 如仍使用 legacy HS256，所有 token 都會被拒絕。
 - 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。
 - 同一 transaction 內對同一 profile 的同一欄位作兩次改動（例如 agent → manager → admin）會被拒絕（fail closed）；函式每次只作一項改動。同一 transaction 內建立後再改名可以。

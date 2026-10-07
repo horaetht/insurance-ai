@@ -11,7 +11,8 @@ const REF = "abcdefghijklmnopqrst";
 const ENV = { VITE_SUPABASE_URL: `https://${REF}.supabase.co`, VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_synthetic_test" };
 const AGENT = { user_id: "00000000-0000-4000-8000-0000000000c1", display_name: "Synthetic Agent", role: "agent", status: "active" };
 const b64 = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-const accessToken = (label: string, exp = Math.floor(Date.now() / 1000) + 3600) =>
+// A fixed default exp keeps the synthetic token identical however long a test runs (supabase-js reads expires_at).
+const accessToken = (label: string, exp = 4102444800) =>
   `${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: AGENT.user_id, aud: "authenticated", role: "authenticated", exp, label })}.c2lnbmF0dXJl`;
 const sessionBody = (token: string, refresh: string, expiresIn = 3600) => ({
   access_token: token, token_type: "bearer", expires_in: expiresIn, expires_at: Math.floor(Date.now() / 1000) + expiresIn,
@@ -192,7 +193,7 @@ describe("supabase-js with sessionStorage", () => {
         setup: (server: ReturnType<typeof fakeServer>) => { server.state.me = disabled; },
         act: (c: AuthController) => c.signIn("agent-test@example.com", "correct-password"),
         final: { status: "blocked", reason: "account_disabled" },
-        token: accessToken("signed-in"),
+        token: "signed-in", // the label of the session that must be revoked
       },
       "401 for a restored session": {
         setup: (server: ReturnType<typeof fakeServer>, session: MemoryStorage) => {
@@ -201,13 +202,13 @@ describe("supabase-js with sessionStorage", () => {
         },
         act: () => Promise.resolve(),
         final: { status: "anonymous", notice: "session_expired" },
-        token: accessToken("stored"),
+        token: "stored",
       },
       "a normal logout": {
         setup: () => {},
         act: async (c: AuthController) => { await c.signIn("agent-test@example.com", "correct-password"); await c.signOut(); },
         final: { status: "anonymous", notice: "signed_out" },
-        token: accessToken("signed-in"),
+        token: "signed-in",
       },
     } as const;
 
@@ -233,7 +234,9 @@ describe("supabase-js with sessionStorage", () => {
       expect(server.state.logoutsAnswered).toBe(0);
       // ... and the server is still asked to revoke the old session, this session only, with its own token.
       const logout = server.calls.find((c) => c.url.pathname === "/auth/v1/logout")!;
-      expect([logout.authorization, logout.url.searchParams.get("scope")]).toEqual([`Bearer ${test.token}`, "local"]);
+      // Compared by the synthetic token's label: its exp is minted when issued, so the whole string can differ by a second.
+      const label = (authorization: string | null) => (authorization?.startsWith("Bearer ") ? JSON.parse(atob(authorization.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).label : null);
+      expect([label(logout.authorization), logout.url.searchParams.get("scope")]).toEqual([test.token, "local"]);
 
       // Reload now, while /logout is still held: the login page, and no /api/me or token request at all.
       const reloadServer = fakeServer();

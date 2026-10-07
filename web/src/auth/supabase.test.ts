@@ -2,7 +2,8 @@
 // fake /api/me. Proves the library keeps the session in sessionStorage only, restores it on reload, refreshes it, and
 // signs out this session only. No network.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTH_STORAGE_KEY } from "./storage";
+import { AUTH_STORAGE_KEY, isAuthKey } from "./storage";
+import type { AuthController } from "./controller";
 import { createAppAuth } from "./supabase";
 import { MemoryStorage } from "./testStorage";
 
@@ -20,29 +21,43 @@ const sessionBody = (token: string, refresh: string, expiresIn = 3600) => ({
 
 function fakeServer() {
   const calls: Array<{ method: string; url: URL; authorization: string | null; body: string | null }> = [];
-  const state = { refreshOk: true, nextToken: accessToken("refreshed"), logoutStatus: 204 };
+  const held: Array<() => void> = [];
+  const state = {
+    refreshOk: true, nextToken: accessToken("refreshed"), logoutStatus: 204, signIns: 0,
+    me: (): Response => Response.json(AGENT),
+    // #57: hold /logout or the refresh grant open until release() (the request is sent; its answer waits).
+    holdLogout: false, holdRefresh: false, logoutsAnswered: 0,
+    /** Called when a /logout request arrives: e.g. to look at the storage at that moment. */
+    onLogout: () => {},
+  };
+  const hold = async () => { await new Promise<void>((resolve) => held.push(resolve)); };
+  const release = () => held.splice(0).forEach((resolve) => resolve());
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), "http://app.local");
     const headers = new Headers(init?.headers);
     calls.push({ method: init?.method ?? "GET", url, authorization: headers.get("authorization"), body: typeof init?.body === "string" ? init.body : null });
-    if (url.pathname === "/api/me") return Response.json(AGENT);
+    if (url.pathname === "/api/me") return state.me();
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "password") {
       const { password } = JSON.parse(String(init?.body));
-      return password === "correct-password"
-        ? Response.json(sessionBody(accessToken("signed-in"), "refresh-1"))
-        : Response.json({ code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" }, { status: 400 });
+      if (password !== "correct-password") return Response.json({ code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" }, { status: 400 });
+      state.signIns += 1;
+      return Response.json(sessionBody(accessToken(state.signIns === 1 ? "signed-in" : `signed-in-${state.signIns}`), `refresh-signin-${state.signIns}`));
     }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "refresh_token") {
+      if (state.holdRefresh) await hold();
       return state.refreshOk
         ? Response.json(sessionBody(state.nextToken, "refresh-2"))
         : Response.json({ code: 400, error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" }, { status: 400 });
     }
     if (url.pathname === "/auth/v1/logout") {
+      state.onLogout();
+      if (state.holdLogout) await hold();
+      state.logoutsAnswered += 1;
       return state.logoutStatus === 204 ? new Response(null, { status: 204 }) : Response.json({ msg: "upstream error" }, { status: state.logoutStatus });
     }
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;
-  return { fetchImpl, calls, state };
+  return { fetchImpl, calls, state, release };
 }
 
 let local: MemoryStorage;
@@ -60,8 +75,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const app = (session: MemoryStorage, server: ReturnType<typeof fakeServer>) =>
-  createAppAuth({ env: ENV, getSessionStorage: () => session, fetchImpl: server.fetchImpl });
+const app = (session: MemoryStorage, server: ReturnType<typeof fakeServer>, signOutTimeoutMs?: number) =>
+  createAppAuth({ env: ENV, getSessionStorage: () => session, fetchImpl: server.fetchImpl, signOutTimeoutMs });
+const authKeysIn = (session: MemoryStorage) => session.keys().filter(isAuthKey);
+const storedToken = (session: MemoryStorage) => {
+  const raw = session.getItem(AUTH_STORAGE_KEY);
+  return raw ? (JSON.parse(raw) as { access_token: string }).access_token : null;
+};
 
 describe("supabase-js with sessionStorage", () => {
   it("signs in, keeps the session in sessionStorage only, and confirms it with /api/me", async () => {
@@ -163,6 +183,111 @@ describe("supabase-js with sessionStorage", () => {
     expect(persistent).toBe(false);
     await controller.signIn("agent-test@example.com", "correct-password");
     expect(controller.getState().status).toBe("authenticated");
+  });
+
+  describe("the stored session goes before the screen changes (#57), with the real client and /logout held open", () => {
+    const disabled = () => Response.json({ error: "account_disabled" }, { status: 403 });
+    const cases = {
+      "account_disabled at sign-in": {
+        setup: (server: ReturnType<typeof fakeServer>) => { server.state.me = disabled; },
+        act: (c: AuthController) => c.signIn("agent-test@example.com", "correct-password"),
+        final: { status: "blocked", reason: "account_disabled" },
+        token: accessToken("signed-in"),
+      },
+      "401 for a restored session": {
+        setup: (server: ReturnType<typeof fakeServer>, session: MemoryStorage) => {
+          session.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionBody(accessToken("stored"), "refresh-stored")));
+          server.state.me = () => Response.json({ error: "unauthenticated" }, { status: 401 });
+        },
+        act: () => Promise.resolve(),
+        final: { status: "anonymous", notice: "session_expired" },
+        token: accessToken("stored"),
+      },
+      "a normal logout": {
+        setup: () => {},
+        act: async (c: AuthController) => { await c.signIn("agent-test@example.com", "correct-password"); await c.signOut(); },
+        final: { status: "anonymous", notice: "signed_out" },
+        token: accessToken("signed-in"),
+      },
+    } as const;
+
+    it.each(Object.entries(cases))("%s", async (_name, test) => {
+      const session = new MemoryStorage();
+      session.setItem("unrelated-app-state", "keep");
+      const server = fakeServer();
+      server.state.holdLogout = true;
+      let keysAtLogout: string[] | null = null;
+      server.state.onLogout = () => { keysAtLogout = authKeysIn(session); };
+      test.setup(server, session);
+      const { controller } = app(session, server, 60_000);
+      const seen: Array<{ status: string; keys: string[] }> = [];
+      controller.subscribe(() => seen.push({ status: controller.getState().status, keys: authKeysIn(session) }));
+      const started = controller.start();
+      const acted = started.then(async () => { await test.act(controller); });
+      await vi.waitFor(() => expect(controller.getState()).toEqual(test.final));
+
+      // When the final screen first appeared, sessionStorage held no auth key, and the sign-out request had not answered.
+      expect(seen.find((s) => s.status === test.final.status)?.keys).toEqual([]);
+      await vi.waitFor(() => expect(keysAtLogout).not.toBeNull());
+      expect(keysAtLogout).toEqual([]);
+      expect(server.state.logoutsAnswered).toBe(0);
+      // ... and the server is still asked to revoke the old session, this session only, with its own token.
+      const logout = server.calls.find((c) => c.url.pathname === "/auth/v1/logout")!;
+      expect([logout.authorization, logout.url.searchParams.get("scope")]).toEqual([`Bearer ${test.token}`, "local"]);
+
+      // Reload now, while /logout is still held: the login page, and no /api/me or token request at all.
+      const reloadServer = fakeServer();
+      const reloaded = app(session, reloadServer).controller;
+      await reloaded.start();
+      expect(reloaded.getState()).toEqual({ status: "anonymous" });
+      expect(reloadServer.calls).toHaveLength(0);
+
+      // The late answer changes nothing.
+      server.release();
+      await vi.waitFor(() => expect(server.state.logoutsAnswered).toBe(1));
+      await acted;
+      expect(session.keys()).toEqual(["unrelated-app-state"]);
+      expect(controller.getState()).toEqual(test.final);
+    });
+
+    it("after the timeout, the old client's late refresh and sign-out neither restore it nor remove the new session", async () => {
+      // A stored session that has expired: the old client starts refreshing it (held), the user signs out meanwhile
+      // (the sign-out waits behind the refresh, so it times out), then signs in again with a fresh client.
+      const session = new MemoryStorage();
+      session.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionBody(accessToken("expired", Math.floor(Date.now() / 1000) - 60), "refresh-old", -60)));
+      const server = fakeServer();
+      server.state.holdRefresh = true;
+      server.state.holdLogout = true;
+      const { controller } = app(session, server, 30);
+      void controller.start();
+      await vi.waitFor(() => expect(server.calls.some((c) => c.url.searchParams.get("grant_type") === "refresh_token")).toBe(true));
+
+      await controller.signOut(); // returns after the 30 ms timeout; the old client is still busy
+      expect(controller.getState()).toEqual({ status: "anonymous", notice: "signed_out" });
+      expect(authKeysIn(session)).toEqual([]);
+
+      expect(await controller.signIn("agent-test@example.com", "correct-password")).toBeNull(); // sign-in race
+      expect(controller.getState()).toEqual({ status: "authenticated", agent: AGENT });
+      const fresh = accessToken("signed-in");
+      expect(storedToken(session)).toBe(fresh);
+
+      // Now the old client's refresh lands (a rotated old session), then its sign-out request goes out and is answered.
+      server.state.holdLogout = false;
+      server.release();
+      await vi.waitFor(() => expect(server.state.logoutsAnswered).toBe(1));
+      const logout = server.calls.find((c) => c.url.pathname === "/auth/v1/logout")!;
+      expect(logout.authorization).toBe(`Bearer ${server.state.nextToken}`); // the old client revoked its own (refreshed) session
+      await new Promise((r) => setTimeout(r, 10));
+      expect(storedToken(session)).toBe(fresh); // the new session is intact; the refreshed old one never reached the store
+      expect(authKeysIn(session)).toEqual([AUTH_STORAGE_KEY]);
+
+      // A reload restores the new session only.
+      const reloadServer = fakeServer();
+      const reloaded = app(session, reloadServer).controller;
+      await reloaded.start();
+      expect(reloaded.getState()).toEqual({ status: "authenticated", agent: AGENT });
+      expect(reloadServer.calls.map((c) => [c.url.pathname, c.authorization])).toEqual([["/api/me", `Bearer ${fresh}`]]);
+    });
   });
 
   it("without a browser configuration (or with a secret key) there is no client and nothing is sent", async () => {

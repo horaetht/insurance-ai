@@ -198,13 +198,16 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
   | 503 `auth_not_configured`／`auth_unavailable`、網絡錯誤 | **保留 session**，顯示「服務暫時無法使用」及「重試」、「登出」 |
 
 - **受保護 API**：`authorizedFetch(path, init)` 是唯一加上 token 的地方：路徑必須以 `/` 開頭，以本 app 的 origin 解析並正規化後仍在同一 origin 的 `/api/` 之下（`//host`、`/\host`、`/api/../x`、編碼的 `..`、絕對 URL、`javascript:`、`data:` 一律拒絕）；token 從 Supabase session 即時取得，放在 `Authorization` header，**覆寫**呼叫者自帶的 Authorization（不放 URL、body 或 log，也不另存於 React state）。沒有 session 時不發出 request。回應 401／403 時同樣更新上表的狀態，但只限請求發出後沒有登出或重新登入；舊 session 的回應不會影響新 session。503 只交給呼叫者顯示暫時錯誤。`/api/needs-analysis` 經它發出；成功（200）的行為不變。
-- **登出**：按下「登出」後 app **立即**消失（先轉為 loading），再執行 `signOut({ scope: "local" })`（伺服器只撤銷這個 session，不影響同一用戶其他裝置）。supabase-js 的登出請求沒有 timeout，所以最多等 3 秒；之後不論成功、失敗或逾時，都清除 sessionStorage 內的 auth key（`insurance-ai-agent-auth` 及 `insurance-ai-agent-auth-…`；`insurance-ai-agent-authority` 之類的其他 key 不動），回到登入頁。401／403 的清理同樣先離開 app，再在背景登出。一個卡住的登出請求會令下一次登入稍等，直至它完成或失敗（supabase-js 內部依次處理）。
+- **登出及拒絕（#57）**：次序固定為「先移除儲存的 session → 再顯示畫面 → 最後通知伺服器」。按下「登出」、`/api/me` 或受保護 API 回應 401／403 時，先**同步**把 sessionStorage 內的 auth key（`insurance-ai-agent-auth` 及 `insurance-ai-agent-auth-…`；`insurance-ai-agent-authority` 之類的其他 key 不動）移走，然後才顯示登入頁或封鎖畫面；所以畫面一出現，重新整理只會看到登入頁，不會呼叫 `/api/me`。之後在背景執行 `signOut({ scope: "local" })`（伺服器只撤銷這個 session，不影響同一用戶其他裝置），最多等 3 秒，不論成功、失敗或逾時都不顯示結果。
+- **每個 session 一個 client（#57）**：supabase-js 的登出請求先等伺服器回應才清除 storage，而且 `dispose()` 不會中止進行中的 refresh；所以只清 storage 不足以防止舊 client 之後寫回或刪除。每個 Supabase client 有自己的 storage 視圖（`SessionSlot`，內部 storageKey 為 `insurance-ai-agent-auth~<n>`，對應到同一個 sessionStorage key）。Session 結束時，舊 client 的視圖改為只有它自己看到的記憶體副本（用來向伺服器撤銷 session），並由新 client 接手；舊 client 之後完成的登出或 refresh 只會改動那份副本，不會令舊 session 回到 sessionStorage，也不會刪除新登入的 session。下一次登入用新 client，不必等舊的登出請求。
 - **多分頁**：supabase-js 會以 BroadcastChannel 把其他分頁的 `SIGNED_OUT` 傳到這個分頁，但不會清除這個分頁自己的 sessionStorage。所以收到 `SIGNED_OUT` 時，先檢查這個分頁是否真的已沒有 session，才回到登入頁；避免顯示「已登出」而重新整理後又恢復登入。
 - **`#/review`**：不在 AuthGate 之內，保持現有行為（API 只限本機 loopback、不部署）；role gate 屬之後的 issue。
 - **Bundle**：supabase-js 在獨立的 `supabase` chunk。`npm run build` 之後執行 `scripts/bundle-check.mjs`：bundle 內出現伺服器變數名稱、伺服器模組標記、`sb_secret_` key 值、非 anon 的 JWT，或建置環境內任何 secret 的值，build 即失敗。
 - **已知行為**：supabase-js 載入時會以一個隨機 key 測試 localStorage（寫入後立即刪除），並讀取它自己的 debug 設定 key；session 及 token **從不**寫入 localStorage（ui:check 在登入、token refresh 及登出後都確認 localStorage 是空的）。
 
 **測試**（不連網）：`src/auth/*.test.ts` 以假的 Supabase client 及 `/api` 測試狀態轉換、錯誤處理、登出、token refresh、`authorizedFetch`；`supabase.test.ts` 以**真實的 supabase-js** 配合假的 Auth API 證明 session 只存在 sessionStorage、重新整理可還原、過期會 refresh、登出只撤銷本 session，而且 localStorage 從未被讀寫（Node 環境）。`ui:check`（Chromium）以合成 session 及 stub 測試登入頁、錯誤、loading、blocked、重試、登出、重新整理、Bearer header，以及 token 不出現在 DOM、URL、console。
+
+**#57 的測試刻意令登出請求一直不回應**，不以等待後的結果判定：controller（假 client）及 `supabase.test.ts`（真實 supabase-js）在每次狀態改變的當下記錄 storage，證明 account_disabled、401、一般登出的畫面出現時 auth key 已是 0、伺服器仍收到以舊 token 發出的 `scope=local` 登出、立即重新整理顯示登入頁且沒有 `/api/me` 或 token 請求；另有逾時後舊 client 的 refresh／登出遲到、及登出未完成時重新登入的測試。`ui:check` 以 Playwright 攔住 `/auth/v1/logout` 不回應，用 MutationObserver 在訊息第一次出現的同一個 DOM 變動中讀取 sessionStorage，再立即重新整理。把次序改回舊做法（先顯示畫面、或登出完成後才清除、或清除時不隔離舊 client）會令這些測試失敗（已驗證）。
 
 ## 之後的 issue（未實作）
 

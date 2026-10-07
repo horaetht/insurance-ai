@@ -32,8 +32,14 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers
 
 // Stubs Supabase Auth (sign-in, sign-out) and GET /api/me for one page. /api/me answers 401 to anything but the
 // synthetic Bearer token. Replace stub.me / stub.token to change the answers; calls are recorded.
-async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token = () => ({ status: 200, json: SESSION }) } = {}) {
-  const stub = { me, token, meCalls: [], tokenCalls: 0, grants: [], logoutScopes: [] };
+// With holdLogout (#57), a /logout request is received but not answered until releaseLogouts(): proves the stored
+// session is gone without waiting for the server.
+async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token = () => ({ status: 200, json: SESSION }), holdLogout = false } = {}) {
+  const held = [];
+  const stub = {
+    me, token, holdLogout, meCalls: [], tokenCalls: 0, grants: [], logoutScopes: [], logoutsAnswered: 0,
+    releaseLogouts: () => held.splice(0).forEach((release) => release()),
+  };
   await page.route(`${AUTH_ORIGIN}/**`, async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
@@ -46,7 +52,9 @@ async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token
     }
     if (path === "/auth/v1/logout") {
       stub.logoutScopes.push(new URL(request.url()).searchParams.get("scope"));
-      return route.fulfill({ status: 204, headers: CORS });
+      if (stub.holdLogout) await new Promise((resolve) => held.push(resolve));
+      stub.logoutsAnswered += 1;
+      return route.fulfill({ status: 204, headers: CORS }).catch(() => {}); // the page may have reloaded meanwhile
     }
     failures.push(`unexpected Supabase call ${request.method()} ${path}`);
     return route.fulfill({ status: 404, json: {}, headers: CORS });
@@ -94,8 +102,9 @@ async function eventually(predicate, timeout = 2000) {
 }
 
 // Opens the app signed in as the synthetic agent (a session seeded once into this tab's sessionStorage, as after a
-// login), or signed out with { signedIn: false }. page.auth is the stubAuth control.
-async function open(browser, viewport, caseId, base = url, { signedIn = true, session = SESSION, auth = {}, waitUntil = "networkidle" } = {}) {
+// login), or signed out with { signedIn: false }. page.auth is the stubAuth control. beforeLoad(page) runs before the
+// first navigation (e.g. to add an init script).
+async function open(browser, viewport, caseId, base = url, { signedIn = true, session = SESSION, auth = {}, waitUntil = "networkidle", beforeLoad } = {}) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
@@ -115,6 +124,7 @@ async function open(browser, viewport, caseId, base = url, { signedIn = true, se
       sessionStorage.setItem(key, value);
     }, [AUTH_KEY, JSON.stringify(session)]);
   }
+  if (beforeLoad) await beforeLoad(page);
   await page.goto(base, { waitUntil });
   if (signedIn && waitUntil === "networkidle") await page.locator(".topbar").waitFor({ timeout: 5000 });
   if (caseId) await page.selectOption(".case-select select", caseId);
@@ -122,6 +132,21 @@ async function open(browser, viewport, caseId, base = url, { signedIn = true, se
 }
 
 const authKeys = (page) => page.evaluate((key) => Object.keys(sessionStorage).filter((k) => k.startsWith(key)), AUTH_KEY);
+
+// #57: records the auth keys in sessionStorage (and the localStorage size) in the same DOM mutation that first shows
+// `text` in an auth message, i.e. at the moment the user can see it; read with page.evaluate(() => window.__authAtMessage).
+const watchAuthMessage = (text) => (page) => page.addInitScript(([key, text]) => {
+  window.__authAtMessage = null;
+  new MutationObserver(() => {
+    if (window.__authAtMessage) return;
+    const shown = [...document.querySelectorAll(".auth-message, .auth-notice")].some((el) => el.textContent.includes(text));
+    if (!shown) return;
+    window.__authAtMessage = {
+      keys: Object.keys(sessionStorage).filter((k) => k === key || k.startsWith(`${key}-`)),
+      local: Object.keys(localStorage).length,
+    };
+  }).observe(document, { childList: true, subtree: true, characterData: true });
+}, [AUTH_KEY, text]);
 
 const tab = (page, name) => page.locator(".tabs").getByRole("button", { name }).click();
 const field = (page, label) => page.locator(".field", { has: page.locator(`label:text-is("${label}")`) });
@@ -748,6 +773,50 @@ async function authFlows(browser) {
     check(await eventually(async () => (await messageOf(signedIn)).includes("登入已過期"), 3000), "ai 401: not back at login");
     check(!(await appShown(signedIn)), "ai 401: app still shown");
     await signedIn.close();
+  }
+
+  // #57: the sign-out request is held open (never answered while we look). In the DOM mutation that first shows the
+  // message, sessionStorage already holds no auth key; an immediate reload shows the login page and calls no /api/me.
+  const aiRefusal = (status, error) => async (page) => {
+    await page.route(`**${AI_PATH}`, (route) => route.fulfill({ status, json: { status: "error", error } }));
+    const panel = page.locator(".needs-analysis");
+    await panel.locator("textarea").fill("想補足醫療保障");
+    await panel.locator(".analysis-actions button").click();
+  };
+  const heldLogoutCases = [
+    { name: "account_disabled at start-up", message: "帳戶已停用", me: () => ({ status: 403, json: { error: "account_disabled" } }) },
+    { name: "account_disabled from an API call", message: "帳戶已停用", caseId: "synthetic-001", act: aiRefusal(403, "account_disabled") },
+    { name: "401 at start-up", message: "登入已過期", me: () => ({ status: 401, json: { error: "unauthenticated" } }) },
+    { name: "401 from an API call", message: "登入已過期", caseId: "synthetic-001", act: aiRefusal(401, "unauthenticated") },
+    { name: "logout", message: "已登出", caseId: "synthetic-001", act: (page) => page.getByRole("button", { name: "登出", exact: true }).click() },
+  ];
+  for (const test of heldLogoutCases) {
+    const label = `held logout/${test.name}`;
+    const page = await open(browser, "ipad-portrait", test.caseId ?? null, url, {
+      auth: { holdLogout: true, ...(test.me ? { me: test.me } : {}) },
+      waitUntil: test.act ? "networkidle" : "load",
+      beforeLoad: watchAuthMessage(test.message),
+    });
+    if (test.act) await test.act(page);
+    check(await eventually(async () => (await messageOf(page)).includes(test.message), 3000), `${label}: message not shown: ${await messageOf(page)}`);
+    const atMessage = await page.evaluate(() => window.__authAtMessage);
+    check(atMessage !== null, `${label}: message never observed`);
+    check(atMessage?.keys.length === 0, `${label}: auth keys in sessionStorage when the message appeared: ${atMessage?.keys}`);
+    check(atMessage?.local === 0, `${label}: localStorage not empty when the message appeared`);
+    check(page.auth.logoutScopes.includes("local") && page.auth.logoutsAnswered === 0, `${label}: sign-out request not sent and held (${page.auth.logoutScopes}, ${page.auth.logoutsAnswered})`);
+    check(!(await appShown(page)), `${label}: app still shown`);
+
+    const meCalls = page.auth.meCalls.length;
+    const tokenCalls = page.auth.tokenCalls;
+    await page.reload({ waitUntil: "networkidle" }); // immediately, while /logout is still unanswered
+    check(await page.locator(".auth-card form").isVisible(), `${label}: reload did not show the login page`);
+    check(!(await appShown(page)), `${label}: reload restored the app`);
+    check(page.auth.meCalls.length === meCalls, `${label}: reload called /api/me`);
+    check(page.auth.tokenCalls === tokenCalls, `${label}: reload asked Supabase for a token`);
+    check((await authKeys(page)).length === 0, `${label}: auth keys after reload`);
+    page.auth.releaseLogouts();
+    await page.close();
+    console.log(`checked ${label}`);
   }
 }
 

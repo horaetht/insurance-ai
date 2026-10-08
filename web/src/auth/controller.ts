@@ -39,6 +39,18 @@ export interface AuthBackend {
   onAuthStateChange(callback: (event: string, session: Session | null) => void): { data: { subscription: { unsubscribe(): void } } };
 }
 
+/** One Supabase Auth client with its own view of the stored session (supabase.ts, storage.ts SessionSlot). */
+export interface AuthSession {
+  backend: AuthBackend;
+  /**
+   * Synchronously moves this client's session out of persistent storage. From then on the client only reads and
+   * writes a private copy, so nothing it does later (a late sign-out, a refresh already running) reaches the store.
+   */
+  detach(): void;
+  /** Stops the client's background work: auto-refresh, the cross-tab channel, its listeners. */
+  dispose(): void;
+}
+
 const BLOCKING_CODES: ReadonlySet<string> = new Set(["no_profile", "account_disabled", "forbidden"]);
 /** supabase-js gives its /logout request no timeout; local cleanup never waits longer than this. */
 export const SIGN_OUT_TIMEOUT_MS = 3_000;
@@ -83,23 +95,23 @@ export class AuthController {
   private readonly listeners = new Set<() => void>();
   private started = false;
   private generation = 0; // a newer sign-in / sign-out wins over an older /api/me reply
-  private endingSession = false; // our own signOut also emits SIGNED_OUT; the caller sets the state
 
-  private readonly backend: AuthBackend | null;
+  /** The client of the current session; replaced (never reused) each time a session ends. Null: not configured. */
+  private session: AuthSession | null;
+  private stopListening: () => void = () => {};
+  private readonly newSession: (() => AuthSession) | null;
   private readonly fetchImpl: typeof fetch;
-  private readonly clearStorage: () => void;
   private readonly origin: string | null;
   private readonly signOutTimeoutMs: number;
 
   constructor(
-    backend: AuthBackend | null,
+    newSession: (() => AuthSession) | null,
     fetchImpl: typeof fetch,
-    clearStorage: () => void,
     { origin = globalThis.location?.origin ?? null, signOutTimeoutMs = SIGN_OUT_TIMEOUT_MS }: AuthControllerOptions = {},
   ) {
-    this.backend = backend;
+    this.newSession = newSession;
+    this.session = newSession ? newSession() : null;
     this.fetchImpl = fetchImpl;
-    this.clearStorage = clearStorage;
     this.origin = origin;
     this.signOutTimeoutMs = signOutTimeoutMs;
   }
@@ -120,10 +132,17 @@ export class AuthController {
   start = async (): Promise<void> => {
     if (this.started) return;
     this.started = true;
-    if (!this.backend) return this.set({ status: "blocked", reason: "not_configured" });
-    this.backend.onAuthStateChange((event) => {
+    if (!this.session) return this.set({ status: "blocked", reason: "not_configured" });
+    this.listen();
+    await this.resume();
+  };
+
+  /** Follows the current client's SIGNED_OUT. A retired client is no longer heard (its listener is removed). */
+  private listen() {
+    const session = this.session!;
+    const { data } = session.backend.onAuthStateChange((event) => {
       // A refreshed token needs no /api/me call: every protected request is checked by the server anyway.
-      if (event !== "SIGNED_OUT" || this.endingSession) return;
+      if (event !== "SIGNED_OUT" || session !== this.session) return;
       if (this.state.status === "blocked" || this.state.status === "anonymous") return;
       // SIGNED_OUT also arrives from other tabs (supabase-js BroadcastChannel), whose sign-out does not touch this
       // tab's sessionStorage. Believe it only if this tab's own session is gone too (a failed refresh, or a sign-out
@@ -131,8 +150,8 @@ export class AuthController {
       const generation = this.generation;
       setTimeout(() => void this.signedOutElsewhere(generation), 0);
     });
-    await this.resume();
-  };
+    this.stopListening = () => data.subscription.unsubscribe();
+  }
 
   private async signedOutElsewhere(generation: number) {
     const token = await this.accessToken();
@@ -152,7 +171,7 @@ export class AuthController {
 
   private async accessToken(): Promise<string | null> {
     try {
-      const { data, error } = await this.backend!.getSession();
+      const { data, error } = await this.session!.backend.getSession();
       return error ? null : (data.session?.access_token ?? null);
     } catch {
       return null;
@@ -179,36 +198,42 @@ export class AuthController {
       if (generation !== this.generation) return;
       return this.set(agent ? { status: "authenticated", agent } : { status: "blocked", reason: "unavailable" });
     }
-    await this.refuse(response);
+    const code = response.status === 403 ? await errorCode(response) : null;
+    if (generation !== this.generation) return;
+    await this.refuse(response.status, code);
   }
 
   /**
    * What a refusal from a protected route means for the session: 401 signs out (back to login); 403 no_profile /
    * account_disabled / forbidden signs out and blocks; anything else (503 auth_not_configured / auth_unavailable,
    * network) keeps the session and shows a temporary error.
+   *
+   * Order (#57): the stored session is removed first, synchronously, then the new state is shown, then the server is
+   * asked to revoke the session. By the time a screen says "expired" or "disabled", a reload finds nothing.
    */
-  private async refuse(response: Response): Promise<void> {
-    // The new state is set first, so the app is gone before the (possibly slow) sign-out request runs.
-    if (response.status === 401) {
+  private refuse(status: number, code: string | null): Promise<void> {
+    if (status === 401) {
+      const ended = this.endSession();
       this.set({ status: "anonymous", notice: "session_expired" });
-      return this.endSession();
+      return ended;
     }
-    if (response.status === 403) {
-      const code = await errorCode(response);
+    if (status === 403) {
+      const ended = this.endSession();
       this.set({ status: "blocked", reason: code && BLOCKING_CODES.has(code) ? (code as BlockReason) : "forbidden" });
-      return this.endSession();
+      return ended;
     }
     this.set({ status: "blocked", reason: "unavailable" });
+    return Promise.resolve();
   }
 
   /** Email + password sign-in, then /api/me. Resolves to a login error, or null once the state has moved on. */
   signIn = async (email: string, password: string): Promise<LoginError | null> => {
-    if (!this.backend) return "not_configured";
+    if (!this.session) return "not_configured";
     if (!email.trim() || !password) return "empty";
     const generation = ++this.generation;
     let token: string | null = null;
     try {
-      const { data, error } = await this.backend.signInWithPassword({ email: email.trim(), password });
+      const { data, error } = await this.session.backend.signInWithPassword({ email: email.trim(), password });
       if (error) return classifyLoginError(error);
       token = data.session?.access_token ?? null;
     } catch (error) {
@@ -221,12 +246,15 @@ export class AuthController {
     return null;
   };
 
-  /** Sign out of this browser session (the server revokes this session only), clear the stored keys, show login. */
+  /**
+   * Sign out of this browser session: the stored keys go at once, then the login page; the server revokes this
+   * session only, in the background (resolves once it has answered or signOutTimeoutMs has passed).
+   */
   signOut = async (): Promise<void> => {
-    const generation = ++this.generation;
-    this.set({ status: "loading" }); // the app unmounts now, not when the network answers
-    await this.endSession();
-    if (generation === this.generation) this.set({ status: "anonymous", notice: "signed_out" });
+    this.generation += 1;
+    const ended = this.session ? this.endSession() : Promise.resolve();
+    this.set({ status: "anonymous", notice: "signed_out" });
+    await ended;
   };
 
   /** From a blocked screen back to the login page (the session was already ended). */
@@ -237,27 +265,35 @@ export class AuthController {
 
   /** Try /api/me again after a temporary failure, with the session still kept. */
   retry = async (): Promise<void> => {
-    if (!this.backend) return;
+    if (!this.session) return;
     await this.resume();
   };
 
   /**
-   * signOut({ scope: "local" }) (the server revokes this session only), waiting at most signOutTimeoutMs, then the
-   * stored keys are cleared whatever happened. A failure or timeout is not shown: the user is signed out locally.
+   * Ends the current session (#57). Synchronously, before the caller shows anything: the session leaves persistent
+   * storage (detach), its client stops (dispose: no further refresh, no events) and a fresh client takes over, so a
+   * reload or the next sign-in never sees the old session. Then the retired client asks the server to revoke it
+   * (signOut scope "local": this session only) from its private copy. The returned promise settles when that request
+   * has answered or after signOutTimeoutMs; a failure is not shown, the user is signed out locally either way. A
+   * sign-out or refresh of the retired client that finishes later only touches its private copy.
    */
-  private async endSession() {
-    this.endingSession = true;
+  private endSession(): Promise<void> {
+    const ending = this.session!;
+    ending.detach();
+    this.stopListening();
+    this.session = this.newSession!();
+    if (this.started) this.listen();
+    ending.dispose();
+    const revoke = (async () => {
+      try {
+        await ending.backend.signOut({ scope: "local" });
+      } catch {
+        // Signed out locally; the server session expires on its own.
+      }
+    })();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        Promise.resolve(this.backend?.signOut({ scope: "local" })).catch(() => undefined),
-        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.signOutTimeoutMs); }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-      this.clearStorage();
-      this.endingSession = false;
-    }
+    const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, this.signOutTimeoutMs); });
+    return Promise.race([revoke, timeout]).finally(() => clearTimeout(timer));
   }
 
   /**
@@ -268,7 +304,7 @@ export class AuthController {
   authorizedFetch = async (path: string, init: RequestInit = {}): Promise<Response | null> => {
     const target = protectedApiPath(path, this.origin);
     if (!target) throw new Error("authorizedFetch is only for this app's /api/ routes");
-    if (!this.backend) return null;
+    if (!this.session) return null;
     const token = await this.accessToken();
     if (!token) {
       if (this.state.status === "authenticated") this.set({ status: "anonymous", notice: "session_expired" });
@@ -278,12 +314,13 @@ export class AuthController {
     headers.set("authorization", `Bearer ${token}`); // replaces any Authorization the caller passed
     const requestGeneration = this.generation;
     const response = await this.fetchImpl(target, { ...init, headers });
-    const refused = response.status === 401 || (response.status === 403 && BLOCKING_CODES.has((await errorCode(response)) ?? ""));
+    const code = response.status === 403 ? await errorCode(response) : null;
+    const refused = response.status === 401 || (response.status === 403 && BLOCKING_CODES.has(code ?? ""));
     // A reply to a request sent under an older session (signed out, signed in again since) must not end this one.
     // Checked after reading the body, which is itself an await.
     if (refused && requestGeneration === this.generation) {
       this.generation += 1;
-      await this.refuse(response);
+      await this.refuse(response.status, code);
     }
     return response;
   };

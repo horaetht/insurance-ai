@@ -154,6 +154,34 @@ describe("routes", () => {
   });
 });
 
+describe("local only (#60): Production shares the Development ref, so the ref alone cannot keep the review API out", () => {
+  const good = { SUPABASE_PROJECT_REF: DEV_REF, EXPECTED_SUPABASE_PROJECT_REF: DEV_REF, SUPABASE_SECRET_KEY: "sb_secret_synthetic_review", PRODUCT_FACT_REVIEWER_ID: "00000000-0000-4000-8000-0000000000a1" };
+
+  it("is refused in Vercel Production with the correct shared ref, and in every other Vercel environment", () => {
+    for (const vercel of [
+      { VERCEL: "1", VERCEL_ENV: "production" }, { VERCEL_ENV: "production" }, { VERCEL: "1", VERCEL_ENV: "preview" },
+      { VERCEL: "1", VERCEL_ENV: "development" }, { VERCEL: "1" }, { VERCEL_ENV: "staging" },
+    ]) {
+      const fetchImpl = vi.fn();
+      const { service: built, problems } = createReviewServiceFromEnv({ ...good, ...vercel }, { fetchImpl });
+      expect([built.rpc, built.reviewerId, problems], JSON.stringify(vercel)).toEqual([null, null, ["not_local"]]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+    // Locally, with the same shared ref, it is configured as before.
+    expect(createReviewServiceFromEnv(good, { fetchImpl: vi.fn() }).problems).toEqual([]);
+  });
+
+  it("has no Vercel Function: the only deployed API routes are /api/me and /api/needs-analysis", () => {
+    const apiDir = new URL("../../api/", import.meta.url);
+    const routes = readdirSync(apiDir).filter((name) => /\.(ts|js|mjs|cjs)$/.test(name)).sort();
+    expect(routes).toEqual(["me.ts", "needs-analysis.ts"]);
+    for (const route of routes) expect(readFileSync(new URL(route, apiDir), "utf8")).not.toMatch(/productFactReview|product-fact-review/);
+    const vercel = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")) as { functions?: Record<string, unknown>; rewrites?: unknown };
+    expect(Object.keys(vercel.functions ?? {})).toEqual(["api/needs-analysis.ts"]);
+    expect(vercel.rewrites).toBeUndefined();
+  });
+});
+
 describe("Development transport and guard", () => {
   const good = { SUPABASE_PROJECT_REF: DEV_REF, EXPECTED_SUPABASE_PROJECT_REF: DEV_REF, SUPABASE_SECRET_KEY: SECRET, PRODUCT_FACT_REVIEWER_ID: REVIEWER };
 
@@ -162,6 +190,15 @@ describe("Development transport and guard", () => {
       const { service: built, problems } = createReviewServiceFromEnv(env, { fetchImpl: vi.fn() });
       expect(built.rpc).toBeNull();
       expect(problems).toContain("not_development");
+    }
+    // #56 lets agent auth use a Production project; the review API stays Development-only in every deployment.
+    const prod = "prodprojectref000000";
+    for (const [env, expected] of [
+      [{ ...good, SUPABASE_PROJECT_REF: prod, EXPECTED_SUPABASE_PROJECT_REF: prod, VERCEL: "1", VERCEL_ENV: "production" }, ["not_local", "not_development"]],
+      [{ ...good, SUPABASE_PROJECT_REF: prod, EXPECTED_SUPABASE_PROJECT_REF: prod }, ["not_development"]],
+    ] as const) {
+      const { service: built, problems } = createReviewServiceFromEnv(env, { fetchImpl: vi.fn() });
+      expect([built.rpc, problems]).toEqual([null, expected]);
     }
     const { service: noSecret, problems } = createReviewServiceFromEnv({ ...good, SUPABASE_SECRET_KEY: "" }, { fetchImpl: vi.fn() });
     expect([noSecret.rpc, problems]).toEqual([null, ["missing_secret"]]);

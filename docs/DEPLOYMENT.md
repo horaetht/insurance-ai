@@ -32,7 +32,7 @@
 
 ## AI 分析需求供應商設定
 
-`/api/needs-analysis` 先要求 active agent（#52，見 [AGENT_AUTH.md](AGENT_AUTH.md)）：沒有 Development Supabase 伺服器變數時回應 JSON 503 `auth_not_configured`；沒有有效 access token 時回應 401 `unauthenticated`。瀏覽器登入（#54）在 build 時需要 `VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（只可以是 publishable key；見下文「Agent 登入變數」）；沒有這兩個變數時 app 只顯示「此環境未設定登入」。目前 Vercel 沒有設定任何 auth 變數，也沒有帳戶，所以部署版本暫時無法登入或使用 AI 分析。通過驗證後，未設 AI 變數時回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
+`/api/needs-analysis` 先要求 active agent（#52，見 [AGENT_AUTH.md](AGENT_AUTH.md)）：沒有這個部署可用的 Supabase 伺服器變數時回應 JSON 503 `auth_not_configured`；沒有有效 access token 時回應 401 `unauthenticated`。瀏覽器登入（#54）在 build 時需要 `VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（只可以是 publishable key；見下文「Agent 登入變數」）；沒有這兩個變數時 app 只顯示「此環境未設定登入」。Production 還沒有 auth 變數或正式帳戶：#53／#54 合併後，Production 在完成「正式上線（共用 Supabase）」所列步驟前無法登入或使用 AI 分析（#56 的 build preflight 令沒有 auth 變數的 Production build 失敗，先前的 Production 版本保持上線）。通過驗證後，未設 AI 變數時回應 JSON 503 `not_configured`，表單提示改用手動選擇目標。只有在團隊批准供應商資料政策（#6）後才可啟用；先在 Preview 驗證，Production 需另行授權。所有變數只在伺服器讀取：在 Vercel 設為 Sensitive，不可加 `VITE_` 前綴，不可放入 repo。
 
 計劃供應商為 **Azure OpenAI**（`AI_PROVIDER=azure_openai`）。直接 OpenAI（`openai`）、Anthropic（`anthropic`）及本地示範（`stub`）保留，但只在明確選擇時啟用。
 
@@ -75,19 +75,59 @@ Production 啟用需另行確認，步驟相同但環境選 Production。
 | `anthropic` | `ANTHROPIC_API_KEY`；可選 `AI_MODEL`（預設 `claude-opus-5-5`） | |
 | `stub` | 無 | 本地關鍵字示範，並非 AI，不可用於試用 |
 
-## Agent 登入變數（#52、#54；尚未設定）
+## Agent 登入變數（#52、#54、#56、#60）
 
-登入需要以下變數，**目前 Vercel 沒有設定任何一個**。設定須另行授權，先只在 Preview（指向 Development project），Production 另行處理（Production auth 未設計，伺服器端驗證目前只接受 Development ref）。
+Production 與 Preview 都使用**共用的** Supabase 專案 `insurance-ai-dev`（`pnpqygovifkiblnlxcnd`，#60 決定）；這不是獨立的 Production project。登入需要以下六個變數。
 
-| 變數 | 位置 | 值 |
-|---|---|---|
-| `VITE_SUPABASE_URL` | 瀏覽器（build 時放入 bundle） | `https://<Development ref>.supabase.co` |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | 瀏覽器（build 時放入 bundle） | Development 的 **publishable** key（`sb_publishable_…`）。不可以是 secret／service-role key：app 會拒絕，`npm run build` 的 bundle check 亦會失敗 |
-| `SUPABASE_URL` | 伺服器 | 同上 URL |
-| `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` | 伺服器 | Development ref（Development guard） |
-| `SUPABASE_SECRET_KEY` | 伺服器，Sensitive | Development secret key；只供伺服器查 `agent_profiles`，絕不加 `VITE_` 前綴 |
+**Preview（目前已設定）**：2026-10-07 經授權只為分支 `feature/frontend-agent-login` 及 `fix/auth-session-immediate-clear` 設定。
 
-`VITE_*` 變數在 build 時固定，改動後需要重新部署。設定前要確認 Development 已使用非對稱 JWT signing keys；Preview 端到端驗證（真實登入、`/api/me`、AI 分析、停用帳戶即時失效）亦需要一個合成帳戶，涉及一次性 bootstrap，要另行決定。
+**Production（尚未設定，需另行授權）**：環境只選 **Production**，不限分支：
+
+| 變數 | 位置 | Production 的值 | 類型 |
+|---|---|---|---|
+| `VITE_SUPABASE_URL` | 瀏覽器（build 時放入 bundle） | `https://pnpqygovifkiblnlxcnd.supabase.co` | 一般（非 secret） |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | 瀏覽器（build 時放入 bundle） | 該專案的 **publishable** key（`sb_publishable_…`；公開設計，但不可是 secret key） | 一般 |
+| `SUPABASE_URL` | 伺服器 | 同上 URL | 一般 |
+| `SUPABASE_PROJECT_REF` | 伺服器 | `pnpqygovifkiblnlxcnd` | 一般 |
+| `EXPECTED_SUPABASE_PROJECT_REF` | 伺服器 | `pnpqygovifkiblnlxcnd` | 一般 |
+| `SUPABASE_SECRET_KEY` | 伺服器 | 該專案的 secret key（`sb_secret_…`）；建議在 Supabase 另建一個只給 Vercel Production 用的 secret key，以便日後可獨立撤銷 | **Sensitive** |
+
+保留現有五個 Production AI 變數，不改動：`AI_PROVIDER`、`AZURE_OPENAI_ENDPOINT`、`AZURE_OPENAI_DEPLOYMENT`、`AZURE_OPENAI_REASONING_EFFORT`、`AZURE_OPENAI_API_KEY`（Sensitive）。
+
+- 伺服器只接受這個部署的 **committed** ref：Production 是 `supabase/production-project.json`（共用專案，明確聲明 `shared_with_development`），其他是 `supabase/development-project.json`（[AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」）。其他 project、URL／ref 不一致都被拒絕。
+- **Build preflight**（#56）：`npm run build` 在打包前核對六個變數、URL／ref、前後端同一 project、key 類型及 `VITE_*` 不含 secret；失敗時只列出代碼及變數名稱。**Production 沒有上表變數時，Production build 一律失敗**，Vercel 繼續提供上一個 Production 版本。
+- `VITE_*` 變數在 build 時固定，改動後需要重新部署。
+- Vercel 的 System Environment Variables（`VERCEL_ENV`）必須保持自動提供：Function 沒有 `VERCEL_ENV` 時 agent auth 一律拒絕（`unknown_environment`）。2026-10-07 唯讀查核：已開啟。
+
+## 正式上線（共用 Supabase，#60；每一步需另行授權）
+
+**避免中間版本上線的次序**。官方文件沒有說明「Auto-assign Custom Production Domains」是否也涵蓋 `insurance-ai-web-alpha.vercel.app`（這個專案唯一的正式網址，屬 `*.vercel.app`），所以第一個 `main` build 刻意在**未設定 Production auth 變數**時進行，令它在 preflight 失敗，無論域名設定如何都不會上線：
+
+1. Settings → Environments → Production → Branch Tracking：關閉 **Auto-assign Custom Production Domains**。
+2. 依次 merge（全部用 merge commit）：本 PR（#60）→ #59 的分支 → #58 的分支 → #55 的分支 → #53 → `main`。最後只有一次推到 `main`。前四步是合併到分支而非 default branch，相關 issue 需手動關閉。
+3. 確認該 `main` Production build 因 `missing_variable` 失敗，`vercel inspect insurance-ai-web-alpha.vercel.app` 仍指向 `5799bf5`。
+4. 設定上表六個 Production 變數。
+5. 重新部署該 `main` commit（Deployments → 該 deployment → Redeploy，或 `vercel redeploy <deployment url>`）。auto-assign 已關閉時它應是 **Staged**；再次以 `vercel inspect` 確認正式網址仍是 `5799bf5`。（如果它仍被自動指派，至少是一個設定完整、通過 preflight 的版本；立即依下文驗證，失敗則 rollback。）
+6. 建立正式帳戶（[AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」；資料庫寫入，需授權）。
+7. 在 staged deployment 的網址驗證（見下文）。
+8. `vercel promote <staged url>`（或 Dashboard 的 Promote）；再在正式網址重做第 7 步的主要檢查。之後重新開啟 auto-assign，或保留手動 promote。
+9. 回退：Instant Rollback 到 `5799bf5`（Pro 方案可回退到任何曾上線的 Production deployment；不重建、保留該版本原本的環境變數；回退後 Vercel 自動關閉 auto-assign，以 Undo Rollback／`vercel promote` 恢復）。
+
+**正式切換前必須通過（在 staged 網址）**：
+
+- 未登入只見登入頁；未登入及偽造 token 呼叫 `/api/me` → 401。
+- 你的 admin 登入成功，`GET /api/me` → 200，名稱及 role 正確；token 為 ES256。
+- 以虛構案例（`data/examples` 之一）執行 AI 分析需求 → **200**（`not_configured` 不算通過）。
+- 登出後立即清除登入、重新整理回到登入頁。
+- **iPad／Safari**：媽媽的 agent 帳戶基本登入、使用、登出；關閉分頁後需重新登入。
+- Function log 不含 token、key、email 或密碼。
+
+**Vercel Authentication 暫時維持現況（All Deployments）**。媽媽在 iPad 使用時：
+
+1. 開啟正式網址 → 先看到 **Vercel 登入頁**：需要一個已加入 `online-garage` team（或獲批存取）的 Vercel 帳戶；以 email 驗證碼或其他 Vercel 登入方式登入。成員費用以帳戶實際方案為準。Vercel 登入會保留一段時間（確實時長未核實），到期需再登入。
+2. 回到 app → **app 登入頁**：輸入 email 及密碼（Safari／iCloud 鑰匙圈可自動填入）。
+3. 使用期間重新整理會保持登入；**關閉分頁、另開新分頁或從主畫面圖示重新開啟**都需要再次 app 登入（sessionStorage 設計）。
+4. 離開前按「登出」。
 
 ## 本地與 CI 驗證
 

@@ -10,6 +10,13 @@
 //   POST /api/product-facts/review/facts/<id>/approve   {note?}
 //   POST /api/product-facts/review/facts/<id>/reject    {note}
 //   POST /api/product-facts/review/facts/<id>/correct   {note, value_jsonb, conditions_jsonb, fact_aspect?, approve?}
+//   POST /api/product-facts/review/products/<id>/status {status, note, evidence_url?, evidence_checked_on?, plan?}  (#66)
+//   POST /api/product-facts/review/versions/<id>/publish {note, effective_from?, plan?}                            (#66)
+//   POST /api/product-facts/review/versions/<id>/archive {note}                                                    (#66)
+//
+// The #66 routes are the human publish gate (supabase/migrations/20261012120000_product_catalog_review_functions.sql):
+// the database requires the reviewer to be an active admin or manager in agent_profiles and audits every apply.
+// `plan: true` returns the change without writing.
 //
 // Mounted only by the local Vite dev/preview server (vitePlugin.ts), for loopback clients only. It is not a
 // Vercel function: it must not be deployed before authentication exists.
@@ -26,16 +33,24 @@ export const REVIEW_FUNCTIONS = [
   "product_fact_review_approve",
   "product_fact_review_reject",
   "product_fact_review_correct",
+  "product_status_plan",
+  "product_status_apply",
+  "product_version_publish_plan",
+  "product_version_publish_apply",
+  "product_version_archive_apply",
 ] as const;
 export type ReviewFunction = (typeof REVIEW_FUNCTIONS)[number];
 export type ReviewRpc = (fn: ReviewFunction, request: Record<string, unknown>) => Promise<unknown>;
 
-export type ReviewErrorCode = "invalid_request" | "not_found" | "invalid_state" | "note_required" | "no_change" | "duplicate_fact";
+export type ReviewErrorCode =
+  | "invalid_request" | "not_found" | "invalid_state" | "note_required" | "no_change" | "duplicate_fact"
+  | "reviewer_not_authorized" | "evidence_required" | "evidence_not_official" | "another_version_published";
 const DATABASE_CODES: ReadonlySet<string> = new Set<ReviewErrorCode>([
   "invalid_request", "not_found", "invalid_state", "note_required", "no_change", "duplicate_fact",
+  "reviewer_not_authorized", "evidence_required", "evidence_not_official", "another_version_published",
 ]);
 
-/** A refusal from the review functions (P0001 'product_fact_review:<code>') or a failed database call. */
+/** A refusal from the review functions (P0001 'product_fact_review:<code>' or 'product_catalog_review:<code>'), or a failed database call. */
 export class ReviewRpcError extends Error {
   readonly code: ReviewErrorCode | "database_error";
   readonly detail?: string;
@@ -48,7 +63,7 @@ export class ReviewRpcError extends Error {
 
 /** Maps a database error message to a ReviewRpcError; anything unexpected is a generic database_error. */
 export function reviewErrorFrom(message: unknown, detail?: unknown): ReviewRpcError {
-  const match = typeof message === "string" ? /^product_fact_review:([a-z_]+)$/.exec(message) : null;
+  const match = typeof message === "string" ? /^product_(?:fact|catalog)_review:([a-z_]+)$/.exec(message) : null;
   if (match && DATABASE_CODES.has(match[1])) {
     return new ReviewRpcError(match[1] as ReviewErrorCode, typeof detail === "string" && detail ? detail : undefined);
   }
@@ -68,6 +83,10 @@ export type ReviewApiError =
 const STATUS: Record<ReviewApiError, number> = {
   invalid_request: 400,
   note_required: 400,
+  evidence_required: 400,
+  evidence_not_official: 400,
+  reviewer_not_authorized: 403,
+  another_version_published: 409,
   bad_request: 400,
   forbidden: 403,
   not_found: 404,
@@ -176,6 +195,38 @@ export function parseActionBody(action: Action, body: unknown): Parsed<Record<st
   return { ok: true, value: request };
 }
 
+// #66: publish-gate bodies → database request (without the target id / reviewer_id, which the server adds).
+type CatalogAction = "status" | "publish" | "archive";
+const CATALOG_FIELDS: Record<CatalogAction, readonly string[]> = {
+  status: ["status", "note", "evidence_url", "evidence_checked_on", "plan"],
+  publish: ["note", "effective_from", "plan"],
+  archive: ["note"],
+};
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseCatalogBody(action: CatalogAction, body: unknown): Parsed<{ plan: boolean; request: Record<string, unknown> }> {
+  if (!isObject(body)) return { ok: false, detail: "body must be a JSON object" };
+  for (const key of Object.keys(body)) {
+    // The reviewer is never taken from the browser.
+    if (!CATALOG_FIELDS[action].includes(key)) return { ok: false, detail: `unknown field ${key}` };
+  }
+  if (typeof body.note !== "string" || body.note.trim() === "") return { ok: false, detail: "note_required" };
+  if (body.note.length > 2000) return { ok: false, detail: "note must be text up to 2000 characters" };
+  if (body.plan !== undefined && typeof body.plan !== "boolean") return { ok: false, detail: "plan must be boolean" };
+  for (const key of ["evidence_checked_on", "effective_from"]) {
+    if (body[key] !== undefined && body[key] !== null && (typeof body[key] !== "string" || !DATE.test(body[key] as string))) {
+      return { ok: false, detail: `${key} must be a YYYY-MM-DD date` };
+    }
+  }
+  if (body.evidence_url !== undefined && body.evidence_url !== null && typeof body.evidence_url !== "string") {
+    return { ok: false, detail: "evidence_url must be text" };
+  }
+  if (action === "status" && typeof body.status !== "string") return { ok: false, detail: "status must be text" };
+  const request: Record<string, unknown> = {};
+  for (const key of CATALOG_FIELDS[action]) if (key !== "plan" && body[key] !== undefined) request[key] = body[key];
+  return { ok: true, value: { plan: body.plan === true, request } };
+}
+
 async function readJsonBody(request: Request): Promise<{ ok: true; value: unknown } | { ok: false; error: ReviewApiError }> {
   if (!request.headers.get("content-type")?.includes("application/json")) return { ok: false, error: "bad_request" };
   if (Number(request.headers.get("content-length")) > MAX_REVIEW_BODY_BYTES) return { ok: false, error: "payload_too_large" };
@@ -205,6 +256,8 @@ export async function handleProductFactReviewRequest(request: Request, service: 
   const path = url.pathname.startsWith(REVIEW_PREFIX) ? url.pathname.slice(REVIEW_PREFIX.length) : null;
   if (path === null) return reviewError("route_not_found");
   const factRoute = /^\/facts\/([^/]+)(?:\/(approve|reject|correct))?$/.exec(path);
+  const catalogRoute = /^\/(?:products\/([^/]+)\/(status)|versions\/([^/]+)\/(publish|archive))$/.exec(path);
+  if (catalogRoute) return handleCatalogAction(request, service, catalogRoute);
   if (path !== "/queue" && !factRoute) return reviewError("route_not_found");
   const action = factRoute?.[2] as Action | undefined;
   const expected = action ? "POST" : "GET";
@@ -227,6 +280,30 @@ export async function handleProductFactReviewRequest(request: Request, service: 
   const parsed = parseActionBody(action, body.value);
   if (!parsed.ok) return parsed.detail === "note_required" ? reviewError("note_required") : reviewError("bad_request", parsed.detail);
   return call(service.rpc, `product_fact_review_${action}`, { ...parsed.value, fact_id: factId, reviewer_id: service.reviewerId });
+}
+
+const CATALOG_FUNCTIONS: Record<CatalogAction, { plan?: ReviewFunction; apply: ReviewFunction; id: string }> = {
+  status: { plan: "product_status_plan", apply: "product_status_apply", id: "product_id" },
+  publish: { plan: "product_version_publish_plan", apply: "product_version_publish_apply", id: "product_version_id" },
+  archive: { apply: "product_version_archive_apply", id: "product_version_id" },
+};
+
+async function handleCatalogAction(request: Request, service: ReviewService, route: RegExpExecArray): Promise<Response> {
+  if (request.method !== "POST") return reviewError("method_not_allowed");
+  if (!service.rpc) return reviewError("not_configured");
+  const id = route[1] ?? route[3];
+  const action = (route[2] ?? route[4]) as CatalogAction;
+  if (!UUID.test(id)) return reviewError("bad_request", "id must be a lowercase uuid");
+  if (new URL(request.url).search) return reviewError("bad_request", "no query parameters");
+  if (!service.reviewerId) return reviewError("not_configured");
+  const body = await readJsonBody(request);
+  if (!body.ok) return reviewError(body.error);
+  const parsed = parseCatalogBody(action, body.value);
+  if (!parsed.ok) return parsed.detail === "note_required" ? reviewError("note_required") : reviewError("bad_request", parsed.detail);
+  const functions = CATALOG_FUNCTIONS[action];
+  const fn = parsed.value.plan ? functions.plan : functions.apply;
+  if (!fn) return reviewError("bad_request", "plan is not available for this action");
+  return call(service.rpc, fn, { ...parsed.value.request, [functions.id]: id, reviewer_id: service.reviewerId });
 }
 
 // ---------------------------------------------------------------------------------------------------

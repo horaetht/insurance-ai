@@ -726,6 +726,17 @@ async function regressions(browser) {
     await tab(page, "候選比較");
     check(await eventually(async () => (await compare.innerText()).includes("沒有符合已記錄目標及已覆核條件的候選產品"), 3000), "match/ineligible: empty result not stated");
     check(page.catalogRequests.length === requests, "match: catalogue re-read on an edit");
+
+    // Logout (#64): back to the login page, and nothing of the catalogue or the interview stays on screen or is read
+    // again; a reload stays on the login page.
+    await page.getByRole("button", { name: "登出", exact: true }).click();
+    check(await eventually(() => page.locator(".auth-card form").isVisible(), 3000), "match/logout: login page not shown");
+    const afterLogout = await page.locator("body").innerText();
+    for (const text of ["合成測試產品", "合成證據", "目錄覆蓋", "候選產品"]) check(!afterLogout.includes(text), `match/logout: "${text}" still on screen`);
+    check((await page.locator(".match-card, .coverage-table, .content").count()) === 0, "match/logout: app content still rendered");
+    await page.reload({ waitUntil: "networkidle" });
+    check(await page.locator(".auth-card form").isVisible(), "match/logout: reload left the login page");
+    check(page.catalogRequests.length === requests, "match/logout: catalogue read after logout");
     await page.close();
   }
 }

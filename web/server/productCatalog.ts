@@ -1,6 +1,6 @@
 // Server-only. GET /api/product-catalog (#64, part of #5): the catalogue snapshot matching may use.
 //
-// Agents only (same requireAgent as /api/needs-analysis). Reads, never writes: four SELECTs through the Data API with
+// Agents only (same requireAgent as /api/needs-analysis). Reads, never writes: five SELECTs through the Data API with
 // the server's secret key, for the project the deployment is allowed to use (createSupabaseServerFromEnv in auth.ts).
 // The rules (src/domain/catalog.ts):
 //
@@ -11,6 +11,10 @@
 //     has at least one evidence row on an active document of the same product whose https source URL is on the
 //     insurer's official domain and which has a SHA-256. Unusable facts are counted, never sent.
 //   - Facts of products that are not recommendable are never sent; only names, statuses and counts are.
+//   - Hard conditions (fact types with recommendation_use = hard_filter) of a recommendable version that matching
+//     cannot use are reported as open_conditions: type, reason and count only, never value or evidence. That covers a
+//     current fact still needs_review, and an approved one without a usable source or that the gate does not allow as
+//     a filter. Rejected and superseded facts are no longer conditions and are not reported.
 //
 // Failures are fixed codes: 503 not_configured / unavailable, 401/403 from auth. Nothing from the database error is
 // returned or logged.
@@ -18,7 +22,7 @@ import { AGENT_ROLES, authErrorCode, authErrorResponse, supabaseServerFromEnv, t
 import { secretKeyHeaders } from "./supabaseEnv.ts";
 import {
   type CatalogFact, type CatalogProduct, type CatalogSnapshot, type CatalogVersion, type Citation, type Exclusion,
-  type ProductStatus, type VersionStatus, PRODUCT_STATUSES, isOfficialUrl, recommendationGate,
+  type OpenCondition, type OpenConditionReason, type ProductStatus, type VersionStatus, PRODUCT_STATUSES, isOfficialUrl, recommendationGate,
 } from "../src/domain/catalog.ts";
 
 export const PRODUCT_CATALOG_PATH = "/api/product-catalog";
@@ -62,9 +66,10 @@ export function supabaseCatalogRead(baseUrl: string, secret: string, fetchImpl: 
 const PRODUCTS_QUERY =
   "products?select=id,slug,name_en,name_zh_hk,category,subcategory,status,official_product_url," +
   "insurers(official_website),product_versions(id,version_label,status,approved_at,effective_from,effective_to)&order=slug";
-const FACT_STATUS_QUERY = "product_facts?select=id,product_version_id,review_status&order=id";
+const FACT_STATUS_QUERY = "product_facts?select=id,product_version_id,fact_type,category,review_status&order=id";
+const FACT_TYPES_QUERY = "product_fact_types?select=fact_type,category,display_name_zh_hk,recommendation_use&order=fact_type,category";
 const factsQuery = (versionIds: string[]) =>
-  "product_facts?select=id,product_version_id,fact_type,fact_aspect,value_jsonb,conditions_jsonb,source_authority,review_status," +
+  "product_facts?select=id,product_version_id,fact_type,category,fact_aspect,value_jsonb,conditions_jsonb,source_authority,review_status," +
   "product_fact_types(display_name_zh_hk,recommendation_use,requires_human_review,requires_policy_confirmation)," +
   "product_fact_evidence(page_number,source_section,evidence_text,product_documents(id,product_id,document_type,source_url,sha256,active))" +
   `&review_status=eq.approved&product_version_id=in.(${versionIds.join(",")})&order=id`;
@@ -126,7 +131,11 @@ function citationsOf(fact: Record<string, unknown>, productId: string, host: str
 /** Builds the snapshot from the database. `today` is the date versions must be in effect on (YYYY-MM-DD). */
 export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Date()): Promise<CatalogSnapshot> {
   const today = now.toISOString().slice(0, 10);
-  const [productRows, statusRows] = await Promise.all([read(PRODUCTS_QUERY), read(FACT_STATUS_QUERY)]);
+  const [productRows, statusRows, typeRows] = await Promise.all([read(PRODUCTS_QUERY), read(FACT_STATUS_QUERY), read(FACT_TYPES_QUERY)]);
+  const typeKey = (row: Record<string, unknown>) => `${String(row.fact_type)}\u0000${String(row.category)}`;
+  const types = new Map(typeRows.map((row) => [typeKey(row), row]));
+  const isHard = (row: Record<string, unknown>) => types.get(typeKey(row))?.recommendation_use === "hard_filter";
+  const typeName = (row: Record<string, unknown>) => str(types.get(typeKey(row))?.display_name_zh_hk);
 
   const statusById = new Map<string, string>();
   const countsByVersion = new Map<string, { total: number; approved: number; needs_review: number }>();
@@ -171,6 +180,7 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
       exclusions,
       fact_counts: { ...counts, usable: 0 },
       facts: [],
+      open_conditions: [],
     };
     return { product, host };
   });
@@ -194,8 +204,21 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
   }
 
   for (const { product, host } of candidates) {
+    const versionId = product.version!.version_id;
     const facts: CatalogFact[] = [];
-    for (const row of factRows.filter((f) => f.product_version_id === product.version!.version_id)) {
+    // Open hard conditions, keyed by fact type and reason. Content is never kept, only the count.
+    const open = new Map<string, OpenCondition>();
+    const addOpen = (row: Record<string, unknown>, reason: OpenConditionReason) => {
+      const key = `${String(row.fact_type)}\u0000${reason}`;
+      const embedded = str((row.product_fact_types as Record<string, unknown> | undefined)?.display_name_zh_hk);
+      const entry = open.get(key) ?? { fact_type: String(row.fact_type), display_name: typeName(row) ?? embedded, reason, count: 0 };
+      entry.count += 1;
+      open.set(key, entry);
+    };
+    for (const row of statusRows) {
+      if (String(row.product_version_id) === versionId && row.review_status === "needs_review" && isHard(row)) addOpen(row, "needs_review");
+    }
+    for (const row of factRows.filter((f) => f.product_version_id === versionId)) {
       const type = (row.product_fact_types ?? {}) as Record<string, unknown>;
       const use = recommendationGate(
         str(row.review_status),
@@ -204,9 +227,16 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
         typeof type.requires_policy_confirmation === "boolean" ? type.requires_policy_confirmation : null,
         str(row.source_authority),
       );
-      if (use === "blocked") continue;
+      const hard = type.recommendation_use === "hard_filter";
+      if (use === "blocked") {
+        if (hard) addOpen(row, "not_usable_for_filtering");
+        continue;
+      }
       const citations = citationsOf(row, product.product_id, host!);
-      if (citations.length === 0) continue; // no checkable source: not usable
+      if (citations.length === 0) {
+        if (hard) addOpen(row, "no_usable_source"); // no checkable source: not usable
+        continue;
+      }
       const value = row.value_jsonb;
       const conditions = row.conditions_jsonb;
       facts.push({
@@ -217,13 +247,18 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
         value,
         conditions: conditions && typeof conditions === "object" && !Array.isArray(conditions) ? (conditions as Record<string, unknown>) : {},
         use,
+        hard_condition: hard,
         conflicts_with: conflicts.get(String(row.id)) ?? [],
         citations,
       });
     }
     product.facts = facts;
     product.fact_counts.usable = facts.length;
-    if (facts.length === 0) product.exclusions.push("no_usable_facts");
+    product.open_conditions = [...open.values()].sort((a, b) => a.fact_type.localeCompare(b.fact_type) || a.reason.localeCompare(b.reason));
+    if (facts.length === 0) {
+      product.exclusions.push("no_usable_facts");
+      product.open_conditions = [];
+    }
   }
 
   return { generated_at: now.toISOString(), products: drafts.map((d) => d.product) };

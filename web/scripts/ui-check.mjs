@@ -93,6 +93,7 @@ const synProduct = (n, extra = {}) => ({
   product_id: `00000000-0000-4000-8000-00000000000${n}`, slug: `synthetic-${n}`, name_zh_hk: `合成測試產品 ${n}`, name_en: null,
   category: "life", subcategory: "life_protection", status: "draft", official_product_url: null, version: null,
   exclusions: ["product_not_active", "no_published_version"], fact_counts: { total: 20, approved: 0, needs_review: 20, usable: 0 }, facts: [],
+  open_conditions: [],
   ...extra,
 });
 const CATALOG = {
@@ -107,10 +108,12 @@ const CATALOG = {
         facts: [
           { fact_id: "00000000-0000-4000-8000-000000000101", fact_type: "entry_age", display_name: "投保年齡", fact_aspect: null,
             value: { min: { value: 18, unit: "years" }, max: { value: 60, unit: "years" } }, conditions: {}, use: "hard_filter_candidate",
-            conflicts_with: [], citations: [synCitation(3, "合成證據：投保年齡 18 至 60 歲")] },
+            hard_condition: true, conflicts_with: [], citations: [synCitation(3, "合成證據：投保年齡 18 至 60 歲")] },
           { fact_id: "00000000-0000-4000-8000-000000000102", fact_type: "policy_currency", display_name: "保單貨幣", fact_aspect: null,
-            value: { currency: "HKD" }, conditions: {}, use: "comparison", conflicts_with: [], citations: [synCitation(4, "合成證據：保單貨幣港元")] },
+            value: { currency: "HKD" }, conditions: {}, use: "comparison", hard_condition: false, conflicts_with: [], citations: [synCitation(4, "合成證據：保單貨幣港元")] },
         ],
+        // A hard condition still under review: reported by type and count only, so the card can be at most 需確認.
+        open_conditions: [{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 1 }],
       }),
       synProduct(2, { subcategory: "savings" }),
     ],
@@ -709,7 +712,7 @@ async function regressions(browser) {
     const card = page.locator(".match-card").first();
     check(await eventually(() => card.isVisible(), 3000), "match/usable: no product card");
     const cardText = await card.innerText();
-    for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "沒有正式報價"]) {
+    for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "沒有正式報價", "居住要求", "待覆核", "尚未覆核"]) {
       check(cardText.includes(text), `match/usable: card lacks "${text}"`);
     }
     check(!/HKD \d|USD \d|[%％]/.test(cardText), "match/usable: a premium, amount or percentage shown");

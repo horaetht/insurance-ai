@@ -6,12 +6,18 @@
 //   needs_confirmation  nothing failed, but something is unknown, unreviewed, missing, in conflict or needs a person
 //   ineligible          an approved hard condition is not met
 //
+// A hard condition the snapshot reports as open (still needs_review, no usable source, not usable as a filter) is a
+// "pending" check: the product can be at most needs_confirmation. Conditions attached to a fact (conditions_jsonb) are
+// never treated as confirmed: the client's option is not recorded in the interview, and their meaning is not guessed.
+//
 // Products whose category does not match any recorded goal are listed apart as not relevant, not as candidates.
 import type { ClientProfile } from "./client";
-import { type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, isRecommendable, productName } from "./catalog";
+import {
+  type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, type OpenCondition, isRecommendable, productName,
+} from "./catalog";
 
 export type MatchStatus = "eligible" | "needs_confirmation" | "ineligible";
-export type CheckOutcome = "pass" | "fail" | "unknown" | "partial" | "conflict" | "missing" | "manual";
+export type CheckOutcome = "pass" | "fail" | "unknown" | "partial" | "conflict" | "missing" | "manual" | "pending";
 
 export interface FactRef {
   fact_id: string;
@@ -102,24 +108,38 @@ const describeConditions = (conditions: Record<string, unknown>) =>
     .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
     .join("，");
 
-function entryAgeCheck(facts: CatalogFact[], age: number | null): Check {
+const hasConditions = (fact: CatalogFact) => Object.keys(fact.conditions).length > 0;
+
+/**
+ * Entry age. Only an unconditional range can pass. A range that applies under a condition (e.g. one premium option)
+ * says nothing about which option the client takes, so fitting it, or every listed option, is at most "partial"; and
+ * fitting none of the listed options is "manual", because nothing says the listed options are all there are.
+ */
+export function entryAgeCheck(facts: CatalogFact[], age: number | null): Check {
   const base = { id: "entry_age", label: "投保年齡", facts: facts.map(ref) };
   if (age === null) return { ...base, outcome: "unknown", detail: "客戶年齡未知，未能核對投保年齡。" };
   const results = facts.map((fact) => ({ fact, within: ageWithin(fact.value, age) }));
   if (results.some((r) => r.within === null)) {
     return { ...base, outcome: "manual", detail: "投保年齡的記錄格式未能自動核對，請按原文人工確認。" };
   }
-  const plain = results.filter((r) => Object.keys(r.fact.conditions).length === 0);
-  const conditional = results.filter((r) => Object.keys(r.fact.conditions).length > 0);
+  const plain = results.filter((r) => !hasConditions(r.fact));
+  const conditional = results.filter((r) => hasConditions(r.fact));
   if (plain.some((r) => !r.within)) return { ...base, outcome: "fail", detail: `客戶 ${age} 歲，不在已覆核的投保年齡範圍內。` };
-  if (conditional.length === 0 || conditional.every((r) => r.within)) {
-    return { ...base, outcome: "pass", detail: `客戶 ${age} 歲，在已覆核的投保年齡範圍內。` };
-  }
-  if (plain.length === 0 && conditional.every((r) => !r.within)) {
-    return { ...base, outcome: "fail", detail: `客戶 ${age} 歲，不在任何選項的投保年齡範圍內。` };
-  }
+  if (conditional.length === 0) return { ...base, outcome: "pass", detail: `客戶 ${age} 歲，在已覆核的投保年齡範圍內。` };
   const fits = conditional.filter((r) => r.within).map((r) => describeConditions(r.fact.conditions));
-  return { ...base, outcome: "partial", detail: `客戶 ${age} 歲只符合部分選項的投保年齡（${fits.join("；")}），需確認所選選項。` };
+  if (fits.length === 0) {
+    return {
+      ...base,
+      outcome: "manual",
+      detail: `客戶 ${age} 歲不在任何已記錄選項的投保年齡範圍內；是否另有其他選項，需按原文人工確認。`,
+    };
+  }
+  const which = fits.length === conditional.length ? "符合所有已記錄選項" : "只符合部分選項";
+  return {
+    ...base,
+    outcome: "partial",
+    detail: `客戶 ${age} 歲${which}的投保年齡（${fits.join("；")}），但這些附帶條件未經確認，需確認客戶所選選項。`,
+  };
 }
 
 /** Currencies named by a policy_currency value ({currency} or {currencies}/{options}), or null when unreadable. */
@@ -138,16 +158,41 @@ function currencyCheck(facts: CatalogFact[], preferred: string | null): Check {
   const all = [...new Set(offered.flat() as string[])];
   if (preferred === null) return { ...base, outcome: "unknown", detail: `已覆核保單貨幣：${all.join("、")}；客戶偏好幣種未知。` };
   const wanted = preferred.trim().toUpperCase();
-  return all.includes(wanted)
-    ? { ...base, outcome: "pass", detail: `已覆核保單貨幣包括客戶偏好的 ${wanted}。` }
-    : { ...base, outcome: "partial", detail: `已覆核保單貨幣為 ${all.join("、")}，與客戶偏好的 ${wanted} 不同，需與客戶確認。` };
+  if (!all.includes(wanted)) {
+    return { ...base, outcome: "partial", detail: `已覆核保單貨幣為 ${all.join("、")}，與客戶偏好的 ${wanted} 不同，需與客戶確認。` };
+  }
+  // A currency offered only under a condition is not confirmed for this client.
+  const conditional = facts.filter(hasConditions);
+  return conditional.length > 0
+    ? {
+        ...base,
+        outcome: "partial",
+        detail: `已覆核保單貨幣包括客戶偏好的 ${wanted}，但部分記錄附帶條件（${conditional.map((f) => describeConditions(f.conditions)).join("；")}），需確認。`,
+      }
+    : { ...base, outcome: "pass", detail: `已覆核保單貨幣包括客戶偏好的 ${wanted}。` };
 }
+
+const OPEN_DETAIL: Record<OpenCondition["reason"], (count: number) => string> = {
+  needs_review: (n) => `有 ${n} 項此類硬性條件尚未覆核；內容不在此顯示，覆核前不能視為符合。`,
+  no_usable_source: (n) => `有 ${n} 項此類硬性條件已核准，但沒有可核對的官方來源，不能使用。`,
+  not_usable_for_filtering: (n) => `有 ${n} 項此類硬性條件已核准，但仍未可用作篩選（例如須保單條款確認）。`,
+};
+
+const openCheck = (condition: OpenCondition): Check => ({
+  id: `open:${condition.fact_type}:${condition.reason}`,
+  label: condition.display_name ?? condition.fact_type,
+  outcome: "pending",
+  detail: OPEN_DETAIL[condition.reason](condition.count),
+  facts: [],
+});
 
 export function matchProduct(product: CatalogProduct, client: ClientProfile): ProductMatch {
   const checks: Check[] = [];
   const followUps = new Set<string>();
   const limitations = [...ALWAYS_LIMITATIONS];
-  const hard = product.facts.filter((f) => f.use === "hard_filter_candidate");
+  // Hard conditions, and the ones the gate allows as filters. Only the latter can make a check pass.
+  const hardFacts = product.facts.filter((f) => f.hard_condition);
+  const hard = hardFacts.filter((f) => f.use === "hard_filter_candidate");
   const byType = (type: string) => hard.filter((f) => f.fact_type === type);
 
   // Goals: the catalogue category against the recorded goals.
@@ -181,9 +226,16 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   }
 
   // Any other approved hard condition has no automatic rule yet: it needs a person, never a silent pass.
-  for (const fact of hard.filter((f) => !(REQUIRED_HARD_FILTERS as readonly string[]).includes(f.fact_type))) {
+  const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, "policy_currency"]);
+  for (const fact of hard.filter((f) => !ruled.has(f.fact_type))) {
     checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [ref(fact)] });
   }
+  // An approved hard condition the gate keeps for adviser review only: shown with its source, never a pass.
+  for (const fact of hardFacts.filter((f) => f.use !== "hard_filter_candidate")) {
+    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此硬性條件只供顧問參考，未可自動篩選，請按原文人工確認。", facts: [ref(fact)] });
+  }
+  // Hard conditions of this version that are not usable yet (content withheld by the server).
+  for (const condition of product.open_conditions) checks.push(openCheck(condition));
 
   // Policy currency, whichever gate use it has: a difference from the preference is something to confirm.
   const currencyFacts = product.facts.filter((f) => f.fact_type === "policy_currency");
@@ -194,7 +246,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   }
 
   // Unresolved conflicts among the facts used for checks.
-  const conflicted = [...hard, ...currencyFacts].filter((f) => f.conflicts_with.length > 0);
+  const conflicted = [...hardFacts, ...currencyFacts].filter((f) => f.conflicts_with.length > 0);
   if (conflicted.length > 0) {
     checks.push({
       id: "conflicts",
@@ -227,7 +279,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   const status: MatchStatus = failed ? "ineligible" : open ? "needs_confirmation" : "eligible";
   if (status === "needs_confirmation") limitations.unshift("有條件未能確認：不可視為符合資格。");
 
-  const used = new Set([...hard, ...currencyFacts].map((f) => f.fact_id));
+  const used = new Set([...hardFacts, ...currencyFacts].map((f) => f.fact_id));
   return {
     product,
     name: productName(product),

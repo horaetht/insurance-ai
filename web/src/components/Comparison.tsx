@@ -30,6 +30,7 @@ const OUTCOME_LABELS: Record<CheckOutcome, string> = {
   conflict: "資料衝突",
   missing: "未有已核准資料",
   manual: "需人工確認",
+  pending: "待覆核",
 };
 
 const DOCUMENT_LABELS: Record<string, string> = {
@@ -243,6 +244,7 @@ function CatalogCoverage({ snapshot }: { snapshot: CatalogSnapshot }) {
               <th scope="col">產品</th>
               <th scope="col">狀態</th>
               <th scope="col">已核准／全部事實</th>
+              <th scope="col">未可用的硬性條件</th>
               <th scope="col">未能使用的原因</th>
             </tr>
           </thead>
@@ -266,6 +268,7 @@ function CoverageRow({ product }: { product: CatalogProduct }) {
       <td>
         {counts.approved}／{counts.total}
       </td>
+      <td>{product.exclusions.length > 0 ? "—" : product.open_conditions.reduce((sum, c) => sum + c.count, 0)}</td>
       <td>{product.exclusions.length === 0 ? "可用於配對" : product.exclusions.map((e) => EXCLUSION_LABELS[e]).join("；")}</td>
     </tr>
   );

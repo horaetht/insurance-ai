@@ -28,15 +28,27 @@ const evidence = (product: number, docExtra: Record<string, unknown> = {}, extra
   page_number: 3, source_section: null, evidence_text: "合成證據", product_documents: doc(product, docExtra), ...extra,
 });
 const HARD = { display_name_zh_hk: "投保年齡", recommendation_use: "hard_filter", requires_human_review: false, requires_policy_confirmation: false };
+// product_fact_types rows (the vocabulary): two hard conditions and one comparison type.
+const TYPES = [
+  { fact_type: "entry_age", category: "eligibility", display_name_zh_hk: "投保年齡", recommendation_use: "hard_filter" },
+  { fact_type: "residency_requirement", category: "eligibility", display_name_zh_hk: "居住要求", recommendation_use: "hard_filter" },
+  { fact_type: "policy_currency", category: "premium", display_name_zh_hk: "保單貨幣", recommendation_use: "comparison" },
+];
+const status = (n: number, review_status: string, fact_type = "entry_age", category = "eligibility", versionN = 101) => ({
+  id: id(n), product_version_id: id(versionN), fact_type, category, review_status,
+});
 const factRow = (n: number, versionN: number, extra: Record<string, unknown> = {}) => ({
-  id: id(n), product_version_id: id(versionN), fact_type: "entry_age", fact_aspect: null, value_jsonb: { min: { value: 18, unit: "years" } },
+  id: id(n), product_version_id: id(versionN), fact_type: "entry_age", category: "eligibility", fact_aspect: null, value_jsonb: { min: { value: 18, unit: "years" } },
   conditions_jsonb: {}, source_authority: "product_summary", review_status: "approved", product_fact_types: HARD,
   product_fact_evidence: [evidence(1)], ...extra,
 });
 
-/** A fake reader: answers by table, records every query. */
+/** A fake reader: answers by table, records every query. `approved` answers the approved-facts query of candidates. */
 function fakeRead(tables: Record<string, Record<string, unknown>[]>) {
-  const read = vi.fn<CatalogRead>(async (query) => tables[query.slice(0, query.indexOf("?"))] ?? []);
+  const read = vi.fn<CatalogRead>(async (query) => {
+    if (query.includes("review_status=eq.approved")) return tables.approved ?? [];
+    return tables[query.slice(0, query.indexOf("?"))] ?? [];
+  });
   return read;
 }
 
@@ -55,7 +67,7 @@ describe("loadCatalogSnapshot", () => {
       facts: [],
       fact_counts: { total: 2, approved: 1, needs_review: 1, usable: 0 },
     });
-    expect(read.mock.calls.map(([q]) => q.split("?")[0])).toEqual(["products", "product_facts"]);
+    expect(read.mock.calls.map(([q]) => q.split("?")[0])).toEqual(["products", "product_facts", "product_fact_types"]);
     expect(parseCatalogSnapshot(snapshot).ok).toBe(true);
   });
 
@@ -91,14 +103,7 @@ describe("loadCatalogSnapshot", () => {
       factRow(8, v, { product_fact_evidence: [evidence(1, {}, { evidence_text: "  " })] }),
       factRow(9, v, { product_fact_types: { ...HARD, recommendation_use: "comparison" }, fact_type: "policy_currency" }),
     ];
-    const read = fakeRead({
-      products: [productRow(1)],
-      product_facts: [],
-      product_fact_relations: [],
-    });
-    read.mockImplementation(async (query) =>
-      query.startsWith("product_facts?select=id,product_version_id,review_status") ? [] : query.startsWith("product_facts") ? facts : query.startsWith("products") ? [productRow(1)] : [],
-    );
+    const read = fakeRead({ products: [productRow(1)], product_fact_types: TYPES, approved: facts });
     const snapshot = await loadCatalogSnapshot(read, NOW);
     const [product] = snapshot.products;
     expect(product.exclusions).toEqual([]);
@@ -114,33 +119,82 @@ describe("loadCatalogSnapshot", () => {
   });
 
   it("marks a product without any usable fact as not usable", async () => {
-    const read = vi.fn<CatalogRead>(async (query) =>
-      query.startsWith("products") ? [productRow(1)] : query.includes("review_status=eq.approved") ? [factRow(1, 101, { product_fact_evidence: [] })] : [],
-    );
+    const read = fakeRead({ products: [productRow(1)], product_fact_types: TYPES, approved: [factRow(1, 101, { product_fact_evidence: [] })] });
     const [product] = (await loadCatalogSnapshot(read, NOW)).products;
     expect(product.exclusions).toEqual(["no_usable_facts"]);
     expect(product.facts).toEqual([]);
+    expect(product.open_conditions).toEqual([]);
   });
 
   it("carries unresolved conflicts and ignores ones with a rejected or superseded side", async () => {
-    const statuses = [
-      { id: id(1), product_version_id: id(101), review_status: "approved" },
-      { id: id(2), product_version_id: id(101), review_status: "needs_review" },
-      { id: id(3), product_version_id: id(101), review_status: "rejected" },
-      { id: id(4), product_version_id: id(101), review_status: "approved" },
-    ];
+    const statuses = [status(1, "approved"), status(2, "needs_review"), status(3, "rejected"), status(4, "approved")];
     const relations = [
       { source_fact_id: id(1), target_fact_id: id(2) },
       { source_fact_id: id(3), target_fact_id: id(4) },
     ];
-    const read = vi.fn<CatalogRead>(async (query) => {
-      if (query.startsWith("products")) return [productRow(1)];
-      if (query.startsWith("product_fact_relations")) return relations;
-      if (query.includes("review_status=eq.approved")) return [factRow(1, 101), factRow(4, 101)];
-      return statuses;
+    const read = fakeRead({
+      products: [productRow(1)], product_facts: statuses, product_fact_types: TYPES, product_fact_relations: relations,
+      approved: [factRow(1, 101), factRow(4, 101)],
     });
     const [product] = (await loadCatalogSnapshot(read, NOW)).products;
     expect(product.facts.map((f) => [f.fact_id, f.conflicts_with])).toEqual([[id(1), [id(2)]], [id(4), []]]);
+  });
+});
+
+describe("open hard conditions (#64 review)", () => {
+  it("reports a current needs_review hard condition by type and count only, so an approved entry age alone cannot make it eligible", async () => {
+    const pendingValue = "合成待覆核值-不得外洩";
+    const read = fakeRead({
+      products: [productRow(1)],
+      product_fact_types: TYPES,
+      product_facts: [
+        status(1, "approved"),
+        status(2, "needs_review", "residency_requirement"),
+        status(3, "needs_review", "residency_requirement"),
+        status(4, "needs_review", "policy_currency", "premium"), // not a hard condition: not reported
+        status(5, "rejected", "residency_requirement"), // no longer a condition
+        status(6, "superseded", "residency_requirement"), // replaced: no longer a condition
+        status(7, "needs_review", "residency_requirement", "eligibility", 999), // another version
+      ],
+      approved: [factRow(1, 101)],
+    });
+    const snapshot = await loadCatalogSnapshot(read, NOW);
+    const [product] = snapshot.products;
+    expect(product.exclusions).toEqual([]);
+    expect(product.open_conditions).toEqual([{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 2 }]);
+    // Unapproved content is never asked for, so it cannot be sent.
+    const factQueries = read.mock.calls.map(([q]) => q).filter((q) => q.startsWith("product_facts"));
+    expect(factQueries.filter((q) => q.includes("value_jsonb")).every((q) => q.includes("review_status=eq.approved"))).toBe(true);
+    expect(JSON.stringify(snapshot)).not.toContain(pendingValue);
+    expect(parseCatalogSnapshot(snapshot).ok).toBe(true);
+  });
+
+  it("reports approved hard conditions that have no usable source or that the gate blocks, and drops neither silently", async () => {
+    const read = fakeRead({
+      products: [productRow(1)],
+      product_fact_types: TYPES,
+      product_facts: [status(1, "approved"), status(2, "approved"), status(3, "approved", "residency_requirement")],
+      approved: [
+        factRow(1, 101),
+        factRow(2, 101, { product_fact_evidence: [evidence(1, { source_url: "https://mirror.example.test/a.pdf" })] }),
+        factRow(3, 101, { fact_type: "residency_requirement", product_fact_types: { ...HARD, display_name_zh_hk: "居住要求", requires_policy_confirmation: true } }),
+      ],
+    });
+    const [product] = (await loadCatalogSnapshot(read, NOW)).products;
+    expect(product.facts.map((f) => [f.fact_id, f.hard_condition])).toEqual([[id(1), true]]);
+    expect(product.open_conditions).toEqual([
+      { fact_type: "entry_age", display_name: "投保年齡", reason: "no_usable_source", count: 1 },
+      { fact_type: "residency_requirement", display_name: "居住要求", reason: "not_usable_for_filtering", count: 1 },
+    ]);
+  });
+
+  it("marks comparison facts as not hard conditions", async () => {
+    const read = fakeRead({
+      products: [productRow(1)], product_fact_types: TYPES,
+      approved: [factRow(9, 101, { fact_type: "policy_currency", product_fact_types: { ...HARD, recommendation_use: "comparison" } })],
+    });
+    const [product] = (await loadCatalogSnapshot(read, NOW)).products;
+    expect(product.facts.map((f) => [f.use, f.hard_condition])).toEqual([["comparison", false]]);
   });
 });
 
@@ -219,7 +273,7 @@ describe("handleProductCatalogRequest", () => {
   });
 
   it("returns the snapshot with no-store", async () => {
-    const response = await handleProductCatalogRequest(get(), fakeRead({ products: [], product_facts: [] }), allow);
+    const response = await handleProductCatalogRequest(get(), fakeRead({ products: [], product_facts: [], product_fact_types: TYPES }), allow);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = await response.json();

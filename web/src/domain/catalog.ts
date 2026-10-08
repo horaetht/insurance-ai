@@ -72,9 +72,29 @@ export interface CatalogFact {
   value: unknown;
   conditions: Record<string, unknown>;
   use: Exclude<FactUse, "blocked">;
+  // The fact type is a hard (eligibility) condition (product_fact_types.recommendation_use = hard_filter), whatever
+  // use the gate allows. A hard condition that is not usable as hard_filter_candidate still needs a person.
+  hard_condition: boolean;
   // Ids of facts this one is in an unresolved conflicts relation with (product_fact_contractual_gate).
   conflicts_with: string[];
   citations: Citation[];
+}
+
+// A hard condition of the version that matching cannot use, reported without its content (#64 review): the value and
+// evidence of an unapproved fact never leave the server. Rejected and superseded facts are not conditions any more and
+// are never reported; a fact type with only such facts is simply absent.
+export const OPEN_CONDITION_REASONS = [
+  "needs_review", // a current fact of this type is not reviewed yet
+  "no_usable_source", // approved, but no evidence on an active, hashed, official document of this product
+  "not_usable_for_filtering", // approved, but the gate does not allow it as a filter (e.g. policy confirmation pending)
+] as const;
+export type OpenConditionReason = (typeof OPEN_CONDITION_REASONS)[number];
+
+export interface OpenCondition {
+  fact_type: string;
+  display_name: string | null;
+  reason: OpenConditionReason;
+  count: number;
 }
 
 export interface CatalogVersion {
@@ -106,6 +126,9 @@ export interface CatalogProduct {
   fact_counts: FactCounts;
   // Present only when exclusions is empty.
   facts: CatalogFact[];
+  // Hard conditions of the version that are not usable yet (only when exclusions is empty). Any entry means the product
+  // can be at most needs_confirmation.
+  open_conditions: OpenCondition[];
 }
 
 export interface CatalogSnapshot {
@@ -170,11 +193,23 @@ function validFact(value: unknown): value is CatalogFact {
     isObject(value.conditions) &&
     FACT_USES.includes(value.use as FactUse) &&
     value.use !== "blocked" &&
+    typeof value.hard_condition === "boolean" &&
     Array.isArray(value.conflicts_with) &&
     value.conflicts_with.every(isString) &&
     Array.isArray(value.citations) &&
     value.citations.length > 0 &&
     value.citations.every(validCitation)
+  );
+}
+
+function validOpenCondition(value: unknown): value is OpenCondition {
+  return (
+    isObject(value) &&
+    isString(value.fact_type) &&
+    isNullableString(value.display_name) &&
+    OPEN_CONDITION_REASONS.includes(value.reason as OpenConditionReason) &&
+    Number.isInteger(value.count) &&
+    (value.count as number) > 0
   );
 }
 
@@ -184,6 +219,7 @@ function validProduct(value: unknown): value is CatalogProduct {
   const counts = value.fact_counts;
   const exclusions = value.exclusions;
   const facts = value.facts;
+  const open = value.open_conditions;
   return (
     isString(value.product_id) &&
     isString(value.slug) &&
@@ -208,8 +244,12 @@ function validProduct(value: unknown): value is CatalogProduct {
     isCount(counts.usable) &&
     Array.isArray(facts) &&
     facts.every(validFact) &&
-    // A product with any exclusion carries no facts; a recommendable one has a published version and facts.
-    (exclusions.length > 0 ? facts.length === 0 : version !== null && version.status === "published" && facts.length > 0)
+    Array.isArray(open) &&
+    open.every(validOpenCondition) &&
+    // A product with any exclusion carries no facts or conditions; a recommendable one has a published version and facts.
+    (exclusions.length > 0
+      ? facts.length === 0 && open.length === 0
+      : version !== null && version.status === "published" && facts.length > 0)
   );
 }
 

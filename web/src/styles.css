@@ -1505,7 +1505,8 @@ button:disabled {
 .check-partial .check-outcome,
 .check-conflict .check-outcome,
 .check-missing .check-outcome,
-.check-manual .check-outcome {
+.check-manual .check-outcome,
+.check-pending .check-outcome {
   color: var(--warn);
 }
 

@@ -19,6 +19,7 @@ const fact = {
   value: { min: { value: 18, unit: "years" } },
   conditions: {},
   use: "hard_filter_candidate",
+  hard_condition: true,
   conflicts_with: [],
   citations: [citation],
 };
@@ -35,6 +36,7 @@ const recommendable = {
   exclusions: [],
   fact_counts: { total: 1, approved: 1, needs_review: 0, usable: 1 },
   facts: [fact],
+  open_conditions: [],
 };
 const excluded = { ...recommendable, status: "draft", version: null, exclusions: ["product_not_active", "no_published_version"], facts: [] };
 const snapshot = (...products: unknown[]) => ({ generated_at: "2026-10-08T00:00:00Z", products });
@@ -57,6 +59,16 @@ describe("parseCatalogSnapshot", () => {
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, version: null })).ok).toBe(false);
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [] })).ok).toBe(false);
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, exclusions: ["made_up"] })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [{ ...fact, hard_condition: undefined }] })).ok).toBe(false);
+  });
+
+  it("accepts open conditions only as type, reason and a positive count, and only on a recommendable product", () => {
+    const open = { fact_type: "residency_requirement", display_name: null, reason: "needs_review", count: 1 };
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, open_conditions: [open] })).ok).toBe(true);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, open_conditions: undefined })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, open_conditions: [{ ...open, reason: "rejected" }] })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, open_conditions: [{ ...open, count: 0 }] })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...excluded, open_conditions: [open] })).ok).toBe(false);
     expect(parseCatalogSnapshot({ products: [] }).ok).toBe(false);
   });
 });

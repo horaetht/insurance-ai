@@ -159,12 +159,21 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 | 建立或停用帳戶、Supabase migration、writers `--apply` | 寫入正式資料庫（共用專案，見 [SUPABASE.md](SUPABASE.md)） | 見 [AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」及 SUPABASE.md |
 | Rollback | 改變兩個 Production 網址的版本，見下文「回退」 | 目標版本同時有 app 登入及受保護 API 的伺服器身份驗證，而且有該版本的驗證紀錄；回退後在兩個 Production 網址重做未登入／偽造 token 檢查 |
 
+### 產品目錄 API：merge 前的 Preview 驗證（#64）
+
+`GET /api/product-catalog` 的 PostgREST 關聯查詢只能在接上真實 Data API 的部署驗證，所以**在 merge 前**於該 PR 的 Preview 完成；Production 只作上線後複核。需要：該分支的 Preview 有六個 agent 登入變數（現時只設定給兩個舊分支，加入需另行授權），以及一個可登入的 active agent。
+
+1. 未登入及偽造 token → 401 `unauthenticated`（未設變數時是 503 `auth_not_configured`，代表尚未可驗證，不算通過）；POST → 405。
+2. Active agent 登入後 → 200，回應通過格式驗證；7 款產品及排除原因與資料庫唯讀查詢一致（`docs/CATALOG_INVENTORY.md`）。
+3. 不以核准事實或發佈產品製造正向結果；正向配對以本機合成 fixtures 驗證（`npm test`、`npm run ui:check`）。
+4. `vercel logs` 沒有例外、token、key 或資料庫錯誤內容。
+
 ### 上線驗證項目（結果記錄在 #11）
 
 - 未登入只見登入頁；未登入及偽造 token 呼叫 `/api/me` → 401；未登入 `POST /api/needs-analysis` → 401。
 - admin 登入成功，`GET /api/me` → 200，名稱及 role 正確；token 為 ES256。
 - 以虛構文字執行 AI 分析需求 → **200**（`not_configured` 不算通過）。
-- 登入後開啟「候選比較」：`GET /api/product-catalog` → 200，目錄覆蓋表的數目與資料庫一致；未登入 → 401（#64）。
+- 登入後開啟「候選比較」：`GET /api/product-catalog` → 200，目錄覆蓋表的數目與資料庫一致；未登入 → 401（#64；merge 前須已在 Preview 通過上文的驗證，這裡只是上線後複核）。
 - 登出後立即清除登入、重新整理回到登入頁。
 - **iPad／Safari**：agent 帳戶基本登入、使用、登出；session 行為與下文一致。
 - Function log 不含 token、key、email 或密碼。

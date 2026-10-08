@@ -23,6 +23,7 @@ const fact = (fact_type: string, value: unknown, extra: Partial<CatalogFact> = {
   value,
   conditions: {},
   use: "hard_filter_candidate",
+  hard_condition: (extra.use ?? "hard_filter_candidate") === "hard_filter_candidate",
   conflicts_with: [],
   citations: [citation(3, `合成證據：${fact_type}`)],
   ...extra,
@@ -43,6 +44,7 @@ const product = (slug: string, subcategory: string, facts: CatalogFact[], extra:
   exclusions: [],
   fact_counts: { total: facts.length, approved: facts.length, needs_review: 0, usable: facts.length },
   facts,
+  open_conditions: [],
   ...extra,
 });
 
@@ -123,18 +125,80 @@ describe("matching: one product", () => {
     expect(match.checks.find((c) => c.label === "residency_requirement")!.outcome).toBe("manual");
   });
 
-  it("only partly matches conditional entry ages and says which option fits", () => {
+  describe("entry age with conditions (#64 review)", () => {
     const conditional = product("cond", "life_protection", [
       fact("entry_age", age(16, 65), { conditions: { level_premium_period_years: 10 } }),
       fact("entry_age", age(16, 55), { conditions: { level_premium_period_years: 20 } }),
     ]);
-    const match = matchProduct(conditional, client({ age: 60 }));
-    expect(match.status).toBe("needs_confirmation");
-    const entry = match.checks.find((c) => c.id === "entry_age")!;
-    expect(entry.outcome).toBe("partial");
-    expect(entry.detail).toContain("level_premium_period_years=10");
-    expect(matchProduct(conditional, client({ age: 70 })).status).toBe("ineligible");
-    expect(matchProduct(conditional, client({ age: 30 })).status).toBe("eligible");
+    const entry = (age: number) => matchProduct(conditional, client({ age })).checks.find((c) => c.id === "entry_age")!;
+
+    it("passes an unconditional range normally", () => {
+      const plain = product("plain", "life_protection", [fact("entry_age", age(16, 65))]);
+      expect(matchProduct(plain, client({ age: 30 })).status).toBe("eligible");
+      expect(matchProduct(plain, client({ age: 30 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    });
+
+    it("does not pass when the age fits every option but the option itself is unconfirmed", () => {
+      expect(entry(30).outcome).toBe("partial");
+      expect(entry(30).detail).toContain("附帶條件未經確認");
+      expect(matchProduct(conditional, client({ age: 30 })).status).toBe("needs_confirmation");
+    });
+
+    it("says which option fits when only some do", () => {
+      expect(entry(60).outcome).toBe("partial");
+      expect(entry(60).detail).toContain("只符合部分選項");
+      expect(entry(60).detail).toContain("level_premium_period_years=10");
+      expect(entry(60).detail).not.toContain("level_premium_period_years=20");
+    });
+
+    it("does not assume the listed options are all there are", () => {
+      expect(entry(70).outcome).toBe("manual");
+      expect(matchProduct(conditional, client({ age: 70 })).status).toBe("needs_confirmation");
+    });
+
+    it("still fails on an unconditional range, and a conditional one cannot override it", () => {
+      const mixed = product("mixed", "life_protection", [fact("entry_age", age(18, 60)), fact("entry_age", age(18, 70), { conditions: { plan: "x" } })]);
+      expect(matchProduct(mixed, client({ age: 65 })).status).toBe("ineligible");
+      expect(matchProduct(mixed, client({ age: 40 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("partial");
+    });
+  });
+
+  describe("hard conditions the server could not send (#64 review)", () => {
+    const base = [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison" })];
+
+    it("is never eligible while another current hard condition is still needs_review", () => {
+      const pending = product("pending", "life_protection", base, {
+        open_conditions: [{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 2 }],
+      });
+      const match = matchProduct(pending, client());
+      expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+      expect(match.status).toBe("needs_confirmation");
+      const open = match.checks.find((c) => c.outcome === "pending")!;
+      expect(open).toMatchObject({ label: "居住要求", facts: [] });
+      expect(open.detail).toContain("2 項");
+      // The same product without the open condition is eligible: the open condition alone holds it back.
+      expect(matchProduct({ ...pending, open_conditions: [] }, client()).status).toBe("eligible");
+    });
+
+    it("treats approved conditions without a usable source or not usable as a filter the same way", () => {
+      for (const reason of ["no_usable_source", "not_usable_for_filtering"] as const) {
+        const match = matchProduct(product("r", "life_protection", base, { open_conditions: [{ fact_type: "entry_age", display_name: "投保年齡", reason, count: 1 }] }), client());
+        expect(match.status).toBe("needs_confirmation");
+      }
+    });
+
+    it("sends an approved hard condition kept for adviser review to a person", () => {
+      const review = product("review", "life_protection", [...base, fact("occupation_class", { classes: [1, 2] }, { use: "adviser_review_only", hard_condition: true })]);
+      const match = matchProduct(review, client());
+      expect(match.status).toBe("needs_confirmation");
+      expect(match.checks.find((c) => c.label === "occupation_class")!.outcome).toBe("manual");
+      expect(match.reference_facts.map((f) => f.label)).not.toContain("occupation_class");
+    });
+
+    it("does not pass a currency offered only under a condition", () => {
+      const conditional = product("cur", "life_protection", [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison", conditions: { plan: "x" } })]);
+      expect(matchProduct(conditional, client()).checks.find((c) => c.id === "policy_currency")!.outcome).toBe("partial");
+    });
   });
 
   it("flags a currency difference and short-term liquidity needs for confirmation", () => {

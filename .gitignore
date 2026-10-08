@@ -37,3 +37,6 @@ data/staging/product-facts/
 
 # Policy provisions fact proposals and comparison from real PDFs (#34): local review only, never commit.
 data/staging/policy-facts/
+
+# Machine verification pack from real PDFs (#66): local review only, never commit.
+data/staging/machine-verify/

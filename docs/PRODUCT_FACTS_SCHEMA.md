@@ -775,3 +775,42 @@ service_role 對 `product_facts` 有 UPDATE 權限（覆核函式是 SECURITY IN
 ### 不在 #46 範圍內（維持延後）
 
 推薦閘門合併衝突及 REFINES；指紋的數字格式（2 對 2.0）；本機覆核 API 的 CSRF 加固；catalog apply 會把 metadata 覆寫為 null；`product_fact_review_events` 沒有 TRUNCATE 觸發器；資料庫層面的條件值類型；冊子遺漏的 3 行急症病房；`product_catalog_set_updated_at` 的 PUBLIC EXECUTE。
+
+## 24. 產品發佈關卡（#66）
+
+Migration：`20261012120000_product_catalog_review_functions.sql`。產品可用於配對（`docs/ARCHITECTURE.md`「產品配對」）需要三項人手決定：事實覆核（第 17 節）、**產品在售狀態**及**版本發佈**。後兩項以前只能直接 UPDATE，沒有證據及覆核者核對；現在只經以下函式（只有 service_role 可執行）：
+
+| 函式 | 請求 | 規則 |
+| --- | --- | --- |
+| `product_status_plan`／`product_status_apply` | `{product_id, reviewer_id, status, note, evidence_url?, evidence_checked_on?}` | status 為 draft 以外時，必須有 `evidence_url`（保險公司官方網域的 https 頁面）及 `evidence_checked_on`（人手查核的日期，不可是將來）；改回 draft（即「未確認」）可以沒有證據，用作撤回 |
+| `product_version_publish_plan`／`product_version_publish_apply` | `{product_version_id, reviewer_id, note, effective_from?}` | 版本須為 draft／needs_review；同一產品不可已有另一個 published 版本；`approved_by` = 覆核者、`approved_at` = 現在；`effective_from` 只在有文件證據時提供，**不會自動補日期** |
+| `product_version_archive_apply` | `{product_version_id, reviewer_id, note}` | 只限 published → archived；即撤回發佈 |
+
+- **覆核者必須是真人帳戶**：`reviewer_id` 必須是 `agent_profiles` 中 active 的 admin 或 manager。沒有機器覆核者；自動化流程不可以任何人的身份呼叫 apply。
+- **備註必填**；每次 apply 在同一 transaction 寫入一筆 `product_catalog_review_events`（append-only，表擁有者亦不能 UPDATE／DELETE／TRUNCATE；service_role 只有 SELECT／INSERT，沒有 MAINTAIN）。
+- **可重跑、不重複**：plan 只回傳差異，不寫入；已經是目標狀態時 apply 回傳 `no_change`，不再寫事件。
+- **不改事實**：這些函式不碰 `product_facts` 及其覆核狀態。
+- 拒絕代碼：P0001 `product_catalog_review:<code>`——`invalid_request`、`not_found`、`reviewer_not_authorized`、`note_required`、`evidence_required`、`evidence_not_official`、`invalid_state`、`another_version_published`、`no_change`。
+
+### 本機覆核 API
+
+與第 17 節相同的本機伺服器（只限 loopback、不部署），覆核者同樣來自 `PRODUCT_FACT_REVIEWER_ID`：該 UUID 必須是 active admin／manager 的 `agent_profiles.user_id`，否則資料庫回應 `reviewer_not_authorized`（403）。
+
+| 方法 | 路徑 | 內容 |
+| --- | --- | --- |
+| POST | `/api/product-facts/review/products/<uuid>/status` | `{status, note, evidence_url?, evidence_checked_on?, plan?}` |
+| POST | `/api/product-facts/review/versions/<uuid>/publish` | `{note, effective_from?, plan?}` |
+| POST | `/api/product-facts/review/versions/<uuid>/archive` | `{note}` |
+
+`plan: true` 只回傳差異。請求帶有 `reviewer_id` 會被拒絕（400）。
+
+### 覆核者的順序（每款產品）
+
+1. 以 `npm --prefix web run dev` 開 `#/review`，在 Hard Filter Review 逐項核准、駁回或更正該產品的硬性條件；先看 `scripts/product_ingestion/facts/machine_verify.py` 的報告（`needs_attention` 的項目先看原頁）。最少要核准投保年齡，否則配對結果最多是「需確認」。
+2. 在官方產品頁確認在售，記下網址及查核日期，先以 `plan: true` 呼叫 status，再 apply `active`。
+3. 確認適用的版本（文件編號），先 plan 再 publish；只在文件寫明生效日時提供 `effective_from`。
+4. 開 Production「候選比較」核對結果；需要撤回時 archive 版本，或把 status 改回 draft。
+
+### 機器核驗（`machine_verify.py`）
+
+唯讀，不寫資料庫、不核准任何事實。對匯出的硬性條件事實逐項核對：本機官方 PDF 的 SHA-256 與資料庫相同、官方網域、證據原文在所記錄的頁、數值中的數字出現在證據原文、須條款確認的閘門、未解決衝突及附帶條件。結果只有 `machine_consistent` 及 `needs_attention`，兩者都**不是**覆核決定：前者只代表原文與數字對得上，不代表表格的欄位對應正確。

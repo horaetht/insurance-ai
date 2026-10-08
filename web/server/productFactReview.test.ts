@@ -265,7 +265,10 @@ describe("browser bundle boundary", () => {
     const src = new URL("../src/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
     for (const file of files(src)) {
       const text = readFileSync(file, "utf8");
-      expect(text, file).not.toMatch(/SUPABASE_SECRET_KEY|service_role|process\.env|import\.meta\.env\.(?!DEV|PROD|MODE|BASE_URL)/);
+      // VITE_* names only (Vite exposes nothing else to the browser), each read by name: the whole import.meta.env object
+      // would inline every VITE_* build variable, including Vercel's git metadata (#68).
+      expect(text, file).not.toMatch(/SUPABASE_SECRET_KEY|service_role|process\.env|import\.meta\.env\.(?!DEV|PROD|MODE|BASE_URL|VITE_)/);
+      expect(text, file).not.toMatch(/import\.meta\.env(?![.\w])/);
       expect(text, file).not.toMatch(/from\s+["'][^"']*\/server\//);
     }
   });

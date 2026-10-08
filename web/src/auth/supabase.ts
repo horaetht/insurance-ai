@@ -21,7 +21,7 @@ export interface AppAuthOptions {
 // Numbers each client's storageKey in this page, so supabase-js never sees two clients on one key.
 let clientCount = 0;
 
-// Only these two names are read, each by name, so Vite substitutes just them. Passing `import.meta.env` itself would
+// Only these two names are read, each by name, so Vite substitutes just them. Passing the whole Vite env object would
 // inline every VITE_* build variable into the public bundle, including Vercel's VITE_VERCEL_GIT_* metadata (#68).
 const BUILD_ENV = {
   VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,

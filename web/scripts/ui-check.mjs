@@ -1,11 +1,11 @@
 // Starts the dev server (fresh dependency cache) and checks the app renders without console or page
 // errors, then builds its own copy of the app (synthetic browser auth settings) and serves it in
 // Chromium, checking on desktop and iPad sizes: no horizontal overflow, a real 44×44px hit area for
-// every visible control, regression flows for stale drafts, number input, blocked presentation,
-// goals, AI needs review, client wording and agent login (#54); then saves screenshots for PR review.
-// AI responses, GET /api/me and Supabase Auth are stubbed with page.route, so no model, provider or
-// Supabase project is ever called. Only synthetic fixtures and accounts are used. Exits non-zero on any failure.
-import { readFileSync, readdirSync } from "node:fs";
+// every visible control, regression flows for the blank start (#64), number input, blocked presentation,
+// goals, AI needs review, client wording, product matching states (#64) and agent login (#54); then saves screenshots
+// for PR review. AI responses, GET /api/me, GET /api/product-catalog and Supabase Auth are stubbed with page.route, so
+// no model, provider or Supabase project is ever called. The app starts blank; tests type synthetic values into the
+// form, and the stubbed catalogue holds invented products only. Exits non-zero on any failure.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
@@ -71,15 +71,51 @@ async function stubAuth(page, { me = () => ({ status: 200, json: AGENT }), token
 }
 
 const outDir = fileURLToPath(new URL("../../docs/screenshots/interview-prototype/", import.meta.url));
-const examplesDir = fileURLToPath(new URL("../../data/examples/", import.meta.url));
-const cases = readdirSync(examplesDir)
-  .filter((f) => f.endsWith(".json"))
-  .map((f) => JSON.parse(readFileSync(examplesDir + f, "utf-8")));
 
-const DRAFT = "草稿，待經理覆核";
-const STALE = "基於原始案例，未隨修改更新";
 const MIN_HIT = 44;
 const AI_PATH = "/api/needs-analysis";
+const CATALOG_PATH = "/api/product-catalog";
+
+// Synthetic interview values typed into the blank form by the tests (#64). Invented; not a fixture the app can load.
+const PROFILES = {
+  basic: { numbers: { 年齡: "29", 受養人數目: "0", 每月收入: "35,000", 每月開支: "25,000" }, goals: ["醫療保障"] },
+  family: { numbers: { 年齡: "38", 受養人數目: "2", 每月收入: "60,000", 每月開支: "42,000", 流動資產: "150,000", 可持續保費預算: "24,000" }, goals: ["人壽保障", "家庭保障"] },
+  short: { numbers: { 年齡: "45", 每月收入: "20,000", 每月開支: "21,000", 幾年後需要用錢: "2" }, goals: ["儲蓄增值"] },
+};
+
+// Synthetic catalogue replies for GET /api/product-catalog. Invented products, URLs and evidence only.
+const SYN_SHA = "d".repeat(64);
+const synCitation = (page, text) => ({
+  document_id: "00000000-0000-4000-8000-00000000d0c1", document_type: "product_brochure",
+  source_url: "https://www.example-insurer.test/docs/synthetic-term.pdf", sha256: SYN_SHA, page_number: page, source_section: null, evidence_text: text,
+});
+const synProduct = (n, extra = {}) => ({
+  product_id: `00000000-0000-4000-8000-00000000000${n}`, slug: `synthetic-${n}`, name_zh_hk: `合成測試產品 ${n}`, name_en: null,
+  category: "life", subcategory: "life_protection", status: "draft", official_product_url: null, version: null,
+  exclusions: ["product_not_active", "no_published_version"], fact_counts: { total: 20, approved: 0, needs_review: 20, usable: 0 }, facts: [],
+  ...extra,
+});
+const CATALOG = {
+  // The shape of the catalogue recorded on 2026-10-08: nothing recommendable.
+  none: { generated_at: "2026-10-08T09:00:00Z", products: [synProduct(1), synProduct(2, { subcategory: "savings" })] },
+  usable: {
+    generated_at: "2026-10-08T09:00:00Z",
+    products: [
+      synProduct(1, {
+        status: "active", exclusions: [], fact_counts: { total: 20, approved: 2, needs_review: 18, usable: 2 },
+        version: { version_id: "00000000-0000-4000-8000-0000000000f1", version_label: "SYN-TERM (01/2026)", status: "published", approved_at: "2026-10-01T00:00:00Z" },
+        facts: [
+          { fact_id: "00000000-0000-4000-8000-000000000101", fact_type: "entry_age", display_name: "投保年齡", fact_aspect: null,
+            value: { min: { value: 18, unit: "years" }, max: { value: 60, unit: "years" } }, conditions: {}, use: "hard_filter_candidate",
+            conflicts_with: [], citations: [synCitation(3, "合成證據：投保年齡 18 至 60 歲")] },
+          { fact_id: "00000000-0000-4000-8000-000000000102", fact_type: "policy_currency", display_name: "保單貨幣", fact_aspect: null,
+            value: { currency: "HKD" }, conditions: {}, use: "comparison", conflicts_with: [], citations: [synCitation(4, "合成證據：保單貨幣港元")] },
+        ],
+      }),
+      synProduct(2, { subcategory: "savings" }),
+    ],
+  },
+};
 
 const viewports = {
   desktop: { width: 1440, height: 900, hasTouch: false },
@@ -104,12 +140,12 @@ async function eventually(predicate, timeout = 2000) {
 // Opens the app signed in as the synthetic agent (a session seeded once into this tab's sessionStorage, as after a
 // login), or signed out with { signedIn: false }. page.auth is the stubAuth control. beforeLoad(page) runs before the
 // first navigation (e.g. to add an init script).
-async function open(browser, viewport, caseId, base = url, { signedIn = true, session = SESSION, auth = {}, waitUntil = "networkidle", beforeLoad } = {}) {
+async function open(browser, viewport, profile, base = url, { signedIn = true, session = SESSION, auth = {}, waitUntil = "networkidle", beforeLoad, catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.none } }) } = {}) {
   const { width, height, hasTouch } = viewports[viewport];
   const page = await browser.newPage({ viewport: { width, height }, hasTouch, locale: "zh-HK" });
   page.on("pageerror", (e) => failures.push(`${viewport}: page error ${e.message}`));
-  // Error replies from the stubbed AI, /api/me and Supabase Auth endpoints are deliberate; everything else must succeed.
-  const expected = (u) => u.includes(AI_PATH) || u.includes("/api/me") || u.startsWith(AUTH_ORIGIN);
+  // Error replies from the stubbed AI, catalogue, /api/me and Supabase Auth endpoints are deliberate; everything else must succeed.
+  const expected = (u) => u.includes(AI_PATH) || u.includes(CATALOG_PATH) || u.includes("/api/me") || u.startsWith(AUTH_ORIGIN);
   page.on("console", (m) => {
     if (m.text().includes(ACCESS_TOKEN)) failures.push(`${viewport}: access token written to the console`);
     if (["error", "warning"].includes(m.type()) && !expected(m.location().url)) failures.push(`${viewport}: console ${m.type()} ${m.text()}`);
@@ -117,6 +153,15 @@ async function open(browser, viewport, caseId, base = url, { signedIn = true, se
   page.on("request", (r) => r.url().includes(ACCESS_TOKEN) && failures.push(`${viewport}: access token in a URL`));
   page.on("response", (r) => r.status() >= 400 && !expected(r.url()) && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
   page.auth = await stubAuth(page, auth);
+  // GET /api/product-catalog (#64): replace page.catalog to change the answer; requests are recorded.
+  page.catalog = catalog;
+  page.catalogRequests = [];
+  await page.route(`**${CATALOG_PATH}`, async (route) => {
+    page.catalogRequests.push(route.request());
+    const reply = await page.catalog();
+    if (reply === "abort") return route.abort();
+    return route.fulfill({ status: reply.status, json: reply.json });
+  });
   if (signedIn) {
     await page.addInitScript(([key, value]) => {
       if (sessionStorage.getItem("ui-check-seeded")) return; // once per tab: a reload or a logout must not re-seed
@@ -127,8 +172,14 @@ async function open(browser, viewport, caseId, base = url, { signedIn = true, se
   if (beforeLoad) await beforeLoad(page);
   await page.goto(base, { waitUntil });
   if (signedIn && waitUntil === "networkidle") await page.locator(".topbar").waitFor({ timeout: 5000 });
-  if (caseId) await page.selectOption(".case-select select", caseId);
+  if (profile) await fillProfile(page, PROFILES[profile]);
   return page;
+}
+
+// Types synthetic values into the blank form, as an adviser would.
+async function fillProfile(page, { numbers = {}, goals = [] }) {
+  for (const [label, value] of Object.entries(numbers)) await field(page, label).locator("input").fill(value);
+  for (const goal of goals) await page.getByRole("button", { name: `加入目標 ${goal}`, exact: true }).click();
 }
 
 const authKeys = (page) => page.evaluate((key) => Object.keys(sessionStorage).filter((k) => k.startsWith(key)), AUTH_KEY);
@@ -187,7 +238,7 @@ async function checkLayout(page, label) {
 
 async function coverageAndSexRegressions(browser) {
   for (const viewport of Object.keys(viewports)) {
-    const page = await open(browser, viewport, "synthetic-001");
+    const page = await open(browser, viewport, null);
     const press = (locator) => viewports[viewport].hasTouch ? locator.tap() : locator.click();
     const states = page.getByRole("radiogroup", { name: "現有保障狀態", exact: true });
     const selected = (name) => states.getByRole("radio", { name, exact: true });
@@ -235,44 +286,50 @@ async function coverageAndSexRegressions(browser) {
     await press(selected("有保障"));
     await assertState("有保障", true);
 
-    await page.selectOption(".case-select select", "synthetic-004");
-    await assertState("確認沒有保障", false);
-    check((await sex.getByRole("radio", { name: "未知", exact: true }).getAttribute("aria-checked")) === "true",
-      `${viewport}: sex leaked between cases`);
-    await page.selectOption(".case-select select", "synthetic-001");
-    await assertState("有保障", true);
     await press(sex.getByRole("radio", { name: "男", exact: true }));
     await press(sex.getByRole("radio", { name: "未知", exact: true }));
     check(await eventually(async () => (await sex.getByRole("radio", { name: "未知", exact: true }).getAttribute("aria-checked")) === "true"),
       `${viewport}: sex unknown not restored`);
-    await press(page.getByRole("button", { name: "還原", exact: true }));
+    await press(sex.getByRole("radio", { name: "女", exact: true }));
+    // 清除全部 starts a new blank interview: nothing carries over.
+    await press(page.getByRole("button", { name: "清除全部", exact: true }));
     await assertState("未確認", false);
+    check((await sex.getByRole("radio", { name: "未知", exact: true }).getAttribute("aria-checked")) === "true",
+      `${viewport}: sex kept after 清除全部`);
     await page.close();
   }
 }
 
 async function regressions(browser) {
   await coverageAndSexRegressions(browser);
-  // 1. Editing marks the draft as stale everywhere; restoring the value clears it.
+  // 1. The app starts blank (#64): no case selector, no prefilled client, no drafted analysis or demo result.
+  //    Entering anything offers 清除全部, which returns to the blank state.
   {
-    const page = await open(browser, "ipad-portrait", "synthetic-001");
-    const income = field(page, "每月收入").locator("input");
-    check((await page.getByText(STALE).count()) === 0, "stale label shown before any edit");
-    await income.fill("36,000");
-    check(await page.locator(".case-panel").getByText(STALE).isVisible(), "case panel lacks stale label after edit");
+    const page = await open(browser, "ipad-portrait", null);
+    check((await page.locator("select").count()) === 0, "blank: a case selector is still shown");
+    for (const label of ["年齡", "每月收入", "每月開支", "流動資產"]) {
+      check((await field(page, label).locator("input").inputValue()) === "", `blank: ${label} prefilled`);
+    }
+    check((await page.locator(".chips li").count()) === 0, "blank: goals prefilled");
+    const text = await page.locator(".app").innerText();
+    for (const word of ["synthetic-", "虛構案例", "草稿，待經理覆核", "方向參考", "可考慮的類別"]) check(!text.includes(word), `blank: shows "${word}"`);
+    check((await page.getByRole("button", { name: "清除全部" }).count()) === 0, "blank: 清除全部 shown before any entry");
     await tab(page, "需求摘要");
-    check(await page.locator(".stale-notice").first().isVisible(), "summary lacks stale notice after edit");
-    await tab(page, "候選比較");
-    check(await page.locator(".stale-notice").last().isVisible(), "comparison lacks stale notice after edit");
+    check((await metric(page, "每月盈餘")) === "未知", "blank: summary shows a computed surplus");
+    const summary = await page.locator(".content").innerText();
+    check(!summary.includes("需求排序") && !summary.includes("補問清單"), "blank: summary shows a drafted analysis");
     await tab(page, "客戶資料");
-    await income.fill("35000");
-    check((await page.getByText(STALE).count()) === 0, "stale label remains after value restored");
+    await fillProfile(page, PROFILES.basic);
+    check(await page.getByRole("button", { name: "清除全部" }).isVisible(), "blank: 清除全部 not offered after entries");
+    await page.getByRole("button", { name: "清除全部" }).click();
+    check((await field(page, "每月收入").locator("input").inputValue()) === "", "blank: 清除全部 kept the income");
+    check((await page.locator(".chips li").count()) === 0, "blank: 清除全部 kept the goals");
     await page.close();
   }
 
   // 2. Number input rejects bad text without changing the stored amount; 0 and unknown stay distinct.
   {
-    const page = await open(browser, "ipad-portrait", "synthetic-001");
+    const page = await open(browser, "ipad-portrait", "basic");
     const income = field(page, "每月收入");
     const input = income.locator("input");
     const surplus = () => tab(page, "需求摘要").then(() => metric(page, "每月盈餘"));
@@ -304,9 +361,9 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 3. Presentation cannot open while any number field holds rejected input; fixing, 未知 or 還原 re-enables it.
+  // 3. Presentation cannot open while any number field holds rejected input; fixing, 未知 or 清除全部 re-enables it.
   {
-    const page = await open(browser, "ipad-portrait", "synthetic-001");
+    const page = await open(browser, "ipad-portrait", "basic");
     const present = () => page.getByRole("button", { name: "客戶展示" }).click();
     const notice = page.locator(".blocked-notice");
     const isPresenting = () => eventually(async () => (await page.locator(".presentation").count()) > 0);
@@ -346,10 +403,10 @@ async function regressions(browser) {
     await field(page, "負債總額").locator("input").fill("abc");
     await present();
     check(await blocked(), "presentation opened with new invalid input");
-    await page.getByRole("button", { name: "還原" }).click();
-    check(await eventually(async () => (await notice.count()) === 0), "notice remains after 還原");
+    await page.getByRole("button", { name: "清除全部" }).click();
+    check(await eventually(async () => (await notice.count()) === 0), "notice remains after 清除全部");
     await present();
-    check(await isPresenting(), "presentation still blocked after 還原");
+    check(await isPresenting(), "presentation still blocked after 清除全部");
     await exit();
 
     await field(page, "流動資產").locator("input").fill("1e5");
@@ -361,10 +418,10 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 4. Goals come only from predefined options; order is priority, no duplicates, removal renumbers,
-  //    and older non-canonical goals stay listed. Also checked at phone width.
+  // 4. Goals come only from predefined options; order is priority, no duplicates, removal renumbers.
+  //    Also checked at phone width.
   for (const viewport of ["ipad-portrait", "phone"]) {
-    const page = await open(browser, viewport, "synthetic-005");
+    const page = await open(browser, viewport, "basic");
     const goals = page.locator(".field", { has: page.locator('label:text-is("目標（按優先次序）")') });
     const chips = () => goals.locator(".chips li").allInnerTexts();
     const option = (name) => goals.locator(".goal-options").getByRole("button", { name: `加入目標 ${name}` });
@@ -372,19 +429,17 @@ async function regressions(browser) {
     const norm = async () => (await chips()).map((t) => t.replace(/\s+/g, "").replace("×", ""));
     check((await goals.locator("input").count()) === 0, `${viewport}: free-text goal input still present`);
     check((await option("醫療保障").count()) === 0, `${viewport}: already-selected goal still offered`);
-    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障"]), `${viewport}: initial goals ${await norm()}`);
+    check(JSON.stringify(await norm()) === JSON.stringify(["1醫療保障"]), `${viewport}: initial goals ${await norm()}`);
     await option("危疾保障").focus();
     await page.keyboard.press("Enter");
     const focused = await page.evaluate(() => document.activeElement?.closest(".goal-options") !== null);
     check(focused, `${viewport}: keyboard focus left the goal picker after adding`);
     await option("子女教育").click();
     check((await option("危疾保障").count()) === 0, `${viewport}: selected goal still offered (duplicate possible)`);
-    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2醫療保障", "3危疾保障", "4子女教育"]), `${viewport}: after add ${await norm()}`);
+    check(JSON.stringify(await norm()) === JSON.stringify(["1醫療保障", "2危疾保障", "3子女教育"]), `${viewport}: after add ${await norm()}`);
     await remove("醫療保障");
-    check(JSON.stringify(await norm()) === JSON.stringify(["1置業首期", "2危疾保障", "3子女教育"]), `${viewport}: after remove ${await norm()}`);
+    check(JSON.stringify(await norm()) === JSON.stringify(["1危疾保障", "2子女教育"]), `${viewport}: after remove ${await norm()}`);
     check((await option("醫療保障").count()) === 1, `${viewport}: removed goal not offered again`);
-    await remove("置業首期");
-    check((await option("置業首期").count()) === 0, `${viewport}: non-canonical goal offered as an option`);
     // Full-page layout is only checked on supported tablet/desktop sizes; at phone width the goals field must still fit.
     if (viewport === "phone") {
       const right = await goals.evaluate((el) =>
@@ -404,15 +459,15 @@ async function regressions(browser) {
     await page.getByRole("button", { name: "客戶展示" }).click();
     await page.getByRole("button", { name: /明白/ }).click();
     const shown = await page.locator(".presentation").innerText();
-    check(shown.includes("危疾保障") && shown.includes("子女教育") && !shown.includes("置業首期"), `${viewport}: presentation goals not updated`);
+    check(shown.includes("危疾保障") && shown.includes("子女教育") && !shown.includes("醫療保障"), `${viewport}: presentation goals not updated`);
     await page.close();
   }
 
   // 6. AI needs analysis is a proposal: nothing changes before 確認套用, cancel changes nothing,
-  //    duplicates and legacy goals are safe, structured fields change only when ticked, and every
+  //    duplicates are safe, structured fields change only when ticked, and every
   //    failure leaves the client as it was. Keyboard-only confirm; iPad and phone layouts.
   for (const viewport of ["ipad-portrait", "phone"]) {
-    const page = await open(browser, viewport, "synthetic-005"); // goals 置業首期 (legacy), 醫療保障; age 29; dependents 0
+    const page = await open(browser, viewport, "basic"); // goals 醫療保障; age 29; dependents 0
     const replies = [];
     let calls = 0;
     await page.route(`**${AI_PATH}`, async (route) => {
@@ -458,7 +513,7 @@ async function regressions(browser) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const unchanged = async (step) => {
       const now = await goals();
-      check(same(now, ["置業首期", "醫療保障"]) && (await age()) === "29", `${viewport}/ai: client changed ${step}: ${now} age ${await age()}`);
+      check(same(now, ["醫療保障"]) && (await age()) === "29", `${viewport}/ai: client changed ${step}: ${now} age ${await age()}`);
     };
     const runAnalysis = async () => {
       await analyze.click();
@@ -548,17 +603,17 @@ async function regressions(browser) {
     await page.keyboard.press("Space");
     check(await tabTo("確認套用"), `${viewport}/ai: cannot tab to 確認套用`);
     await page.keyboard.press("Enter");
-    check(same(await goals(), ["置業首期", "醫療保障", "家庭保障"]), `${viewport}/ai: confirmed goals ${await goals()}`);
+    check(same(await goals(), ["醫療保障", "家庭保障"]), `${viewport}/ai: confirmed goals ${await goals()}`);
     check((await age()) === "30", `${viewport}/ai: ticked age change not applied (${await age()})`);
     const notice = await textOf(panel.locator(".analysis-notice"));
     check(notice.includes("新增 1 個目標、更新 1 項資料"), `${viewport}/ai: applied notice "${notice}"`);
     check(await textarea.evaluate((el) => el === document.activeElement), `${viewport}/ai: focus not returned after confirm`);
 
-    // Goals already present are never added twice; legacy 置業首期 stays first.
+    // Goals already present are never added twice; earlier goals keep their priority.
     ok(aiResult);
     check(await runAnalysis(), `${viewport}/ai: third analysis did not show review`);
     await confirm.click();
-    const settled = ["置業首期", "醫療保障", "家庭保障", "危疾保障"];
+    const settled = ["醫療保障", "家庭保障", "危疾保障"];
     check(same(await goals(), settled), `${viewport}/ai: after second confirm ${await goals()}`);
     ok(aiResult);
     check(await runAnalysis(), `${viewport}/ai: fourth analysis did not show review`);
@@ -604,34 +659,90 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 5. Presentation never shows internal draft text and always keeps the synthetic/draft marks.
-  for (const client of cases) {
-    const page = await open(browser, "desktop", client.case_id);
+  // 5. Presentation shows only the client's own entries and fixed wording: the unreviewed mark, no adviser-only
+  //    observation text and no product.
+  for (const profile of Object.keys(PROFILES)) {
+    const page = await open(browser, "desktop", profile, url, { catalog: () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } }) });
+    await tab(page, "候選比較");
+    await eventually(() => page.locator(".match-card, .flag-warn").first().isVisible(), 3000);
     await page.getByRole("button", { name: "客戶展示" }).click();
+    check((await page.locator(".presentation-gate").innerText()).includes("內容尚未經理覆核"), `${profile}: presentation opened without the review gate`);
     await page.getByRole("button", { name: /明白/ }).click();
     const text = await page.locator(".presentation").innerText();
-    check(text.includes("虛構案例") && text.includes(DRAFT), `${client.case_id}: presentation lacks synthetic/draft mark`);
-    const a = client.draft_analysis;
-    const internal = [...a.follow_up_questions, ...a.needs_priority, ...a.open_items, ...a.candidate_directions.map((d) => d.direction)];
+    check(text.includes("內容未經經理覆核"), `${profile}: presentation lacks the unreviewed mark`);
+    const internal = ["客戶已確認", "不能視為", "不能推斷", "保費預算高於每月盈餘", "合成測試產品", "合成證據", "符合已覆核條件"];
     const leaked = internal.filter((line) => text.includes(line));
-    check(leaked.length === 0, `${client.case_id}: presentation shows internal draft text: ${leaked.join(" / ")}`);
+    check(leaked.length === 0, `${profile}: presentation shows adviser-only text: ${leaked.join(" / ")}`);
+    await page.close();
+  }
+
+  // 8. Product matching (#64): the real catalogue state, never a demo result. Matching runs in the browser; the
+  //    request carries the Bearer token and nothing about the client.
+  {
+    const page = await open(browser, "ipad-portrait", "family");
+    await tab(page, "候選比較");
+    const compare = page.locator(".content > div:not([hidden])");
+    check(await eventually(async () => (await compare.innerText()).includes("目前沒有可用於配對的產品"), 3000), "match/none: no-product state not shown");
+    check((await page.locator(".match-card").count()) === 0, "match/none: a product card was shown");
+    check((await page.locator(".coverage-table tbody tr").count()) === CATALOG.none.products.length, "match/none: coverage rows do not follow the catalogue");
+    check((await compare.innerText()).includes("目錄共 2 款產品，可用於配對 0 款"), "match/none: coverage counts not from the reply");
+    const request = page.catalogRequests[0];
+    check(request?.method() === "GET" && !request.postData(), "match: catalogue request is not a body-less GET");
+    check(request?.headers().authorization === `Bearer ${ACCESS_TOKEN}`, "match: catalogue request without the Bearer token");
+    check(new URL(request.url()).search === "", "match: catalogue request carries a query string");
+    await page.screenshot({ path: `${outDir}ipad-portrait-compare-none.png`, fullPage: true });
+
+    for (const [reply, message, label] of [
+      [{ status: 503, json: { status: "error", error: "not_configured" } }, "未設定產品目錄連線", "not configured"],
+      [{ status: 503, json: { status: "error", error: "unavailable" } }, "暫時未能讀取產品目錄", "unavailable"],
+      ["abort", "暫時未能讀取產品目錄", "network error"],
+      [{ status: 200, json: { status: "ok", result: { products: [{ slug: "x" }] } } }, "格式不符合要求", "malformed"],
+    ]) {
+      page.catalog = () => reply;
+      await page.getByRole("button", { name: "重新讀取目錄" }).click();
+      check(await eventually(async () => (await compare.innerText()).includes(message), 3000), `match/${label}: message not shown`);
+      check((await page.locator(".match-card, .coverage-table").count()) === 0, `match/${label}: stale or demo content shown`);
+    }
+
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } });
+    await page.getByRole("button", { name: "重新讀取目錄" }).click();
+    const card = page.locator(".match-card").first();
+    check(await eventually(() => card.isVisible(), 3000), "match/usable: no product card");
+    const cardText = await card.innerText();
+    for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "沒有正式報價"]) {
+      check(cardText.includes(text), `match/usable: card lacks "${text}"`);
+    }
+    check(!/HKD \d|USD \d|[%％]/.test(cardText), "match/usable: a premium, amount or percentage shown");
+    await checkLayout(page, "ipad-portrait/match");
+    await page.screenshot({ path: `${outDir}ipad-portrait-compare-results.png`, fullPage: true });
+
+    // The same snapshot, an age outside the reviewed range: no candidate, and the catalogue is not read again.
+    const requests = page.catalogRequests.length;
+    await tab(page, "客戶資料");
+    await field(page, "年齡").locator("input").fill("70");
+    await tab(page, "候選比較");
+    check(await eventually(async () => (await compare.innerText()).includes("沒有符合已記錄目標及已覆核條件的候選產品"), 3000), "match/ineligible: empty result not stated");
+    check(page.catalogRequests.length === requests, "match: catalogue re-read on an edit");
     await page.close();
   }
 }
 
+const usableCatalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } });
 const shots = [
-  { viewport: "desktop", name: "form", caseId: "synthetic-001", tab: "客戶資料" },
-  { viewport: "desktop", name: "summary", caseId: "synthetic-006", tab: "需求摘要" },
-  { viewport: "desktop", name: "summary-edited", caseId: "synthetic-006", tab: "需求摘要", edit: ["每月開支", "60,000"] },
-  { viewport: "desktop", name: "compare", caseId: "synthetic-008", tab: "候選比較" },
-  { viewport: "desktop", name: "presentation", caseId: "synthetic-007", present: true },
-  { viewport: "ipad-landscape", name: "summary", caseId: "synthetic-004", tab: "需求摘要" },
-  { viewport: "ipad-landscape", name: "presentation", caseId: "synthetic-006", present: true },
-  { viewport: "ipad-portrait", name: "form", caseId: "synthetic-003", tab: "客戶資料" },
-  { viewport: "ipad-portrait", name: "form-invalid", caseId: "synthetic-003", tab: "客戶資料", edit: ["每月收入", "-90000"], present: "blocked" },
-  { viewport: "ipad-portrait", name: "compare", caseId: "synthetic-010", tab: "候選比較" },
-  { viewport: "ipad-portrait", name: "presentation-gate", caseId: "synthetic-002", present: "gate" },
-  { viewport: "ipad-portrait", name: "presentation", caseId: "synthetic-009", present: true },
+  { viewport: "desktop", name: "form", tab: "客戶資料" },
+  { viewport: "desktop", name: "form-filled", profile: "family", tab: "客戶資料" },
+  { viewport: "desktop", name: "summary", profile: "family", tab: "需求摘要" },
+  { viewport: "desktop", name: "summary-edited", profile: "family", tab: "需求摘要", edit: ["每月開支", "60,000"] },
+  { viewport: "desktop", name: "compare", profile: "family", tab: "候選比較" },
+  { viewport: "desktop", name: "compare-results", profile: "family", tab: "候選比較", catalog: usableCatalog },
+  { viewport: "desktop", name: "presentation", profile: "family", present: true },
+  { viewport: "ipad-landscape", name: "summary", profile: "short", tab: "需求摘要" },
+  { viewport: "ipad-landscape", name: "presentation", profile: "family", present: true },
+  { viewport: "ipad-portrait", name: "form", profile: "basic", tab: "客戶資料" },
+  { viewport: "ipad-portrait", name: "form-invalid", profile: "basic", tab: "客戶資料", edit: ["每月收入", "-90000"], present: "blocked" },
+  { viewport: "ipad-portrait", name: "compare", profile: "short", tab: "候選比較", catalog: usableCatalog },
+  { viewport: "ipad-portrait", name: "presentation-gate", profile: "basic", present: "gate" },
+  { viewport: "ipad-portrait", name: "presentation", profile: "short", present: true },
 ];
 
 // 7. Agent login (#54). Nothing of the app before /api/me confirms the agent; sessionStorage only; generic errors.
@@ -765,7 +876,7 @@ async function authFlows(browser) {
     check((await authKeys(page)).length === 0, "401: session kept");
     await page.close();
 
-    const signedIn = await open(browser, "ipad-portrait", "synthetic-001");
+    const signedIn = await open(browser, "ipad-portrait", null);
     await signedIn.route(`**${AI_PATH}`, (route) => route.fulfill({ status: 401, json: { status: "error", error: "unauthenticated" } }));
     const panel = signedIn.locator(".needs-analysis");
     await panel.locator("textarea").fill("想補足醫療保障");
@@ -785,14 +896,14 @@ async function authFlows(browser) {
   };
   const heldLogoutCases = [
     { name: "account_disabled at start-up", message: "帳戶已停用", me: () => ({ status: 403, json: { error: "account_disabled" } }) },
-    { name: "account_disabled from an API call", message: "帳戶已停用", caseId: "synthetic-001", act: aiRefusal(403, "account_disabled") },
+    { name: "account_disabled from an API call", message: "帳戶已停用", act: aiRefusal(403, "account_disabled") },
     { name: "401 at start-up", message: "登入已過期", me: () => ({ status: 401, json: { error: "unauthenticated" } }) },
-    { name: "401 from an API call", message: "登入已過期", caseId: "synthetic-001", act: aiRefusal(401, "unauthenticated") },
-    { name: "logout", message: "已登出", caseId: "synthetic-001", act: (page) => page.getByRole("button", { name: "登出", exact: true }).click() },
+    { name: "401 from an API call", message: "登入已過期", act: aiRefusal(401, "unauthenticated") },
+    { name: "logout", message: "已登出", act: (page) => page.getByRole("button", { name: "登出", exact: true }).click() },
   ];
   for (const test of heldLogoutCases) {
     const label = `held logout/${test.name}`;
-    const page = await open(browser, "ipad-portrait", test.caseId ?? null, url, {
+    const page = await open(browser, "ipad-portrait", null, url, {
       auth: { holdLogout: true, ...(test.me ? { me: test.me } : {}) },
       waitUntil: test.act ? "networkidle" : "load",
       beforeLoad: watchAuthMessage(test.message),
@@ -846,7 +957,7 @@ async function devSmoke(browser) {
   try {
     const page = await open(browser, "desktop", null, dev.resolvedUrls.local[0]);
     check(await page.locator(".topbar").isVisible(), "dev: workspace did not render");
-    check((await page.locator(".case-select option").count()) === cases.length, "dev: synthetic cases not loaded");
+    check((await page.locator("select").count()) === 0 && (await field(page, "年齡").locator("input").inputValue()) === "", "dev: the app did not start blank");
     await page.getByRole("button", { name: "客戶展示" }).click();
     await page.getByRole("button", { name: /明白/ }).click();
     check(await page.locator(".presentation-body").isVisible(), "dev: presentation did not render");
@@ -871,9 +982,10 @@ try {
   await regressions(browser);
   await mkdir(outDir, { recursive: true });
   for (const shot of shots) {
-    const page = await open(browser, shot.viewport, shot.caseId);
+    const page = await open(browser, shot.viewport, shot.profile ?? null, url, shot.catalog ? { catalog: shot.catalog } : {});
     if (shot.edit) await field(page, shot.edit[0]).locator("input").fill(shot.edit[1]);
     if (shot.tab) await tab(page, shot.tab);
+    if (shot.tab === "候選比較") await eventually(async () => (await page.locator(".coverage-table, .field-error").count()) > 0, 3000);
     if (shot.present) {
       await page.getByRole("button", { name: "客戶展示" }).click();
       if (shot.present === true) await page.getByRole("button", { name: /明白/ }).click();

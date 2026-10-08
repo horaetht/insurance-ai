@@ -1,0 +1,261 @@
+// Product matching (#64, part of #5). Deterministic and browser-side: the client profile never leaves the page for
+// matching. It reads only the catalogue snapshot (catalog.ts), so every reason points at a stored, approved fact with
+// its document and page. It never computes premiums, returns or a suitability score, and an unknown is never a pass:
+//
+//   eligible            every check passed on approved facts (still subject to underwriting and a formal quotation)
+//   needs_confirmation  nothing failed, but something is unknown, unreviewed, missing, in conflict or needs a person
+//   ineligible          an approved hard condition is not met
+//
+// Products whose category does not match any recorded goal are listed apart as not relevant, not as candidates.
+import type { ClientProfile } from "./client";
+import { type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, isRecommendable, productName } from "./catalog";
+
+export type MatchStatus = "eligible" | "needs_confirmation" | "ineligible";
+export type CheckOutcome = "pass" | "fail" | "unknown" | "partial" | "conflict" | "missing" | "manual";
+
+export interface FactRef {
+  fact_id: string;
+  label: string;
+  citations: Citation[];
+}
+
+export interface Check {
+  id: string;
+  label: string;
+  outcome: CheckOutcome;
+  detail: string;
+  facts: FactRef[];
+}
+
+export interface ProductMatch {
+  product: CatalogProduct;
+  name: string;
+  status: MatchStatus;
+  // Goals the product category serves that the client recorded; null when the client has no goal yet.
+  matched_goals: string[] | null;
+  checks: Check[];
+  follow_ups: string[];
+  limitations: string[];
+  // Other approved, cited facts (comparison / explanation / adviser review): shown, never used to pass a check.
+  reference_facts: FactRef[];
+}
+
+export type MatchingResult =
+  | { kind: "empty_catalog" }
+  | { kind: "no_recommendable_products"; unavailable: CatalogProduct[] }
+  | {
+      kind: "results";
+      candidates: ProductMatch[];
+      ineligible: ProductMatch[];
+      not_relevant: ProductMatch[];
+      unavailable: CatalogProduct[];
+    };
+
+// Catalogue subcategory → interview goals it can serve (GOAL_OPTIONS in client.ts). This is the product's catalogue
+// classification (taxonomy.py), not a product fact; an unknown subcategory matches nothing.
+export const SUBCATEGORY_GOALS: Record<string, readonly string[]> = {
+  life_protection: ["人壽保障", "家庭保障"],
+  vhis: ["醫療保障"],
+  medical: ["醫療保障"],
+  critical_illness: ["危疾保障"],
+  savings: ["儲蓄增值", "財富傳承", "子女教育"],
+  retirement: ["退休規劃"],
+};
+
+const LONG_TERM_SUBCATEGORIES = new Set(["savings", "retirement"]);
+const SHORT_TERM_YEARS = 3;
+
+// Every product needs an approved entry-age condition before it can be eligible.
+const REQUIRED_HARD_FILTERS = ["entry_age"] as const;
+
+const ALWAYS_LIMITATIONS = [
+  "沒有正式報價：不顯示保費，亦未核對保費是否在預算之內。",
+  "投保及保障條款以保險公司正式核保及保單條款為準。",
+];
+
+const factLabel = (fact: CatalogFact) => fact.display_name ?? fact.fact_type;
+const ref = (fact: CatalogFact): FactRef => ({ fact_id: fact.fact_id, label: factLabel(fact), citations: fact.citations });
+
+const UNIT_YEARS: Record<string, number> = { years: 1, year: 1, months: 1 / 12, month: 1 / 12, days: 1 / 365, day: 1 / 365 };
+
+/** An age bound in years, or undefined when absent, or null when present but unreadable. */
+function ageBound(bound: unknown): number | undefined | null {
+  if (bound === undefined) return undefined;
+  if (typeof bound !== "object" || bound === null) return null;
+  const { value, unit } = bound as { value?: unknown; unit?: unknown };
+  const factor = typeof unit === "string" ? UNIT_YEARS[unit] : undefined;
+  return typeof value === "number" && Number.isFinite(value) && factor !== undefined ? value * factor : null;
+}
+
+/** Whether an age is inside an entry_age value: true / false, or null when the value cannot be read. */
+export function ageWithin(value: unknown, age: number): boolean | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { min, max } = value as { min?: unknown; max?: unknown };
+  const low = ageBound(min);
+  const high = ageBound(max);
+  if (low === null || high === null || (low === undefined && high === undefined)) return null;
+  return (low === undefined || age >= low) && (high === undefined || age <= high);
+}
+
+const describeConditions = (conditions: Record<string, unknown>) =>
+  Object.entries(conditions)
+    .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .join("，");
+
+function entryAgeCheck(facts: CatalogFact[], age: number | null): Check {
+  const base = { id: "entry_age", label: "投保年齡", facts: facts.map(ref) };
+  if (age === null) return { ...base, outcome: "unknown", detail: "客戶年齡未知，未能核對投保年齡。" };
+  const results = facts.map((fact) => ({ fact, within: ageWithin(fact.value, age) }));
+  if (results.some((r) => r.within === null)) {
+    return { ...base, outcome: "manual", detail: "投保年齡的記錄格式未能自動核對，請按原文人工確認。" };
+  }
+  const plain = results.filter((r) => Object.keys(r.fact.conditions).length === 0);
+  const conditional = results.filter((r) => Object.keys(r.fact.conditions).length > 0);
+  if (plain.some((r) => !r.within)) return { ...base, outcome: "fail", detail: `客戶 ${age} 歲，不在已覆核的投保年齡範圍內。` };
+  if (conditional.length === 0 || conditional.every((r) => r.within)) {
+    return { ...base, outcome: "pass", detail: `客戶 ${age} 歲，在已覆核的投保年齡範圍內。` };
+  }
+  if (plain.length === 0 && conditional.every((r) => !r.within)) {
+    return { ...base, outcome: "fail", detail: `客戶 ${age} 歲，不在任何選項的投保年齡範圍內。` };
+  }
+  const fits = conditional.filter((r) => r.within).map((r) => describeConditions(r.fact.conditions));
+  return { ...base, outcome: "partial", detail: `客戶 ${age} 歲只符合部分選項的投保年齡（${fits.join("；")}），需確認所選選項。` };
+}
+
+/** Currencies named by a policy_currency value ({currency} or {currencies}/{options}), or null when unreadable. */
+function currencies(value: unknown): string[] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as { currency?: unknown; currencies?: unknown; options?: unknown };
+  if (typeof v.currency === "string") return [v.currency];
+  const list = Array.isArray(v.currencies) ? v.currencies : Array.isArray(v.options) ? v.options : null;
+  return list && list.length > 0 && list.every((c) => typeof c === "string") ? (list as string[]) : null;
+}
+
+function currencyCheck(facts: CatalogFact[], preferred: string | null): Check {
+  const base = { id: "policy_currency", label: "保單貨幣", facts: facts.map(ref) };
+  const offered = facts.map((f) => currencies(f.value));
+  if (offered.some((c) => c === null)) return { ...base, outcome: "manual", detail: "保單貨幣的記錄格式未能自動核對，請按原文確認。" };
+  const all = [...new Set(offered.flat() as string[])];
+  if (preferred === null) return { ...base, outcome: "unknown", detail: `已覆核保單貨幣：${all.join("、")}；客戶偏好幣種未知。` };
+  const wanted = preferred.trim().toUpperCase();
+  return all.includes(wanted)
+    ? { ...base, outcome: "pass", detail: `已覆核保單貨幣包括客戶偏好的 ${wanted}。` }
+    : { ...base, outcome: "partial", detail: `已覆核保單貨幣為 ${all.join("、")}，與客戶偏好的 ${wanted} 不同，需與客戶確認。` };
+}
+
+export function matchProduct(product: CatalogProduct, client: ClientProfile): ProductMatch {
+  const checks: Check[] = [];
+  const followUps = new Set<string>();
+  const limitations = [...ALWAYS_LIMITATIONS];
+  const hard = product.facts.filter((f) => f.use === "hard_filter_candidate");
+  const byType = (type: string) => hard.filter((f) => f.fact_type === type);
+
+  // Goals: the catalogue category against the recorded goals.
+  const served = product.subcategory ? SUBCATEGORY_GOALS[product.subcategory] ?? null : null;
+  let matchedGoals: string[] | null = null;
+  if (client.goals.length === 0) {
+    followUps.add("客戶希望處理的保障或財務目標");
+    checks.push({ id: "goals", label: "目標", outcome: "unknown", detail: "未記錄客戶目標，未能判斷產品類別是否相關。", facts: [] });
+  } else if (served === null) {
+    matchedGoals = [];
+    checks.push({ id: "goals", label: "目標", outcome: "manual", detail: "產品類別未能對應面談目標，需人工判斷。", facts: [] });
+  } else {
+    matchedGoals = client.goals.filter((goal) => served.includes(goal));
+    checks.push(
+      matchedGoals.length > 0
+        ? { id: "goals", label: "目標", outcome: "pass", detail: `產品類別對應客戶目標：${matchedGoals.join("、")}。`, facts: [] }
+        : { id: "goals", label: "目標", outcome: "fail", detail: "產品類別與已記錄的客戶目標無關。", facts: [] },
+    );
+  }
+
+  // Required hard conditions: absent or unapproved means it cannot pass.
+  for (const type of REQUIRED_HARD_FILTERS) {
+    const facts = byType(type);
+    if (facts.length === 0) {
+      checks.push({ id: type, label: "投保年齡", outcome: "missing", detail: "沒有已核准的投保年齡事實，未能確認是否符合。", facts: [] });
+    } else {
+      const check = entryAgeCheck(facts, client.age);
+      if (check.outcome === "unknown") followUps.add("客戶年齡");
+      checks.push(check);
+    }
+  }
+
+  // Any other approved hard condition has no automatic rule yet: it needs a person, never a silent pass.
+  for (const fact of hard.filter((f) => !(REQUIRED_HARD_FILTERS as readonly string[]).includes(f.fact_type))) {
+    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [ref(fact)] });
+  }
+
+  // Policy currency, whichever gate use it has: a difference from the preference is something to confirm.
+  const currencyFacts = product.facts.filter((f) => f.fact_type === "policy_currency");
+  if (currencyFacts.length > 0) {
+    const check = currencyCheck(currencyFacts, client.preferred_currency);
+    if (check.outcome === "unknown") followUps.add("客戶偏好的保單幣種");
+    checks.push(check);
+  }
+
+  // Unresolved conflicts among the facts used for checks.
+  const conflicted = [...hard, ...currencyFacts].filter((f) => f.conflicts_with.length > 0);
+  if (conflicted.length > 0) {
+    checks.push({
+      id: "conflicts",
+      label: "資料衝突",
+      outcome: "conflict",
+      detail: "以下事實與另一項事實有未解決的衝突，須由覆核者處理後才可作準。",
+      facts: conflicted.map(ref),
+    });
+  }
+
+  // Liquidity, from the client's own figures and the product category only.
+  if (product.subcategory && LONG_TERM_SUBCATEGORIES.has(product.subcategory)) {
+    if (client.years_until_funds_needed === null) {
+      followUps.add("客戶幾年後需要動用資金");
+    } else if (client.years_until_funds_needed <= SHORT_TERM_YEARS) {
+      checks.push({
+        id: "liquidity",
+        label: "資金流動性",
+        outcome: "partial",
+        detail: `客戶 ${client.years_until_funds_needed} 年內需要用錢；長期儲蓄類產品提早退保可能有損失，需按產品文件確認。`,
+        facts: [],
+      });
+    }
+  }
+  if (client.annual_premium_budget === null) followUps.add("客戶每年可長期負擔的保費預算");
+  if (client.health_summary === null && client.smoking_status === null) followUps.add("健康及吸煙狀況（只供核保參考）");
+
+  const failed = checks.some((c) => c.outcome === "fail" && c.id !== "goals");
+  const open = checks.some((c) => c.outcome !== "pass" && c.outcome !== "fail");
+  const status: MatchStatus = failed ? "ineligible" : open ? "needs_confirmation" : "eligible";
+  if (status === "needs_confirmation") limitations.unshift("有條件未能確認：不可視為符合資格。");
+
+  const used = new Set([...hard, ...currencyFacts].map((f) => f.fact_id));
+  return {
+    product,
+    name: productName(product),
+    status,
+    matched_goals: matchedGoals,
+    checks,
+    follow_ups: [...followUps],
+    limitations,
+    reference_facts: product.facts.filter((f) => !used.has(f.fact_id)).map(ref),
+  };
+}
+
+const ORDER: Record<MatchStatus, number> = { eligible: 0, needs_confirmation: 1, ineligible: 2 };
+const byStatusThenName = (a: ProductMatch, b: ProductMatch) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name, "zh-HK");
+
+export function matchCatalog(snapshot: CatalogSnapshot, client: ClientProfile): MatchingResult {
+  if (snapshot.products.length === 0) return { kind: "empty_catalog" };
+  const usable = snapshot.products.filter(isRecommendable);
+  const unavailable = snapshot.products.filter((p) => !isRecommendable(p));
+  if (usable.length === 0) return { kind: "no_recommendable_products", unavailable };
+  const matches = usable.map((product) => matchProduct(product, client));
+  const notRelevant = matches.filter((m) => m.matched_goals !== null && m.matched_goals.length === 0 && m.checks.some((c) => c.id === "goals" && c.outcome === "fail"));
+  const relevant = matches.filter((m) => !notRelevant.includes(m));
+  return {
+    kind: "results",
+    candidates: relevant.filter((m) => m.status !== "ineligible").sort(byStatusThenName),
+    ineligible: relevant.filter((m) => m.status === "ineligible").sort(byStatusThenName),
+    not_relevant: notRelevant.sort(byStatusThenName),
+    unavailable,
+  };
+}

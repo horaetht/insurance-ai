@@ -2,7 +2,7 @@
 // canonical goals plus a closed set of context fields; it never picks products or changes the record.
 // Every model response passes parseNeedsAnalysis on the server (and again in the browser) before use,
 // and nothing here is written to the client until the advisor confirms it.
-import type { Client, Level } from "./client.ts";
+import type { ClientProfile, Level } from "./client.ts";
 import { GOAL_OPTIONS, LEVEL_LABELS, addGoal, formatValue } from "./client.ts";
 
 export type GoalOption = (typeof GOAL_OPTIONS)[number];
@@ -216,7 +216,7 @@ const SUGGESTIBLE: { field: SuggestibleField; label: string; format: (value: nev
   { field: "risk_tolerance", label: "風險意願", format: (v: Level) => (v === null ? "未知" : LEVEL_LABELS[v]) },
 ];
 
-export function fieldSuggestions(client: Client, context: ExtractedContext): FieldSuggestion[] {
+export function fieldSuggestions(client: ClientProfile, context: ExtractedContext): FieldSuggestion[] {
   return SUGGESTIBLE.flatMap(({ field, label, format }) => {
     const proposed = context[field];
     const current = client[field];
@@ -235,7 +235,7 @@ export function fieldSuggestions(client: Client, context: ExtractedContext): Fie
 }
 
 // Mismatches that cannot be resolved by a single field change; shown for the advisor to check.
-export function contextConflicts(client: Client, context: ExtractedContext): string[] {
+export function contextConflicts(client: ClientProfile, context: ExtractedContext): string[] {
   const notes: string[] = [];
   if (context.has_children === true && client.dependents === 0) {
     notes.push("描述提及子女，但受養人數目記錄為 0 人，請核實。");
@@ -245,12 +245,12 @@ export function contextConflicts(client: Client, context: ExtractedContext): str
 
 // The patch applied on 確認套用: only goals and field changes the advisor left selected.
 export function confirmedPatch(
-  client: Client,
+  client: ClientProfile,
   result: NeedsAnalysisResult,
   selectedGoals: ReadonlySet<string>,
   selectedFields: ReadonlySet<SuggestibleField>,
-): Partial<Client> {
-  const patch: Partial<Client> = {};
+): Partial<ClientProfile> {
+  const patch: Partial<ClientProfile> = {};
   const goals = mergeGoals(
     client.goals,
     result.goals.filter((goal) => selectedGoals.has(goal.type)).map((goal) => goal.type),

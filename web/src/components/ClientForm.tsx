@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Client, Coverage } from "../domain/client";
+import type { ClientProfile, Coverage } from "../domain/client";
 import { GOAL_OPTIONS, SEX_LABELS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
 import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
 import { NeedsAnalysisPanel } from "./NeedsAnalysisPanel";
 
 interface Props {
-  client: Client;
-  onChange: (patch: Partial<Client>) => void;
+  client: ClientProfile;
+  onChange: (patch: Partial<ClientProfile>) => void;
 }
 
 const currencyOptions = ["HKD", "USD", "CNY", "MOP"].map((value) => ({ value, label: value }));
@@ -22,7 +22,7 @@ export function ClientForm({ client, onChange }: Props) {
           <Choice
             label="性別"
             value={client.sex}
-            options={Object.entries(SEX_LABELS).map(([value, label]) => ({ value: value as Exclude<Client["sex"], null>, label }))}
+            options={Object.entries(SEX_LABELS).map(([value, label]) => ({ value: value as Exclude<ClientProfile["sex"], null>, label }))}
             hint="按投保文件所需資料確認；未了解時保留未知。"
             onChange={(sex) => onChange({ sex })}
           />

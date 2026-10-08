@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { cases, verifiedProductCount } from "./cases";
+import { cases } from "./syntheticCases";
 import type { Client } from "./client";
 import {
-  DRAFT_LABEL,
   GOAL_OPTIONS,
   addGoal,
   clientTopics,
   coverageLabel,
   emergencyMonths,
   formatMoney,
-  isModified,
+  blankClient,
+  hasEntries,
   missingFields,
   monthlyBudget,
   monthlySurplus,
@@ -28,13 +28,10 @@ describe("synthetic cases", () => {
     for (const client of cases) {
       expect(client.synthetic).toBe(true);
       expect(client.draft_analysis.status).toBe("draft");
-      expect(client.draft_analysis.label).toBe(DRAFT_LABEL);
+      expect(client.draft_analysis.label).toBe("草稿，待經理覆核");
     }
   });
 
-  it("ships no verified products", () => {
-    expect(verifiedProductCount).toBe(0);
-  });
 });
 
 describe("unknown handling", () => {
@@ -85,18 +82,24 @@ describe("needs flags", () => {
   });
 });
 
-describe("modification tracking", () => {
-  it("detects edits and clears once values match the fixture again", () => {
-    const original = byId("synthetic-001");
-    expect(isModified(original, structuredClone(original))).toBe(false);
-    const edited = { ...original, monthly_income: 36000 };
-    expect(isModified(original, edited)).toBe(true);
-    expect(isModified(original, { ...edited, monthly_income: original.monthly_income })).toBe(false);
+describe("blank interview", () => {
+  it("starts with every client field unknown and only the form defaults set", () => {
+    const blank = blankClient();
+    expect(blank.currency).toBe("HKD");
+    expect(blank.existing_coverage_status).toBe("unknown");
+    expect(blank.goals).toEqual([]);
+    expect(Object.entries(blank).filter(([key, value]) => value !== null && !["currency", "existing_coverage_status", "goals"].includes(key))).toEqual([]);
+    expect(missingFields(blank)).toContain("年齡");
+    expect(missingFields(blank)).toContain("保障或財務目標");
+    expect("case_id" in blank || "draft_analysis" in blank || "synthetic" in blank).toBe(false);
   });
 
-  it("treats null to zero as a modification", () => {
-    const original = byId("synthetic-009");
-    expect(isModified(original, { ...original, monthly_income: 0 })).toBe(true);
+  it("detects entries and clears once values are back to blank", () => {
+    const blank = blankClient();
+    expect(hasEntries(blank)).toBe(false);
+    expect(hasEntries({ ...blank, monthly_income: 0 })).toBe(true);
+    expect(hasEntries({ ...blank, goals: ["醫療保障"] })).toBe(true);
+    expect(hasEntries({ ...blank, monthly_income: null })).toBe(false);
   });
 });
 
@@ -178,7 +181,6 @@ describe("coverage state and sex", () => {
     expect(missingFields(client)).toContain("性別");
     const edited = { ...client, sex: "female" as const };
     expect(missingFields(edited)).not.toContain("性別");
-    expect(isModified(client, edited)).toBe(true);
     expect(monthlyBudget(edited)).toBe(monthlyBudget(client));
   });
 });

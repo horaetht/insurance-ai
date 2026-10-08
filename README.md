@@ -4,7 +4,7 @@
 
 ## 現況
 
-目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作客戶儲存、推薦引擎或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，沒有設定供應商時關閉，不推薦產品。Agent 登入已 merge 並部署到 Production：資料庫基礎（#49）、伺服器端驗證（`/api/me`；`/api/needs-analysis` 需要 active agent，#52）、前端登入（email + password、sessionStorage、AuthGate，#54）；2026-10-07 已在 Preview 以合成帳戶端到端驗證，Production 登入後的驗證由 #11 追蹤（[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)）。Development、Preview 及 Production 共用同一個 Supabase project `insurance-ai-dev`（#60），10 個 migration 已套用（2026-10-06 快照）。Product Catalog 及 Product Facts 資料全部仍待人工覆核，網頁原型尚未讀取這些資料。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
+目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及面談原型（`web/`）。原型由空白表格開始，不再載入虛構案例（#64）；尚未實作客戶儲存或正式報價。「候選比較」以伺服器端 `GET /api/product-catalog`（只讀、需要 active agent）讀取產品目錄，只用已人工核准而且附官方文件頁碼及原文的事實，在瀏覽器以固定規則逐項核對（#64，屬 #5 的規則部分）；產品要確認在售、版本已核准發佈才可使用。2026-10-08 唯讀盤點：目錄 7 款產品全部未符合使用條件，所以畫面只顯示「目前沒有可用於配對的產品」及各產品原因（[docs/CATALOG_INVENTORY.md](docs/CATALOG_INVENTORY.md)）。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，沒有設定供應商時關閉，不推薦產品。Agent 登入已 merge 並部署到 Production：資料庫基礎（#49）、伺服器端驗證（`/api/me`；`/api/needs-analysis` 需要 active agent，#52）、前端登入（email + password、sessionStorage、AuthGate，#54）；2026-10-07 已在 Preview 以合成帳戶端到端驗證，Production 登入後的驗證由 #11 追蹤（[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)）。Development、Preview 及 Production 共用同一個 Supabase project `insurance-ai-dev`（#60），10 個 migration 已套用（2026-10-06 快照）。Product Catalog 及 Product Facts 除 Phase 33 的流程測試決定外仍待人工覆核。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
 
 ## 預計工作流程
 
@@ -44,7 +44,7 @@ python3 -m unittest discover -s tests -v
 
 ## 面談原型
 
-需要 Node.js 24 或以上。原型直接讀取 `data/examples/` 的虛構案例；畫面上的修改只存在記憶體，重新載入即還原。
+需要 Node.js 24 或以上。原型每次由空白表格開始，輸入只存在記憶體，重新載入即清除；`data/examples/` 的虛構案例只供驗證工具及測試使用，不會打包進 app（`npm run build` 的 bundle check 會檢查）。
 
 ```sh
 cd web

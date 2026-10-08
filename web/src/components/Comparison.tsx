@@ -1,58 +1,272 @@
-import type { Client, Direction } from "../domain/client";
-import { verifiedProductCount } from "../domain/cases";
-import { DraftBadge, StaleNotice } from "./DraftBadge";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ClientProfile } from "../domain/client";
+import {
+  type CatalogProduct, type CatalogSnapshot, type Citation, type ProductStatus, EXCLUSION_LABELS, isRecommendable, productName,
+} from "../domain/catalog";
+import { type Check, type CheckOutcome, type FactRef, type MatchStatus, type ProductMatch, matchCatalog } from "../domain/matching";
+import { CATALOG_FAILURE_MESSAGES, requestProductCatalog, type CatalogFailure } from "../api/productCatalog";
+import { useAuth } from "../auth/AuthProvider";
 
-export function Comparison({ client, stale }: { client: Client; stale: boolean }) {
-  const analysis = client.draft_analysis;
+type Load = { kind: "idle" } | { kind: "loading" } | { kind: "error"; error: CatalogFailure } | { kind: "ready"; snapshot: CatalogSnapshot };
+
+const PRODUCT_STATUS_LABELS: Record<ProductStatus, string> = {
+  draft: "在售狀態未確認",
+  active: "在售（已確認）",
+  possibly_discontinued: "可能已停售",
+  discontinued: "已停售",
+};
+
+const MATCH_LABELS: Record<MatchStatus, string> = {
+  eligible: "符合已覆核條件",
+  needs_confirmation: "需確認",
+  ineligible: "不符合",
+};
+
+const OUTCOME_LABELS: Record<CheckOutcome, string> = {
+  pass: "符合",
+  fail: "不符合",
+  unknown: "資料不足",
+  partial: "需確認",
+  conflict: "資料衝突",
+  missing: "未有已核准資料",
+  manual: "需人工確認",
+};
+
+const DOCUMENT_LABELS: Record<string, string> = {
+  product_brochure: "產品冊子",
+  policy_provisions: "保單條款",
+  premium_table: "保費表",
+  supplementary_leaflet: "補充單張",
+  regulatory_document: "監管文件",
+};
+
+// Candidate products from the reviewed catalogue only. The catalogue is read once the tab is first opened; matching
+// then runs in the browser on every edit. Errors are shown as they are: there is no demo or fallback result.
+export function Comparison({ client, active }: { client: ClientProfile; active: boolean }) {
+  const auth = useAuth();
+  const [load, setLoad] = useState<Load>({ kind: "idle" });
+  const request = useRef<AbortController | null>(null);
+
+  const fetchCatalog = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setLoad({ kind: "loading" });
+    try {
+      const response = await requestProductCatalog(auth.authorizedFetch, controller.signal);
+      if (!controller.signal.aborted) setLoad(response.ok ? { kind: "ready", snapshot: response.snapshot } : { kind: "error", error: response.error });
+    } catch {
+      if (!controller.signal.aborted) setLoad({ kind: "error", error: "unavailable" });
+    }
+  }, [auth.authorizedFetch]);
+
+  useEffect(() => {
+    if (active && load.kind === "idle") void fetchCatalog();
+  }, [active, load.kind, fetchCatalog]);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const snapshot = load.kind === "ready" ? load.snapshot : null;
+  const result = useMemo(() => (snapshot ? matchCatalog(snapshot, client) : null), [snapshot, client]);
+
   return (
     <div className="stack">
-      <section className="card empty-state" aria-live="polite">
-        <div className="empty-icon" aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="48" height="48">
-            <rect x="8" y="10" width="32" height="28" rx="4" fill="none" stroke="currentColor" strokeWidth="2.5" />
-            <path d="M8 18h32M16 26h10M16 31h6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-          </svg>
+      <section className="card">
+        <div className="card-title-row">
+          <h2>候選產品</h2>
+          <button type="button" className="btn-secondary" onClick={() => void fetchCatalog()} disabled={load.kind === "loading"}>
+            {load.kind === "loading" ? "讀取中…" : "重新讀取目錄"}
+          </button>
         </div>
-        <h2>暫無已核對的產品資料</h2>
-        <p>
-          已核對產品：<strong>{verifiedProductCount}</strong> 款。產品資料需有文件版本、頁碼及人工核對（見 #2），
-          完成前不會顯示任何產品、保費、回報或推薦。
+        <p className="card-note">
+          只使用已人工核准、而且有官方文件頁碼及原文的產品事實；未知、未覆核或有衝突的條件不會當作符合。不顯示保費、回報或評分。{""}
+          需求分析與產品配對分開：需求整理完成，不代表已有合適產品。
         </p>
-        <p className="muted">保費只以正式報價為準；未有報價時顯示「待正式報價」。</p>
+        <div role="status" aria-live="polite">
+          {load.kind === "loading" && <p className="muted">正在讀取產品目錄…</p>}
+          {load.kind === "error" && <p className="field-error">{CATALOG_FAILURE_MESSAGES[load.error]}</p>}
+        </div>
+        {result?.kind === "empty_catalog" && <p className="flag flag-warn">產品目錄沒有任何產品，未能配對。</p>}
+        {result?.kind === "no_recommendable_products" && (
+          <div className="empty-state compact-empty">
+            <h3>目前沒有可用於配對的產品</h3>
+            <p>
+              目錄內的產品全部未符合使用條件（見下方「目錄覆蓋」各產品的原因），所以不會列出任何候選產品。須由產品覆核者核准產品版本、{""}
+              關鍵條件及確認在售狀態後，才會出現配對結果。
+            </p>
+          </div>
+        )}
+        {result?.kind === "results" && (
+          <div className="stack">
+            {result.candidates.length === 0 ? (
+              <p className="flag flag-warn">沒有符合已記錄目標及已覆核條件的候選產品。不會放寬條件。</p>
+            ) : (
+              result.candidates.map((match) => <MatchCard key={match.product.product_id} match={match} />)
+            )}
+            {result.ineligible.length > 0 && (
+              <details className="match-group">
+                <summary>不符合已覆核條件（{result.ineligible.length}）</summary>
+                {result.ineligible.map((match) => (
+                  <MatchCard key={match.product.product_id} match={match} />
+                ))}
+              </details>
+            )}
+            {result.not_relevant.length > 0 && (
+              <p className="muted">與已記錄目標無關：{result.not_relevant.map((m) => m.name).join("、")}</p>
+            )}
+          </div>
+        )}
       </section>
 
-      <section className="card card-draft">
-        <div className="card-title-row">
-          <h2>方向參考</h2>
-          <DraftBadge analysis={analysis} stale={stale} />
-        </div>
-        <p className="card-note">只列產品類別，並非推薦或候選產品。</p>
-        <StaleNotice stale={stale} />
-        <div className="split">
-          <DirectionList title="可考慮的類別" items={analysis.candidate_directions} empty="草稿未提出可考慮的類別。" tone="ok" />
-          <DirectionList title="不宜考慮" items={analysis.not_suitable_directions} empty="草稿未列出不宜考慮的方向。" tone="warn" />
-        </div>
-      </section>
+      {snapshot && <CatalogCoverage snapshot={snapshot} />}
     </div>
   );
 }
 
-function DirectionList({ title, items, empty, tone }: { title: string; items: Direction[]; empty: string; tone: "ok" | "warn" }) {
+function MatchCard({ match }: { match: ProductMatch }) {
+  const { product } = match;
   return (
-    <div>
-      <h3>{title}</h3>
-      {items.length === 0 ? (
-        <p className="muted">{empty}</p>
-      ) : (
-        <ul className="direction-list">
-          {items.map((item) => (
-            <li key={item.direction} className={`direction direction-${tone}`}>
-              <strong>{item.direction}</strong>
-              <span>{item.reason}</span>
-            </li>
-          ))}
-        </ul>
+    <article className={`match-card match-${match.status}`} aria-label={match.name}>
+      <header className="match-head">
+        <div>
+          <h3>{match.name}</h3>
+          <p className="muted">
+            {product.name_en && product.name_zh_hk ? `${product.name_en}・` : ""}版本 {product.version?.version_label ?? "未知"}
+            {product.official_product_url && (
+              <>
+                ・
+                <a href={product.official_product_url} target="_blank" rel="noreferrer noopener">
+                  官方產品頁
+                </a>
+              </>
+            )}
+          </p>
+        </div>
+        <span className={`badge badge-match-${match.status}`}>{MATCH_LABELS[match.status]}</span>
+      </header>
+
+      <ul className="check-list">
+        {match.checks.map((check) => (
+          <CheckItem key={check.id} check={check} />
+        ))}
+      </ul>
+
+      {match.follow_ups.length > 0 && (
+        <>
+          <h4>需要補問</h4>
+          <ul className="tag-list">
+            {match.follow_ups.map((item) => (
+              <li key={item} className="tag tag-warn">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-    </div>
+
+      <h4>限制</h4>
+      <ul className="bullets">
+        {match.limitations.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+
+      {match.reference_facts.length > 0 && (
+        <details>
+          <summary>其他已覆核資料（只供參考，不用作篩選）（{match.reference_facts.length}）</summary>
+          <ul className="check-list">
+            {match.reference_facts.map((fact) => (
+              <li key={fact.fact_id}>
+                <strong>{fact.label}</strong>
+                <Citations fact={fact} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </article>
+  );
+}
+
+function CheckItem({ check }: { check: Check }) {
+  return (
+    <li className={`check check-${check.outcome}`}>
+      <div className="check-head">
+        <strong>{check.label}</strong>
+        <span className="check-outcome">{OUTCOME_LABELS[check.outcome]}</span>
+      </div>
+      <p>{check.detail}</p>
+      {check.facts.map((fact) => (
+        <Citations key={fact.fact_id} fact={fact} />
+      ))}
+    </li>
+  );
+}
+
+function Citations({ fact }: { fact: FactRef }) {
+  return (
+    <ul className="citation-list" aria-label={`${fact.label} 的來源`}>
+      {fact.citations.map((citation) => (
+        <CitationItem key={`${citation.document_id}-${citation.page_number}-${citation.evidence_text}`} citation={citation} />
+      ))}
+    </ul>
+  );
+}
+
+function CitationItem({ citation }: { citation: Citation }) {
+  return (
+    <li className="citation">
+      <blockquote>{citation.evidence_text}</blockquote>
+      <span className="muted">
+        <a href={citation.source_url} target="_blank" rel="noreferrer noopener">
+          {DOCUMENT_LABELS[citation.document_type] ?? "官方文件"}
+        </a>
+        ・第 {citation.page_number} 頁{citation.source_section ? `・${citation.source_section}` : ""}・SHA-256 {citation.sha256.slice(0, 12)}…
+      </span>
+    </li>
+  );
+}
+
+// Coverage of the catalogue, straight from the database counts: nothing here is a fixed statement.
+function CatalogCoverage({ snapshot }: { snapshot: CatalogSnapshot }) {
+  const usable = snapshot.products.filter(isRecommendable).length;
+  return (
+    <section className="card">
+      <h2>目錄覆蓋</h2>
+      <p className="card-note">
+        目錄共 {snapshot.products.length} 款產品，可用於配對 {usable} 款。有文件不等於可以推薦：產品須確認在售、版本已核准發佈，{""}
+        而且事實已人工核准並附來源。讀取時間：{new Date(snapshot.generated_at).toLocaleString("zh-HK")}。
+      </p>
+      <div className="table-scroll">
+        <table className="coverage-table">
+          <thead>
+            <tr>
+              <th scope="col">產品</th>
+              <th scope="col">狀態</th>
+              <th scope="col">已核准／全部事實</th>
+              <th scope="col">未能使用的原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            {snapshot.products.map((product) => (
+              <CoverageRow key={product.product_id} product={product} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function CoverageRow({ product }: { product: CatalogProduct }) {
+  const counts = product.fact_counts;
+  return (
+    <tr>
+      <th scope="row">{productName(product)}</th>
+      <td>{PRODUCT_STATUS_LABELS[product.status]}</td>
+      <td>
+        {counts.approved}／{counts.total}
+      </td>
+      <td>{product.exclusions.length === 0 ? "可用於配對" : product.exclusions.map((e) => EXCLUSION_LABELS[e]).join("；")}</td>
+    </tr>
   );
 }

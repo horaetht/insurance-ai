@@ -3,7 +3,8 @@ import react from "@vitejs/plugin-react";
 import { createAgentAuthFromEnv } from "./server/auth.ts";
 import { authPreflight, formatPreflight } from "./server/authPreflight.ts";
 import { developmentProjectRef, productionProjectRef } from "./server/supabaseEnv.ts";
-import { meApi, needsAnalysisApi, productFactReviewApi } from "./server/vitePlugin.ts";
+import { createCatalogReadFromEnv } from "./server/productCatalog.ts";
+import { meApi, needsAnalysisApi, productCatalogApi, productFactReviewApi } from "./server/vitePlugin.ts";
 
 // Agent auth preflight (#56): `vite build` stops before bundling when the auth configuration is wrong for the
 // deployment (see server/authPreflight.ts). It checks every variable Vite and the server would see: the .env files
@@ -24,7 +25,6 @@ function agentAuthPreflight(mode: string): Plugin {
   };
 }
 
-// Synthetic cases live in ../data/examples and are shared with the Python validator.
 // AI settings (AI_*, ANTHROPIC_*, OPENAI_*, AZURE_OPENAI_*) and the Development Supabase settings (SUPABASE_*,
 // EXPECTED_SUPABASE_*, PRODUCT_FACT_REVIEWER_ID; used by agent auth and the review API) are read here for the server
 // middleware only; Vite exposes nothing but VITE_* variables to the browser bundle. The dev and preview servers are
@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => {
       react(),
       needsAnalysisApi(loadEnv(mode, process.cwd(), ["AI_", "ANTHROPIC_", "OPENAI_", "AZURE_OPENAI_"]), agentAuth.auth),
       meApi(agentAuth),
+      productCatalogApi(createCatalogReadFromEnv(supabaseEnv, { platform: "local" }), agentAuth.auth),
       productFactReviewApi(supabaseEnv),
     ],
     server: { fs: { allow: [".."] } },

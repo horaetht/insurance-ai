@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { Client } from "../domain/client";
-import { DRAFT_LABEL, SEX_LABELS, coverageLabel, clientTopics, formatMoney, formatValue, needsFlags } from "../domain/client";
+import type { ClientProfile } from "../domain/client";
+import { SEX_LABELS, coverageLabel, clientTopics, formatMoney, formatValue, needsFlags } from "../domain/client";
 
 interface Props {
-  client: Client;
-  modified: boolean;
+  client: ClientProfile;
   onExit: () => void;
 }
 
-// Client-facing view. It is built only from the client's own fields and fixed plain-language
-// wording; it never shows the advisor's draft analysis, which may be internal or out of date.
-export function PresentationMode({ client, modified, onExit }: Props) {
-  const reviewed = client.draft_analysis.status === "manager_reviewed" && !modified;
-  // Unreviewed content is internal; the advisor must acknowledge that before the client view opens.
-  const [acknowledged, setAcknowledged] = useState(reviewed);
+// Client-facing view. It is built only from the client's own fields and fixed plain-language wording; it shows no
+// product, adviser note or analysis. There is no manager review step yet, so the adviser always acknowledges first.
+export function PresentationMode({ client, onExit }: Props) {
+  const [acknowledged, setAcknowledged] = useState(false);
   const exitRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -30,7 +27,7 @@ export function PresentationMode({ client, modified, onExit }: Props) {
   return (
     <div className="presentation" role="dialog" aria-modal="true" aria-label="客戶展示模式">
       <header className="presentation-bar">
-        <span className="presentation-mark">原型示範・虛構案例{reviewed ? "" : `・${DRAFT_LABEL}`}</span>
+        <span className="presentation-mark">團隊試用原型・內容未經經理覆核</span>
         <button ref={exitRef} type="button" className="btn-secondary" onClick={onExit}>
           返回工作台
         </button>
@@ -38,11 +35,11 @@ export function PresentationMode({ client, modified, onExit }: Props) {
 
       {!acknowledged ? (
         <div className="presentation-gate">
-          <h2>此案例內容尚未經理覆核</h2>
-          <p>客戶展示內容須經理確認後才可向客戶展示。此原型只供內部示範畫面效果，請勿輸入真實客戶資料。</p>
+          <h2>內容尚未經理覆核</h2>
+          <p>此畫面只整理剛才輸入的資料，未經經理覆核。此原型仍在團隊試用階段，請勿輸入真實客戶資料。</p>
           <div className="gate-actions">
             <button type="button" className="btn-primary" onClick={() => setAcknowledged(true)}>
-              明白，以內部示範方式開啟
+              明白，開啟展示畫面
             </button>
             <button type="button" className="btn-secondary" onClick={onExit}>
               取消
@@ -53,7 +50,7 @@ export function PresentationMode({ client, modified, onExit }: Props) {
         <main className="presentation-body">
           <h1>您的保障需要摘要</h1>
           <p className="presentation-lead">
-            以下根據您{modified ? "剛才" : ""}提供的資料整理，供討論之用，並非產品建議。
+            以下根據您剛才提供的資料整理，供討論之用，並非產品建議。
           </p>
 
           <div className="presentation-grid">

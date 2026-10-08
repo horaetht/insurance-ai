@@ -17,6 +17,15 @@
 
 端點需要 active agent（#52：伺服器驗證 Supabase access token，並每個 request 查 `agent_profiles`，見 [AGENT_AUTH.md](AGENT_AUTH.md)），Preview 及個別 deployment URL 另有 Vercel Authentication；Production 網址只靠 app 登入（[DEPLOYMENT.md](DEPLOYMENT.md)「發布與存取」）。瀏覽器以 email + password 登入（#54：supabase-js、sessionStorage、AuthGate；app 只在 `/api/me` 確認後才顯示，API 呼叫帶 Bearer token），已在 Preview 以合成帳戶驗證，Production 登入後的驗證由 #11 追蹤。沒有速率限制。
 
+## 產品配對（規則部分，#64，屬 #5）
+
+需求分析與產品配對分開。「候選比較」先以 `GET /api/product-catalog` 取得目錄快照（只讀、需要 active agent），再在瀏覽器以 `web/src/domain/matching.ts` 對已輸入的客戶資料逐項核對；客戶資料不送往伺服器，亦不經任何模型。
+
+- **可使用的產品**：`products.status = active`（在售經人確認）、只有一個 `published`、已核准而且生效中的版本、保險公司有官方網域記錄，以及至少一項可用事實。否則列在「目錄覆蓋」並寫明原因，不會出現在結果。
+- **可用的事實**：`review_status = approved`，通過 `product_fact_recommendation_gate`（TS 版本 `recommendationGate`，PGlite 測試逐一比對所有組合），而且最少一段證據來自同一產品、仍然有效、有 SHA-256、網址在官方網域的文件，並有頁碼及原文。未覆核的事實不會送到瀏覽器。
+- **結果**：`eligible`（全部核對通過，仍以正式核保及報價為準）、`needs_confirmation`（資料不足、必要事實缺失、未解決衝突、未有自動規則的硬性條件、幣種或流動性需確認）、`ineligible`（已核准的硬性條件不符合）。與已記錄目標無關的產品分開列出。允許沒有候選；不放寬條件、不計算保費或回報、不產生分數。每項核對列出事實、文件類型、頁碼、原文及 SHA-256。
+- **未做**：AI 解說（#5 的第二部分，待 #6 資料政策）、預算與保費比較（沒有正式報價）。
+
 ## 產品目錄資料庫（Phase 1 基礎）
 
 `supabase/migrations/` 定義 insurers → products → product_versions／product_documents／product_sources，啟用 RLS 且預設拒絕瀏覽器存取；已套用到共用的 `insurance-ai-dev`（[SUPABASE.md](SUPABASE.md)）。官方網站只用於發現，官方文件才是權威來源，人工覆核是發佈關卡。產品目錄與使用者身份資料分開，沒有擁有關係。詳見 [PRODUCT_CATALOG.md](PRODUCT_CATALOG.md)。

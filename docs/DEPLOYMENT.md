@@ -2,14 +2,29 @@
 
 App 仍然只使用虛構資料，不接受真實客戶資料。Production 已部署，並有 agent 登入（#52、#54）；登入後的驗證記錄在 #11，經理試用與實機 Safari 結果記錄在 #10。
 
-## 現況（2026-10-08 唯讀查核）
+## 正式入口
 
-| 項目 | 狀態 |
+**正式分享的網址只有 <https://insurance-ai-web-alpha.vercel.app>。**
+
+| 網址 | 性質 | 是否跟隨 Production |
+|---|---|---|
+| `insurance-ai-web-alpha.vercel.app` | 專案唯一的 Production domain（專案 domain 清單只有它） | 是：`autoAssignCustomDomains` 開啟，每次 Production 部署自動指派 |
+| `insurance-ai-web-online-garage.vercel.app` | 專案建立時產生的 alias，**不是**專案 domain | **不保證**：2026-10-06 之前每次都跟隨，但 2026-10-08 07:57 的 Production 部署（`8210f14`）沒有指派它，2026-10-08 查核時它仍指向 `7cc0d54` 的部署；原因 UNKNOWN（見下文「歷史紀錄」） |
+
+不要分享 `online-garage` 網址，也不要以它作驗證依據。它仍可開啟，而且同樣有 app 登入及 API 驗證；是否移除、或加為 Production domain，尚未決定。
+
+**存取保護設定**：Vercel Authentication 為 **Standard Protection (Legacy)**（專案設定 `ssoProtection.deploymentType = prod_deployment_urls_and_all_previews`；2026-10-08 01:31 UTC 由 All Deployments 經 CLI 改為 Standard Protection，再改為 Standard Protection (Legacy)，見 Vercel activity）。效果：Production domain 不經 Vercel 登入；個別 deployment URL 及所有 Preview 需要 Vercel 登入。
+
+## 部署查核快照（2026-10-08，PR #62 合併前）
+
+以下是當時的唯讀查核結果，不代表即時狀態。
+
+| 項目 | 當時狀態 |
 |---|---|
 | Vercel 專案 | `insurance-ai-web`（team `online-garage`），連接 `horaetht/insurance-ai`；Online Garage 其他專案沒有改動 |
 | Production 網址 | `insurance-ai-web-alpha.vercel.app`、`insurance-ai-web-online-garage.vercel.app` |
-| 目前 Production deployment | `insurance-ai-kzugys1ku-online-garage.vercel.app`，Ready，由 `main` `7cc0d54` 建置；build log 顯示 auth preflight ok、bundle check ok |
-| 存取保護（實測） | 兩個 Production 網址不經 Vercel Authentication，直接顯示 app 登入頁；個別 deployment URL 及 Preview URL 仍轉到 Vercel 登入。Dashboard 上的設定名稱未經 CLI 讀取（UNKNOWN） |
+| 當時的 Production deployment | `insurance-ai-kzugys1ku-online-garage.vercel.app`，Ready，由 `main` `7cc0d54` 建置；build log 顯示 auth preflight ok、bundle check ok |
+| 存取保護（實測） | 兩個 Production 網址不經 Vercel Authentication，直接顯示 app 登入頁；個別 deployment URL 及 Preview URL 仍轉到 Vercel 登入。設定名稱當時未讀取，其後確認為 Standard Protection (Legacy)（見上文） |
 | 未登入的 API | `/api/me`（沒有 token 或 token 無效）及 `POST /api/needs-analysis` 都回應 401 `unauthenticated`；覆核 API 沒有部署（404） |
 | 登入後的驗證 | 見 #11；本文件不記錄結果 |
 
@@ -123,9 +138,14 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 |---|---|---|
 | 2026-10-06 12:47 | `main` `5799bf5` | Production Ready（登入之前的版本） |
 | 2026-10-08 01:10 | `main` `7cc0d54`（`insurance-ai-46tyi5dfg-…`） | Error：auth preflight `missing_variable: SUPABASE_SECRET_KEY`（只有這一項） |
-| 2026-10-08 01:16 | `main` `7cc0d54`（`insurance-ai-kzugys1ku-…`） | Ready：auth preflight ok、bundle check ok；目前兩個 Production 網址都指向它 |
+| 2026-10-08 01:16 | `main` `7cc0d54`（`insurance-ai-kzugys1ku-…`），經 Vercel CLI redeploy | Ready：auth preflight ok、bundle check ok；部署時 `autoAssignCustomDomains = false`，即 staged，沒有自動上線 |
+| 2026-10-08 01:26:57 | 經 Vercel CLI promote `kzugys1ku` | 01:26:58 指派 2 個 alias；當時兩個 Production 網址都指向它 |
+| 2026-10-08 01:31 | 經 Vercel CLI 改動 Vercel Authentication | All Deployments → Standard Protection → Standard Protection (Legacy) |
+| 2026-10-08 07:57 | `main` `8210f14`（`insurance-ai-72j60c15q-…`，PR #62） | Ready：auth preflight ok、bundle check ok；只自動指派了 `alpha`，`online-garage` 仍指向 `kzugys1ku` |
 
-以下各項沒有紀錄，所以是 UNKNOWN：Auto-assign Custom Production Domains 當時的設定；`kzugys1ku` 是自動指派還是 promote；是否先在 staged 網址驗證；正式帳戶是否已建立。
+證據：`vercel ls`、`vercel inspect`、各 deployment 的 `autoAssignCustomDomains` 及 `alias` 欄位、alias 紀錄的 `updatedAt`、Vercel activity（`manual-deployment-promotion-created`、`aliases-assigned`、`project-sso-protection`）。之後專案的 `autoAssignCustomDomains` 已回到 `true`（由 `system` 更新）。
+
+仍是 UNKNOWN：01:17:03 及 01:20:08 兩次 alias 指派的對象；在 staged 網址做過哪些驗證；正式帳戶是否已建立；`online-garage` 為何不再自動跟隨。
 
 上線時原定的次序（保留作參考）：關閉 auto-assign → 以 merge commit 依次合併疊加的 PR，最後只推一次到 `main` → 該 build 因缺少變數在 preflight 失敗 → 設定六個 Production 變數 → redeploy 為 staged → 建立正式帳戶 → 在 staged 網址驗證 → promote。疊加的 PR 合併到分支而非 default branch，相關 issue 需手動關閉。
 
@@ -133,7 +153,7 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 
 | 操作 | 影響 | 執行前確認 |
 |---|---|---|
-| 推到 `main`、redeploy、promote | 改變兩個 Production 網址的版本 | CI 通過；Production 六個變數齊全；了解 auto-assign 的設定 |
+| 推到 `main`、redeploy、promote | 改變正式入口 `alpha` 的版本（`online-garage` 不保證跟隨） | CI 通過；Production 六個變數齊全；了解 auto-assign 的設定 |
 | 改動 Production 環境變數 | `VITE_*` 只在下次 build 生效；伺服器變數在下次部署生效 | 不在 `VITE_*` 放 secret；改動後重新部署並驗證 |
 | 改動 Deployment Protection | 改變誰可以開啟 Production、deployment 及 Preview 網址 | 見上文「發布與存取」第 5 點 |
 | 建立或停用帳戶、Supabase migration、writers `--apply` | 寫入正式資料庫（共用專案，見 [SUPABASE.md](SUPABASE.md)） | 見 [AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」及 SUPABASE.md |
@@ -150,7 +170,7 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 
 ### 在 iPad 使用
 
-1. 開啟 Production 網址 → 直接看到 **app 登入頁**（Production 網址不經 Vercel 登入）：輸入 email 及密碼（Safari／iCloud 鑰匙圈可自動填入）。
+1. 開啟 <https://insurance-ai-web-alpha.vercel.app> → 直接看到 **app 登入頁**（Production 網址不經 Vercel 登入）：輸入 email 及密碼（Safari／iCloud 鑰匙圈可自動填入）。
 2. 使用期間重新整理會保持登入。Session 存在 sessionStorage（[AGENT_AUTH.md](AGENT_AUTH.md)「前端登入」）：一般情況下，新開的分頁沒有 session，分頁關閉後 session 隨之清除；但瀏覽器恢復已關閉的分頁、複製分頁或恢復上次的瀏覽時，可能連同 sessionStorage 一併恢復，session 仍然有效。**關閉分頁不等於登出。**
 3. **共用 iPad 離開前必須按「登出」**：登出會先移除儲存的 session，再通知伺服器撤銷它。
 4. Safari 在 iPad 上關閉、恢復、複製分頁及從主畫面圖示重新開啟時的實際行為，由 #10 實機記錄；沒有實機結果前視為未驗證。

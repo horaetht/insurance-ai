@@ -57,9 +57,11 @@ for (const file of files(dist)) {
     const value = process.env[variable];
     if (value && value.length >= 8 && text.includes(value)) problems.push(`${name}: the value of ${variable}`);
   }
-  // #68: build metadata must not ride along either (Vercel adds VITE_VERCEL_* copies of its git variables).
+  // #68: commit metadata must not ride along either (Vercel adds VITE_VERCEL_* copies of its git variables). Only the
+  // commit-specific values: the repository slug and owner are legitimately part of names such as the storage key.
   for (const [variable, value] of Object.entries(process.env)) {
-    if (!/^(VITE_)?VERCEL_GIT_/.test(variable) || !value || value.length < 8) continue;
+    if (!/^(VITE_)?VERCEL_GIT_(COMMIT_MESSAGE|COMMIT_SHA|PREVIOUS_SHA|COMMIT_AUTHOR_LOGIN|COMMIT_AUTHOR_NAME|COMMIT_AUTHOR_EMAIL)$/.test(variable)) continue;
+    if (!value || value.length < 8) continue;
     if (text.includes(value)) problems.push(`${name}: the value of ${variable}`);
   }
 }

@@ -49,7 +49,7 @@ product_condition_keys ··(觸發器檢查鍵)······┘        ▲   └�
 | `notes` | 抽取備註 |
 | `source_authority` | 證據中最強的權威（見第 7 節），在交易提交時檢查 |
 | `supersedes_fact_id` | 被本事實取代的舊事實（見第 9 節） |
-| `reviewed_by`、`reviewed_at`、`review_note` | 覆核紀錄。`reviewed_by` 暫不設 FK，與 `product_versions.approved_by` 一致：repo 尚無 auth／profiles 設計 |
+| `reviewed_by`、`reviewed_at`、`review_note` | 覆核紀錄。`reviewed_by` 暫不設 FK，與 `product_versions.approved_by` 一致：agent 登入（#52）尚未接上覆核者身份 |
 | `created_at`、`updated_at` | 時間戳 |
 
 ## 3. `product_fact_evidence`
@@ -393,7 +393,7 @@ Migration：`20261008120000_product_fact_review_functions.sql`。已授權套用
 
 ### 覆核者身份
 
-- 系統還沒有登入功能，所以**不建立假的 auth 模型**。
+- Agent 登入（#52、#54）已存在，但覆核 API 仍只限本機，沒有接上登入身份（review role gate 及 reviewer 身份遷移屬之後的 issue，見 [AGENT_AUTH.md](AGENT_AUTH.md)）。
 - `reviewer_id` 是 UUID，由伺服器設定 `PRODUCT_FACT_REVIEWER_ID` 提供，**不接受瀏覽器傳入的值**：請求帶有 `reviewer_id` 會被拒絕（400）。
 - 暫不設指向 `auth.users` 的 FK；接入 Auth 後改為由登入身份提供。
 - 測試使用固定的合成 UUID。

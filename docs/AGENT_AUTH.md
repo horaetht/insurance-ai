@@ -1,19 +1,19 @@
 # Agent 帳戶與登入設計（Login / Agent Account phase）
 
-此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者尚未 merge，只在 Preview（合成測試帳戶）驗證過；Production 還沒有 auth 變數或正式帳戶，所以實際上還沒有人可以在正式網址登入。不要聲稱登入已經可用。
+此文件記錄內部 agent 登入的設計及已作出的決定。資料庫基礎（#49）、伺服器端驗證（#52）、前端登入（#54）、環境隔離（#56）、即時清除 session（#57）及共用 Supabase（#60）**都已 merge 到 `main`**（`7cc0d54`），並已部署到 Production（[DEPLOYMENT.md](DEPLOYMENT.md)「現況」）。Production 上登入後的驗證記錄在 #11；code 已部署不等於 Production 已驗證。
 
-## 現況（2026-10-07）
+## 現況（2026-10-08）
 
 - **決定（#60）：正式上線沿用現有 Supabase 專案 `insurance-ai-dev`（`pnpqygovifkiblnlxcnd`）**，與 Development／Preview **共用**；這不是獨立的 Production project。不建立新專案、不升級付費方案。這個資料庫今後按正式環境管理（見 [SUPABASE.md](SUPABASE.md)「共用專案」）。
 - 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已套用到 `insurance-ai-dev`，套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。
-- Development 的一次性 bootstrap **已在 Preview 端到端驗證時使用**（2026-10-07，經授權）：兩個合成測試帳戶（`@example.com`，名稱標示「（測試）」），一個 bootstrap admin、一個已停用的 agent，共 3 筆稽核事件；保留不刪。
-- 沒有任何真實 agent 帳戶。
-- **環境隔離（#56、#60，未 merge）**：agent auth 依部署環境只接受一個 committed project。`supabase/production-project.json` 現在是 `insurance-ai-dev` 的 ref，並明確聲明 `"shared_with_development": true`；所以 Production 與 Preview 都只接受這個共用專案。見下文「環境隔離」。
-- **伺服器端驗證已實作（#52，PR #53，未 merge）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
-- **前端登入已在本機實作及測試（#54，疊加在 #53 之上，未 merge）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
-- **Preview 端到端已驗證（2026-10-07，Development project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。PR #59 的立即清除 session（攔住登出請求、複製分頁、立即重新整理、refresh／逾時／重新登入 race）亦於同日在 Preview 驗證；iPad／Safari 未測。**Production auth 尚未設定或驗證。** 本機測試仍只用合成 session 及 stub。
+- 一次性 bootstrap **已在 Preview 端到端驗證時使用**（2026-10-07，經授權）：兩個合成測試帳戶（`@example.com`，名稱標示「（測試）」），一個 bootstrap admin、一個已停用的 agent，共 3 筆稽核事件；保留不刪。這是 2026-10-07 的快照：當時沒有任何真實 agent 帳戶；之後是否已建立正式帳戶不在 repo 記錄（UNKNOWN）。
+- **環境隔離（#56、#60）**：agent auth 依部署環境只接受一個 committed project。`supabase/production-project.json` 是 `insurance-ai-dev` 的 ref，並明確聲明 `"shared_with_development": true`；所以 Production 與 Preview 都只接受這個共用專案。見下文「環境隔離」。
+- **伺服器端驗證（#52，PR #53）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
+- **前端登入（#54，PR #55）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
+- **Preview 端到端已驗證（2026-10-07，共用 project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。PR #59 的立即清除 session（攔住登出請求、複製分頁、立即重新整理、refresh／逾時／重新登入 race）亦於同日在 Preview 驗證；iPad／Safari 未測。本機測試仍只用合成 session 及 stub。
+- **Production（2026-10-08 唯讀查核）**：六個 agent 登入變數已設定（只核對名稱）；目前的 Production deployment 由 `7cc0d54` 建置，preflight ok；未登入的 `/api/me` 及 `POST /api/needs-analysis` 回應 401。登入後的檢查（admin 登入、AI 200、登出、iPad）由 #11 追蹤，結果未記錄在這裏。
 - **未實作**：admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移、重設密碼、MFA。
-- 遠端 Auth 設定（包括 sign-up）及 Vercel 環境變數沒有改動。
+- 遠端 Auth 設定（包括 sign-up）沒有經 repo 工具改動。Vercel 環境變數見 [DEPLOYMENT.md](DEPLOYMENT.md)「Agent 登入變數」。
 
 ## 原則
 
@@ -181,7 +181,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 
 ## 前端登入（#54）
 
-`web/src/auth/`。只在本機實作及測試，尚未在 Preview 或真實 Supabase 驗證。
+`web/src/auth/`。已在本機測試，並於 2026-10-07 在 Preview 以合成帳戶端到端驗證（見「現況」）。
 
 - **Client**：`@supabase/supabase-js`，只用 `VITE_SUPABASE_URL`（必須是 `https://<20 字元 ref>.supabase.co`）及 `VITE_SUPABASE_PUBLISHABLE_KEY`（`sb_publishable_…` 或 legacy anon JWT）。`sb_secret_…`、service-role JWT 或無法辨認的 key 一律拒絕，app 停在「此環境未設定登入」。沒有設定時同樣如此，不會發出任何 request。
 - **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留，關閉分頁或瀏覽器 session 即消失）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 是 `insurance-ai-agent-auth`，加上 supabase-js 由它衍生的 `insurance-ai-agent-auth-…` key。Token 自動 refresh。
@@ -230,7 +230,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 
 ## 之後的 issue（未實作）
 
-- Production 推出（需另行授權）：Vercel Production 變數、正式 admin 及 agent 帳戶（見下文「正式帳戶」）、staged Production 驗證後才 promote。步驟見 [DEPLOYMENT.md](DEPLOYMENT.md)「正式上線（共用 Supabase）」。
+- Production 上線驗證（#11）：Production 變數及部署已完成（[DEPLOYMENT.md](DEPLOYMENT.md)「現況」）；正式帳戶（見上文「正式帳戶」）及登入後的驗證由 #11 追蹤。
 - Admin CLI：經 Auth Admin API 建立帳戶、停用時同步 ban；Development ref 關卡。
 - Review role gate 及 `reviewer_mismatch`。
 - #51：撤銷 service_role 的 MAINTAIN 權限。
@@ -241,7 +241,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 - 部署時必須同時有瀏覽器變數（`VITE_SUPABASE_*`，build 時）及伺服器變數（#52）。沒有瀏覽器變數時 app 只顯示「此環境未設定登入」；只有瀏覽器變數而沒有伺服器變數時，登入後 `/api/me` 回應 503，顯示「服務暫時無法使用」。
 - 每次載入都會呼叫一次 `/api/me`；登入狀態在前端的副本可能落後，但伺服器每個受保護的 request 都重新檢查，所以停用仍即時生效（下一個 API 呼叫即會被拒絕並回到封鎖畫面）。
 - sessionStorage 在同一分頁內有效：在共用 iPad 上離開前仍應按「登出」；關閉分頁亦會清除。
-- Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取，但要到 staged Production 才能實際驗證；讀取失敗時是 503 `auth_not_configured`（fail closed）。共用專案使用同一個 ES256 key，Production 與 Preview 的 token 互通（同一個 Auth）。
+- Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取；讀取失敗時是 503 `auth_not_configured`（fail closed）。2026-10-08 Production 未登入的 `/api/me` 回應 401 而不是 503，即 Production Function 已讀到有效設定；有效 token 的路徑由 #11 驗證。共用專案使用同一個 ES256 key，Production 與 Preview 的 token 互通（同一個 Auth）。
 - 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。
 - 同一 transaction 內對同一 profile 的同一欄位作兩次改動（例如 agent → manager → admin）會被拒絕（fail closed）；函式每次只作一項改動。同一 transaction 內建立後再改名可以。
@@ -273,7 +273,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 - **錯誤碼**：真實 PostgreSQL 17.11 對 RESTRICT FK 違反回應 **23503**，PGlite 曾回應 23001。日後伺服器層應把兩者都當作「被引用的用戶不能刪除」。
 - **Auth Admin API／Dashboard 刪除路徑：尚未驗證。** 資料庫層 DELETE 已證實被拒絕；但要經 Admin API 測試，需要一個已 commit 的 profile，在表仍為空時會消耗一次性 bootstrap，所以留待有可棄用的 profile 時再驗證。
 - **Sequence**：`agent_profile_events_seq_seq` 現時 `last_value = 39`。PostgreSQL 的 sequence 不受 rollback 影響，rollback-only 測試取過的號碼不會退回。這是預期而且無害：第一筆真正的事件可能由 40 開始；`seq` 只用於排序（事件鏈依賴次序，不依賴數值），不要求連續編號。**不要 reset 這個 sequence。**
-- **MAINTAIN 權限**：service_role 因 project 的預設 ACL，對兩個新 table 另有 PostgreSQL 17 的 MAINTAIN 權限（容許 VACUUM、ANALYZE、REINDEX、LOCK TABLE 等維護操作）。service_role 仍然不能 DELETE／TRUNCATE profile，亦不能 UPDATE／DELETE／TRUNCATE events，所以不是現時的資料完整性問題；應以另一個 follow-up migration 撤銷，不修改已套用的 migration。建議的 issue：「harden: revoke MAINTAIN from service_role on agent profile tables」（未建立）。
+- **MAINTAIN 權限**：service_role 因 project 的預設 ACL，對兩個新 table 另有 PostgreSQL 17 的 MAINTAIN 權限（容許 VACUUM、ANALYZE、REINDEX、LOCK TABLE 等維護操作）。service_role 仍然不能 DELETE／TRUNCATE profile，亦不能 UPDATE／DELETE／TRUNCATE events，所以不是現時的資料完整性問題；應以另一個 follow-up migration 撤銷，不修改已套用的 migration；由 #51 追蹤，尚未實作。
 
 ## 仍需在真實 Supabase 驗證
 

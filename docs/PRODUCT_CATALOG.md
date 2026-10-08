@@ -28,7 +28,7 @@ profiles（尚未建立）              products
 - 產品不屬於任何使用者：表中沒有 `user_id`，亦沒有指向 `auth.*` 的 foreign key。
 - 兩者可以放在同一個 Supabase project，但沒有擁有關係。
 - 日後真正的關聯是：`使用者／經理 → 客戶 → 推薦 session → 推薦結果 → product_version`。推薦結果須指向當時的 `product_versions.id`，以保存當時依據的版本。本階段不建立這些表。
-- `product_versions.created_by`／`approved_by` 暫為沒有 FK 的 nullable UUID。repo 目前沒有登入、`profiles` 或角色設計；待登入設計確定後，再決定指向 `auth.users(id)` 還是 `profiles(id)`。
+- `product_versions.created_by`／`approved_by` 暫為沒有 FK 的 nullable UUID。Agent 登入及 `agent_profiles`（#49、#52）已存在，但這兩欄仍未接上；之後再決定指向 `auth.users(id)` 還是 `agent_profiles(user_id)`。
 
 ## Schema（`supabase/migrations/20261002120000_product_catalog_foundation.sql`）
 

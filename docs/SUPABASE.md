@@ -1,15 +1,15 @@
 # Supabase 開發流程（#26）
 
-## 現況（#49 套用後，2026-10-06）
+## 現況
 
-- **Development**：project `insurance-ai-dev`（ref `pnpqygovifkiblnlxcnd`，記錄在 `supabase/development-project.json`；ref 不是 secret）。
-  - 10 個 migration（`20261002120000` 至 `20261011120000`）已經逐個授權，以 `supabase db push` 套用；本機與遠端的 migration 清單一致（10／10）。
-  - 最新一個是 `20261011120000_agent_profiles.sql`（#49），2026-10-06 經授權套用，套用後驗證通過，詳見下文「Agent 帳戶資料庫基礎（#49）」。
-  - 沒有執行 `seed.sql`。
-  - Development 的 Auth 設定沒有因 #49 改變。`agent_profiles` 及 `agent_profile_events` 都是空的；沒有建立任何 admin、profile 或 auth user。
-- **Production**：從未套用任何 migration，也沒有寫入任何資料。repo 不含 Production 的 project ref、URL 或 key。
-- repo 不含任何 key 或資料庫密碼。寫入工具及本機覆核 API 只從伺服器端的環境變數讀取 `SUPABASE_SECRET_KEY`。
-- Development 已有 Product Catalog 及 Product Facts 資料。事實全部經寫入工具建立，除了 Phase 33 的 3 項覆核決定外，全部仍是 needs_review。Phase 34 結束時的基準如下（重算方法見 `supabase/checks/phase34_baseline.sql` 及 `docs/PHASE_34_REPORT.md`）：
+只有**一個** Supabase project：`insurance-ai-dev`（ref `pnpqygovifkiblnlxcnd`；ref 不是 secret）。Development、Preview 及 Production 共用它（#60），沒有獨立的 Production project。`supabase/development-project.json` 及 `supabase/production-project.json` 都記錄這個 ref；後者另有 `"shared_with_development": true`，Production agent auth 只在這個聲明有效時接受它（[AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」）。所以這個資料庫的每一次寫入，都是正式資料庫的寫入。
+
+以下數字是**當時的快照**，不是即時查詢結果：
+
+- **Migration（2026-10-06 快照，#49 套用後）**：10 個（`20261002120000` 至 `20261011120000`），逐個以 `supabase db push` 套用，本機與遠端清單一致（10／10）。最新一個是 `20261011120000_agent_profiles.sql`（#49），詳見下文「Agent 帳戶資料庫基礎（#49）」。沒有執行 `seed.sql`。
+- **Agent 帳戶（2026-10-07 快照）**：#49 套用時 `agent_profiles`、`agent_profile_events` 都是空的；其後 Preview 端到端驗證使用了一次性 bootstrap，建立兩個合成測試帳戶及 3 筆稽核事件（[AGENT_AUTH.md](AGENT_AUTH.md)）。之後的帳戶及事件數目不在 repo 記錄；這個快照不代表目前的數目。
+- repo 不含任何 key 或資料庫密碼。寫入工具、本機覆核 API 及 Vercel Functions 只從伺服器端的環境變數讀取 `SUPABASE_SECRET_KEY`。
+- Product Catalog 及 Product Facts 資料：事實全部經寫入工具建立，除了 Phase 33 的 3 項覆核決定外，全部仍是 needs_review。Phase 34 結束時的基準如下（2026-10-06 快照；重算方法見 `supabase/checks/phase34_baseline.sql` 及 `docs/PHASE_34_REPORT.md`）：
 
 | 項目 | 數目 |
 | --- | --- |
@@ -36,25 +36,24 @@
 | 環境 | 用途 | 資料 | 誰可以改 |
 | --- | --- | --- | --- |
 | **Local** | 日常開發及 CI：`web/db/catalogSchema.test.ts` 在 PGlite 執行全部 migration 及 seed；有 Docker 時可另跑完整的本地 Supabase | 只有 seed 及合成測試資料 | 任何開發者 |
-| **Development**（Supabase project `insurance-ai-dev`；#60 起同時是正式環境，見上文「共用專案」） | 在真正的 Supabase 上測試 migration、RLS 及日後的 draft writer | seed 及測試產品資料（可以是公開官方資料，但不是正式發佈資料） | 開發者，經 `supabase db push` |
-| **Production**（另一個 Supabase project） | 日後正式使用 | 正式資料 | 只在用戶明確授權後；不作任何 migration 實驗 |
+| **`insurance-ai-dev`**（唯一的遠端 project；Development、Preview 及 Production 共用，見上文「共用專案」） | Vercel Preview 及 Production 的 agent auth、產品資料 writers；按正式環境管理 | 公開官方產品資料、合成測試帳戶、正式 agent 帳戶（如已建立）；沒有客戶資料 | 經 `supabase db push --linked` 或寫入工具；每次都是正式資料庫的改動 |
 
 原則：
 
-- Development 與 Production 是**兩個不同的 Supabase project**，不共用資料庫，不共用 key。
-- 每個 migration 先在 Local（PGlite 測試）通過，再推到 Development，人手檢查後才可考慮 Production。
-- Production 不執行 `seed.sql`，不用來測試 migration。
+- 遠端只有一個 project，**沒有**資料庫層面的 Development／Production 隔離。部署環境的檢查（committed ref、`VERCEL_ENV`、preflight）只防止部署指向錯誤的 project，不分開資料。
+- 每個 migration 先在 Local（PGlite 測試）通過，再以 `db push --dry-run` 確認只有預期的檔案，才套用到遠端。
+- 遠端不執行 `seed.sql`，不作 migration 實驗。
 
 ## 需要用戶人手完成的步驟（Development 已完成）
 
-`insurance-ai-dev` 已按以下步驟建立及連結；Production 仍未進行任何步驟。本 repo 的自動化工具不會建立或修改任何遠端資源。日後如要另建 Development project：
+`insurance-ai-dev` 已按以下步驟建立及連結；#60 決定不另建 Production project。本 repo 的自動化工具不會建立或修改任何遠端資源。日後如要另建 project（例如把 Development 與 Production 分開）：
 
 1. 在 Supabase Dashboard 建立**新的** project，名稱清楚標示，例如 `insurance-ai-dev`；region 按團隊資料政策選擇（香港用戶可考慮 Singapore／Tokyo，須團隊確認）。
 2. 建立時保留預設的 Data API 設定即可。migration 已明確設定權限，所以無論「automatically expose new tables」是否開啟，結果都相同。
 3. 不要在 Development project 加入真實客戶資料。
 4. 把 project ref 告訴開發者（project ref 不是 secret）。資料庫密碼及 secret key 不要貼在 issue、PR 或聊天記錄。
 5. 授權開發者對**該 Development project** 執行 `supabase link` 及 `supabase db push`。
-6. Production project 如已存在，保持不變；日後套用 migration 需另一次授權。
+6. 分開之後須更新 `supabase/development-project.json` 及 `supabase/production-project.json`（移除 `shared_with_development`），並重新檢查 Preview 及 Production 的變數。
 
 ## Supabase CLI
 
@@ -74,7 +73,7 @@ npx supabase@2.117.0 db push                                 # 不會執行 seed
 npx supabase@2.117.0 migration list                          # 對照 local／remote migration
 ```
 
-`link` 的對象記錄在 `supabase/.temp/`（已被 `.gitignore`）。每次 `db push` 前先用 `migration list` 或 Dashboard 確認連結的是 Development project。這個 repo 不應 link 到 Production。
+`link` 的對象記錄在 `supabase/.temp/`（已被 `.gitignore`）。每次 `db push` 前先用 `migration list` 或 Dashboard 確認連結的是 `insurance-ai-dev`。這個 project 同時是正式資料庫，所以 `db push` 會直接改動正式環境。
 
 ### 有 Docker（可選）：完整本地 Supabase
 
@@ -131,10 +130,10 @@ PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的
 
 - **FK 錯誤碼**：真實 PostgreSQL 17.11 刪除被引用的 `auth.users` 行時回應 **23503**（`foreign_key_violation`，constraint `agent_profiles_user_id_fkey`）；PGlite 曾回應 23001（`restrict_violation`）。日後伺服器層應把兩者視為同一個「被引用的用戶不能刪除」情況。
 - **Auth Admin API／Dashboard 刪除路徑：尚未驗證。** 資料庫層直接 DELETE 被引用的 `auth.users` 行已實測被拒絕；但經 Admin API 或 Dashboard 刪除需要一個已 commit 的 profile，在 `agent_profiles` 為空時會消耗 Development 的一次性 bootstrap，所以未測試。
-- **MAINTAIN 權限**：service_role 對兩個新 table 另有 PostgreSQL 17 的 MAINTAIN 權限，來自這個 project 為 `postgres` 擁有的 table 設定的預設 ACL（migration 的 revoke 清單沒有列出 MAINTAIN）。MAINTAIN 容許 VACUUM、ANALYZE、REINDEX、LOCK TABLE 等維護操作；service_role 仍然不能 DELETE／TRUNCATE profile，亦不能 UPDATE／DELETE／TRUNCATE events。這不是現時的資料完整性問題，但應以**另一個 follow-up migration** 撤銷（不修改已套用的 migration）。建議的 follow-up issue：「harden: revoke MAINTAIN from service_role on agent profile tables」，未建立，需另行授權。
+- **MAINTAIN 權限**：service_role 對兩個新 table 另有 PostgreSQL 17 的 MAINTAIN 權限，來自這個 project 為 `postgres` 擁有的 table 設定的預設 ACL（migration 的 revoke 清單沒有列出 MAINTAIN）。MAINTAIN 容許 VACUUM、ANALYZE、REINDEX、LOCK TABLE 等維護操作；service_role 仍然不能 DELETE／TRUNCATE profile，亦不能 UPDATE／DELETE／TRUNCATE events。這不是現時的資料完整性問題，但應以**另一個 follow-up migration** 撤銷（不修改已套用的 migration），由 #51 追蹤，尚未實作。
 - 不要執行 `supabase config push`，除非另行審核及授權。
 
-## 環境變數命名（日後使用，目前未設定）
+## 環境變數命名
 
 | 變數 | 用途 | 可以進瀏覽器？ |
 | --- | --- | --- |
@@ -142,19 +141,19 @@ PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的
 | `SUPABASE_PUBLISHABLE_KEY` | publishable key（舊稱 anon key）；受 RLS 限制 | 可以，但目前產品目錄對瀏覽器角色全部拒絕 |
 | `SUPABASE_SECRET_KEY` | secret key（舊稱 service_role key）；**略過 RLS** | **絕不可以**：只放伺服器端，不可加 `VITE_` 前綴，不可放進 repo |
 
-Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。**目前沒有在 Vercel 設定任何這些變數。**
+Vercel：Preview 及 Production 都指向共用的 `insurance-ai-dev`；secret key 設為 Sensitive／Secret。2026-10-08 只核對名稱：Production 已設定 agent 登入的六個變數，Preview 只為兩個分支設定（[DEPLOYMENT.md](DEPLOYMENT.md)「Agent 登入變數」）。
 
 讀取這些變數的程式：
 
 - 寫入工具及本機覆核 API（`web/server/productFactReview.ts`）：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`、`SUPABASE_SECRET_KEY`，只接受 Development 的 ref。
-- Agent 伺服器端驗證（#52，`web/server/auth.ts`；Vercel 的 `/api/me` 及 `/api/needs-analysis`）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`、`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`。ref 依部署環境而定（#56）：Production 只接受 `supabase/production-project.json`（目前為 `null`，即一律拒絕），Preview 及本機只接受 Development，見 [AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」。全部只在伺服器讀取；未設定時受保護的路由回應 503 `auth_not_configured`。access token 以 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證，不使用任何 JWT secret。
+- Agent 伺服器端驗證（#52，`web/server/auth.ts`；Vercel 的 `/api/me` 及 `/api/needs-analysis`）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`、`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`。ref 依部署環境而定（#56）：Production 只接受 `supabase/production-project.json`（共用的 `insurance-ai-dev`，並須有效聲明 `shared_with_development`），Preview 及本機只接受 `supabase/development-project.json`（同一個 ref），見 [AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」。全部只在伺服器讀取；未設定時受保護的路由回應 503 `auth_not_configured`。access token 以 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證，不使用任何 JWT secret。
 - 瀏覽器登入（#54，`web/src/auth/`）：`VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（即上表的 URL 及 publishable key，以 `VITE_` 前綴在 build 時放入瀏覽器 bundle）。只可以是 publishable key（或 legacy anon key）；secret／service-role key 會被 app 拒絕，`npm run build` 的 bundle check 亦會失敗。
 
 ## 寫入資料庫前的規則
 
 - `product_documents.source_url` 必須是官方 https 網址（資料庫 `NOT NULL` 及 check constraint）。Importer 可以產生缺少 `source_url` 的 `needs_review` 記錄，但日後的 DB writer **不得**寫入缺少 `source_url` 的文件；應先在 `data/import/manulife/manifest.json` 補上。不會為了缺資料而把欄位改為 nullable。
 - 每項記錄須經人工覆核；`identity_check` 為 `mismatch`／`unverified` 或有 `document_type_conflict` 的記錄不可寫入，直至覆核解決。
-- 寫入只在伺服器端以 secret key 進行，目標是 Development project。
+- 寫入只在伺服器端以 secret key 進行，目標是 committed Development ref，即共用的 `insurance-ai-dev`（正式資料庫）。
 
 ## Product Catalog draft writer
 
@@ -169,6 +168,6 @@ python -m scripts.product_ingestion.manulife.write_catalog --apply              
 
 - **必須指定模式**；沒有 `--apply` 不會寫入。
 - **全有或全無 preflight**：任何一筆記錄有問題（缺 `source_url`、identity mismatch／unverified、文件類型衝突、importer 錯誤、manifest 在 import 後改過等），整批不會送出。
-- **Development 關卡**：`SUPABASE_PROJECT_REF` 及 `EXPECTED_SUPABASE_PROJECT_REF` 必須等於 `supabase/development-project.json` 的 ref（亦須與 CLI linked ref 一致）。網址只由該 ref 組成，不接受自訂 URL。repo 不含任何 Production 設定。
+- **Development 關卡**：`SUPABASE_PROJECT_REF` 及 `EXPECTED_SUPABASE_PROJECT_REF` 必須等於 `supabase/development-project.json` 的 ref（亦須與 CLI linked ref 一致）。網址只由該 ref 組成，不接受自訂 URL。這個 ref 也是 Production 使用的共用 project，所以 `--apply` 寫入的是正式資料庫。
 - **`SUPABASE_SECRET_KEY`**：只在本機 shell 環境設定（不要寫入檔案、不要加 `VITE_`、不要 commit）；程式不會輸出它。
 - **資料庫端**：`product_catalog_plan_import` 宣告為 STABLE，PostgreSQL 會拒絕其中任何寫入，所以 dry-run 不會改動資料；`product_catalog_apply_import` 在同一交易內重新計劃，有 blocker 即拒絕，任何錯誤都會整批 rollback。同一 `source_url` 出現不同 SHA-256 時停止並交人工覆核，不會覆蓋或停用舊文件。

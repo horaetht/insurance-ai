@@ -111,7 +111,7 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 ## 已作出、留待之後 issue 實作的決定
 
 1. **Review role gate**：queue／detail 給 manager 及 admin 讀取；approve／reject／correct 需要 manager 或 admin，**並且**已驗證的 session `user_id` 等於 `PRODUCT_FACT_REVIEWER_ID`，否則回應 `reviewer_mismatch`。`PRODUCT_FACT_REVIEWER_ID` 本身在這個 phase 不變，亦不為 `reviewer_id` 加 FK；reviewer 身份遷移不屬 #49。
-2. **共用 iPad**：Phase 1 瀏覽器 Auth session 使用 `sessionStorage`，不是 `localStorage`（關閉分頁即需重新登入）。屬之後的前端 issue。
+2. **共用 iPad**：Phase 1 瀏覽器 Auth session 使用 `sessionStorage`，不是 `localStorage`（一般情況下 session 不會跨分頁保留，生命週期見下文「前端登入」）。已由 #54 實作。
 
 ## 伺服器端驗證（#52）
 
@@ -184,8 +184,8 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 `web/src/auth/`。已在本機測試，並於 2026-10-07 在 Preview 以合成帳戶端到端驗證（見「現況」）。
 
 - **Client**：`@supabase/supabase-js`，只用 `VITE_SUPABASE_URL`（必須是 `https://<20 字元 ref>.supabase.co`）及 `VITE_SUPABASE_PUBLISHABLE_KEY`（`sb_publishable_…` 或 legacy anon JWT）。`sb_secret_…`、service-role JWT 或無法辨認的 key 一律拒絕，app 停在「此環境未設定登入」。沒有設定時同樣如此，不會發出任何 request。
-- **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留，關閉分頁或瀏覽器 session 即消失）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 是 `insurance-ai-agent-auth`，加上 supabase-js 由它衍生的 `insurance-ai-agent-auth-…` key。Token 自動 refresh。
-- **sessionStorage 不是 XSS 防護**：它的目的只是避免關閉分頁後仍保持登入（共用 iPad）。如果 app 發生 XSS，同源的 JavaScript 仍然可以讀取 sessionStorage 內的 session 及 token；防止 XSS 靠的是 React 的轉義（app 沒有使用 `dangerouslySetInnerHTML` 或動態 script）及不把不受信任的內容當 HTML。
+- **Session 儲存**：一律傳入自訂 storage（不傳的話 supabase-js 會改用 localStorage）。可用時是 **sessionStorage**（同一分頁重新整理會保留；一般情況下新開的分頁沒有 session，分頁關閉後 session 隨之清除，但恢復已關閉的分頁、複製分頁或恢復上次的瀏覽時，瀏覽器可能連同 sessionStorage 一併恢復）；sessionStorage 不能用時只存於記憶體（重新整理需再登入），**不會改用 localStorage**。Storage key 是 `insurance-ai-agent-auth`，加上 supabase-js 由它衍生的 `insurance-ai-agent-auth-…` key。Token 自動 refresh。
+- **sessionStorage 不是 XSS 防護**：它的目的只是縮短 session 在瀏覽器保留的時間（共用 iPad），**不能代替登出**。如果 app 發生 XSS，同源的 JavaScript 仍然可以讀取 sessionStorage 內的 session 及 token；防止 XSS 靠的是 React 的轉義（app 沒有使用 `dangerouslySetInnerHTML` 或動態 script）及不把不受信任的內容當 HTML。
 - **登入**：email + password（`signInWithPassword`），沒有 sign-up、重設密碼、magic link、OAuth。錯誤只分兩種通用訊息：「登入失敗，請檢查電郵地址及密碼。」或「服務暫時無法使用，請稍後再試。」，不透露 email 是否存在，不顯示 Supabase 的錯誤；失敗後清空密碼欄。
 - **身份**：登入成功後以 `Authorization: Bearer <access token>` 呼叫 `GET /api/me`，UI 的 `user_id`、`display_name`、`role`、`status` 只來自它的回應（並檢查格式）。`user_metadata`、`app_metadata`、JWT role claim 及 email 都不用作授權。Token refresh 後不另外呼叫 `/api/me`（伺服器每個 request 都查 `agent_profiles`）；只在載入、登入及重試時呼叫。
 - **AuthGate**：四種狀態。loading 只顯示「正在確認登入狀態…」；anonymous 只顯示登入頁；blocked 顯示原因；authenticated 才 render app。`/api/me` 確認之前，app 的任何部分都不在 DOM 內。
@@ -240,7 +240,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 - 停用只改資料庫的 status。受保護的 API 每個 request 都查 status（#52），所以停用即時生效；但已發出的 JWT 本身在到期前仍然有效（可用於直接呼叫 Supabase Auth），同步 Auth ban 屬 admin CLI issue。
 - 部署時必須同時有瀏覽器變數（`VITE_SUPABASE_*`，build 時）及伺服器變數（#52）。沒有瀏覽器變數時 app 只顯示「此環境未設定登入」；只有瀏覽器變數而沒有伺服器變數時，登入後 `/api/me` 回應 503，顯示「服務暫時無法使用」。
 - 每次載入都會呼叫一次 `/api/me`；登入狀態在前端的副本可能落後，但伺服器每個受保護的 request 都重新檢查，所以停用仍即時生效（下一個 API 呼叫即會被拒絕並回到封鎖畫面）。
-- sessionStorage 在同一分頁內有效：在共用 iPad 上離開前仍應按「登出」；關閉分頁亦會清除。
+- sessionStorage 以分頁為單位：關閉分頁**不等於**登出，分頁恢復或複製時 session 可能仍在。在共用 iPad 上離開前**必須**按「登出」。Safari（iPad）關閉、恢復、複製分頁及從主畫面重開的實際行為由 #10 實機記錄，目前未驗證。
 - Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取；讀取失敗時是 503 `auth_not_configured`（fail closed）。2026-10-08 Production 未登入的 `/api/me` 回應 401 而不是 503，即 Production Function 已讀到有效設定；有效 token 的路徑由 #11 驗證。共用專案使用同一個 ES256 key，Production 與 Preview 的 token 互通（同一個 Auth）。
 - 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。

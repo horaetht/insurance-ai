@@ -137,7 +137,7 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 | 改動 Production 環境變數 | `VITE_*` 只在下次 build 生效；伺服器變數在下次部署生效 | 不在 `VITE_*` 放 secret；改動後重新部署並驗證 |
 | 改動 Deployment Protection | 改變誰可以開啟 Production、deployment 及 Preview 網址 | 見上文「發布與存取」第 5 點 |
 | 建立或停用帳戶、Supabase migration、writers `--apply` | 寫入正式資料庫（共用專案，見 [SUPABASE.md](SUPABASE.md)） | 見 [AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」及 SUPABASE.md |
-| Rollback | 見下文「回退」 | 目標 deployment 必須已有 agent 登入 |
+| Rollback | 改變兩個 Production 網址的版本，見下文「回退」 | 目標版本同時有 app 登入及受保護 API 的伺服器身份驗證，而且有該版本的驗證紀錄；回退後在兩個 Production 網址重做未登入／偽造 token 檢查 |
 
 ### 上線驗證項目（結果記錄在 #11）
 
@@ -151,8 +151,9 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 ### 在 iPad 使用
 
 1. 開啟 Production 網址 → 直接看到 **app 登入頁**（Production 網址不經 Vercel 登入）：輸入 email 及密碼（Safari／iCloud 鑰匙圈可自動填入）。
-2. 使用期間重新整理會保持登入；session 只存在 sessionStorage，所以**關閉分頁、另開新分頁或從主畫面圖示重新開啟**都需要再次登入（[AGENT_AUTH.md](AGENT_AUTH.md)「前端登入」）。
-3. 離開前按「登出」。
+2. 使用期間重新整理會保持登入。Session 存在 sessionStorage（[AGENT_AUTH.md](AGENT_AUTH.md)「前端登入」）：一般情況下，新開的分頁沒有 session，分頁關閉後 session 隨之清除；但瀏覽器恢復已關閉的分頁、複製分頁或恢復上次的瀏覽時，可能連同 sessionStorage 一併恢復，session 仍然有效。**關閉分頁不等於登出。**
+3. **共用 iPad 離開前必須按「登出」**：登出會先移除儲存的 session，再通知伺服器撤銷它。
+4. Safari 在 iPad 上關閉、恢復、複製分頁及從主畫面圖示重新開啟時的實際行為，由 #10 實機記錄；沒有實機結果前視為未驗證。
 
 ## 本地與 CI 驗證
 
@@ -180,7 +181,25 @@ npm --prefix web run build
 
 若上線失敗或保護未驗證，停止分享；保持保護開啟。使用 Vercel 的 deployment history 選回已驗證版本，或經 review 後回退程式並重新部署。沒有先前版本時，將試用保持不可供外部使用，先修正再驗證。
 
-**不要直接回退到登入之前的 deployment**（例如 `5799bf5`）：那些版本沒有 app 登入，`/api/needs-analysis` 也不驗證身份；Production 網址現在不經 Vercel Authentication，所以回退會令 app 及 AI 端點對任何人開放（Instant Rollback 保留該版本原本的環境變數，當時已有 AI 變數）。如必須回退到這類版本，先恢復 Production 網址的 Vercel Authentication，再以未登入的瀏覽器確認。Instant Rollback 後 Vercel 會關閉 auto-assign，以 Undo Rollback／`vercel promote` 恢復。
+**回退目標的條件**：目標版本必須同時具備：
+
+- app 登入（AuthGate）；
+- 受保護 API（`/api/me`、`POST /api/needs-analysis`）的伺服器端身份驗證（#52）；
+- 該版本的驗證紀錄（例如 #11 的檢查結果）。
+
+**回退後**，在兩個 Production 網址（`insurance-ai-web-alpha.vercel.app`、`insurance-ai-web-online-garage.vercel.app`）重新確認：
+
+- 沒有 token 及偽造 token 呼叫 `/api/me` → 401；
+- 沒有 token 及偽造 token 的 `POST /api/needs-analysis` → 401，而且沒有呼叫 AI。
+
+**不要直接回退到登入之前的 deployment**（例如 `5799bf5`）：那些版本沒有 app 登入，`/api/needs-analysis` 也不驗證身份；Production 網址現在不經 Vercel Authentication，所以回退會令 app 及 AI 端點對任何人開放（Instant Rollback 保留該版本原本的環境變數，當時已有 AI 變數）。如必須使用這類版本：
+
+1. 先恢復涵蓋**兩個** Production 網址的 Vercel Authentication。
+2. 以未登入的瀏覽器及 HTTP 請求確認兩個網址的頁面及 API（`/api/me`、`/api/needs-analysis`）都被阻擋。
+3. 才回退。
+4. 回退後再在兩個網址重做第 2 步。
+
+Instant Rollback 後 Vercel 會關閉 auto-assign，以 Undo Rollback／`vercel promote` 恢復。本節只是程序說明；文件更新時沒有進行任何 rollback 或保護設定改動。
 
 ## 官方參考
 

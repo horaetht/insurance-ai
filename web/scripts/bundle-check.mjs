@@ -57,6 +57,11 @@ for (const file of files(dist)) {
     const value = process.env[variable];
     if (value && value.length >= 8 && text.includes(value)) problems.push(`${name}: the value of ${variable}`);
   }
+  // #68: build metadata must not ride along either (Vercel adds VITE_VERCEL_* copies of its git variables).
+  for (const [variable, value] of Object.entries(process.env)) {
+    if (!/^(VITE_)?VERCEL_GIT_/.test(variable) || !value || value.length < 8) continue;
+    if (text.includes(value)) problems.push(`${name}: the value of ${variable}`);
+  }
 }
 
 if (problems.length) {

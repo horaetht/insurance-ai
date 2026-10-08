@@ -12,7 +12,10 @@
 // The log line carries the code and, once the token is verified, the user id. Never the token, the Authorization
 // header, an email, the secret key or a Supabase / JOSE error message.
 import { createRemoteJWKSet, customFetch, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
-import { developmentProjectRef, isDevelopmentRef, secretKeyHeaders } from "./supabaseEnv.ts";
+import {
+  deploymentTarget, developmentProjectRef, expectedRef, productionProjectRef, projectRefOfUrl, secretKeyHeaders,
+  type CommittedRefs, type Platform,
+} from "./supabaseEnv.ts";
 
 export const AGENT_ROLES = ["agent", "manager", "admin"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
@@ -137,7 +140,7 @@ export function createAgentAuth({ keys, issuer, lookupProfile }: { keys: JWTVeri
   };
 }
 
-/** Auth that refuses everything with auth_not_configured (no Development Supabase configuration). */
+/** Auth that refuses everything with auth_not_configured (no valid Supabase configuration for this deployment). */
 export const notConfiguredAuth: AgentAuth = {
   async requireAgent() {
     return fail("auth_not_configured");
@@ -169,33 +172,41 @@ export function supabaseProfileLookup(baseUrl: string, secret: string, fetchImpl
   };
 }
 
-export type AuthConfigProblem = "not_development" | "missing_url" | "invalid_url" | "missing_secret";
+export type AuthConfigProblem =
+  | "unknown_environment" | "project_not_set" | "wrong_project" | "missing_url" | "invalid_url" | "missing_secret";
+
+export interface AgentAuthEnvOptions extends Partial<CommittedRefs> {
+  /** "vercel" for the Vercel Functions (api/), "local" for the Vite dev and preview servers. Required: no default. */
+  platform: Platform;
+  fetchImpl?: typeof fetch;
+}
 
 /**
- * Agent auth from the server environment: SUPABASE_URL (https://<ref>.supabase.co), SUPABASE_SECRET_KEY, and the
- * Development guard (SUPABASE_PROJECT_REF = EXPECTED_SUPABASE_PROJECT_REF = supabase/development-project.json; the URL
- * must name that project). Any problem leaves every protected route answering 503 auth_not_configured.
+ * Agent auth from the server environment (#52, #56). The deployment picks the one project it may use
+ * (supabaseEnv.ts deploymentTarget): Production → supabase/production-project.json, everything else →
+ * supabase/development-project.json. SUPABASE_PROJECT_REF, EXPECTED_SUPABASE_PROJECT_REF and the SUPABASE_URL host
+ * (exactly https://<ref>.supabase.co) must all name that committed ref, and SUPABASE_SECRET_KEY must be set. An
+ * unknown environment, an unset committed ref or any mismatch leaves every protected route answering 503
+ * auth_not_configured.
  */
 export function createAgentAuthFromEnv(
   env: Record<string, string | undefined>,
-  { fetchImpl = fetch, developmentRef = developmentProjectRef() }: { fetchImpl?: typeof fetch; developmentRef?: string | null } = {},
+  { platform, fetchImpl = fetch, developmentRef = developmentProjectRef(), productionRef = productionProjectRef() }: AgentAuthEnvOptions,
 ): { auth: AgentAuth; problems: AuthConfigProblem[] } {
   const problems: AuthConfigProblem[] = [];
-  if (!isDevelopmentRef(env, developmentRef)) problems.push("not_development");
-  const rawUrl = env.SUPABASE_URL ?? "";
+  const target = deploymentTarget(env, platform);
+  const ref = target ? expectedRef(target, { developmentRef, productionRef }) : null;
+  if (!target) problems.push("unknown_environment");
+  else if (!ref) problems.push("project_not_set");
+  else if (env.SUPABASE_PROJECT_REF !== ref || env.EXPECTED_SUPABASE_PROJECT_REF !== ref) problems.push("wrong_project");
   let baseUrl: string | null = null;
-  if (!rawUrl) {
+  if (!env.SUPABASE_URL) {
     problems.push("missing_url");
   } else {
-    try {
-      const url = new URL(rawUrl);
-      const exact = url.protocol === "https:" && (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash
-        && !url.username && !url.password && !url.port;
-      if (exact && developmentRef && url.hostname === `${developmentRef}.supabase.co`) baseUrl = url.origin;
-      else problems.push("invalid_url");
-    } catch {
-      problems.push("invalid_url");
-    }
+    const urlRef = projectRefOfUrl(env.SUPABASE_URL);
+    if (!urlRef) problems.push("invalid_url");
+    else if (ref && urlRef === ref) baseUrl = `https://${ref}.supabase.co`;
+    else if (ref && !problems.includes("wrong_project")) problems.push("wrong_project");
   }
   const secret = env.SUPABASE_SECRET_KEY ?? "";
   if (!secret) problems.push("missing_secret");

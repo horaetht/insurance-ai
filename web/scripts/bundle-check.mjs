@@ -1,0 +1,53 @@
+// Runs after `vite build` (#54): the browser bundle in dist/ must contain no server secret, no server-only module and
+// no secret key value. Fails the build otherwise. Prints only file names and rule names, never a matched value.
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+const files = (dir) => readdirSync(dir).flatMap((name) => {
+  const path = join(dir, name);
+  return statSync(path).isDirectory() ? files(path) : [path];
+});
+
+// Names that only server code reads, and markers of server-only modules (auth.ts, the review API, providers).
+const FORBIDDEN = [
+  "SUPABASE_SECRET_KEY", "SUPABASE_JWT_SECRET", "SUPABASE_PROJECT_REF", "EXPECTED_SUPABASE_PROJECT_REF",
+  "PRODUCT_FACT_REVIEWER_ID", "AZURE_OPENAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+  "createRemoteJWKSet", "/rest/v1/agent_profiles", "auth error=", "needs-analysis error=", "product-fact-review error=",
+  "/rest/v1/rpc/",
+];
+// Values of secrets present in this build's environment (e.g. on Vercel) must not appear either.
+const SECRET_ENV = ["SUPABASE_SECRET_KEY", "SUPABASE_JWT_SECRET", "AZURE_OPENAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+const SECRET_KEY_VALUE = /sb_secret_[A-Za-z0-9_-]{6,}/; // a key, not supabase-js's own "sb_secret_" prefix check
+const JWT = /eyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*/g;
+
+function jwtRole(payload) {
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")).role;
+  } catch {
+    return undefined;
+  }
+}
+
+const problems = [];
+for (const file of files(dist)) {
+  const name = file.slice(dist.length);
+  const text = readFileSync(file, "utf8");
+  for (const marker of FORBIDDEN) if (text.includes(marker)) problems.push(`${name}: server-only name "${marker}"`);
+  if (SECRET_KEY_VALUE.test(text)) problems.push(`${name}: an sb_secret_ key value`);
+  for (const [, payload] of text.matchAll(JWT)) {
+    const role = jwtRole(payload);
+    if (role !== "anon") problems.push(`${name}: a JWT with role ${JSON.stringify(role)} (only a legacy anon key may be public)`);
+  }
+  for (const variable of SECRET_ENV) {
+    const value = process.env[variable];
+    if (value && value.length >= 8 && text.includes(value)) problems.push(`${name}: the value of ${variable}`);
+  }
+}
+
+if (problems.length) {
+  console.error(`bundle check failed (${problems.length}):\n- ${problems.join("\n- ")}`);
+  process.exit(1);
+}
+console.log(`bundle check: ${files(dist).length} file(s), no server secrets or server-only modules.`);

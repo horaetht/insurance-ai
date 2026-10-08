@@ -11,7 +11,7 @@
 - **伺服器端驗證（#52，PR #53）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
 - **前端登入（#54，PR #55）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
 - **Preview 端到端已驗證（2026-10-07，共用 project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。PR #59 的立即清除 session（攔住登出請求、複製分頁、立即重新整理、refresh／逾時／重新登入 race）亦於同日在 Preview 驗證；iPad／Safari 未測。本機測試仍只用合成 session 及 stub。
-- **Production（2026-10-08 唯讀查核）**：六個 agent 登入變數已設定（只核對名稱）；目前的 Production deployment 由 `7cc0d54` 建置，preflight ok；未登入的 `/api/me` 及 `POST /api/needs-analysis` 回應 401。登入後的檢查（admin 登入、AI 200、登出、iPad）由 #11 追蹤，結果未記錄在這裏。
+- **Production（2026-10-08 唯讀查核）**：六個 agent 登入變數已設定（只核對名稱）；當時（PR #62 合併前）的 Production deployment 由 `7cc0d54` 建置，preflight ok；未登入的 `/api/me` 及 `POST /api/needs-analysis` 回應 401。登入後的檢查（admin 登入、AI 200、登出、iPad）由 #11 追蹤，結果未記錄在這裏。
 - **未實作**：admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移、重設密碼、MFA。
 - 遠端 Auth 設定（包括 sign-up）沒有經 repo 工具改動。Vercel 環境變數見 [DEPLOYMENT.md](DEPLOYMENT.md)「Agent 登入變數」。
 

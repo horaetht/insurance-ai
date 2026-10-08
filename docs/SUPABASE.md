@@ -21,12 +21,22 @@
 | product_fact_authority_events | 81 |
 | product_fact_relations | 20 |
 
+## 共用專案：`insurance-ai-dev` 同時是正式環境（#60）
+
+決定：正式上線沿用 `insurance-ai-dev`（`pnpqygovifkiblnlxcnd`），與 Development／Preview **共用**；沒有獨立的 Production project，也不升級付費方案。所以這個資料庫**今後按正式環境管理**：
+
+- **不自動** seed、reset、清空或搬移資料。不對遠端執行 `supabase db reset --linked`、`seed.sql` 或 `--include-seed`；新 migration 先在 PGlite／本地驗證，再經授權以 `supabase db push --linked` 套用。
+- 現有的合成測試帳戶（`agent-dev-bootstrap-admin@example.com`、`agent-dev-e2e-agent@example.com`）及其稽核紀錄（3 筆事件）**保留**；一次性 bootstrap 已經使用，不重跑。正式帳戶的建立方式見 [AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」。
+- Python writers（`write_catalog`、`write_facts`、`load_vocabulary`）及本機覆核 API 的限制不變（只接受 committed Development ref），但這個 ref 現在就是正式資料庫：`--apply` 及覆核 API 的寫入都是**正式資料的寫入**，每次需要授權。覆核 API 另外在任何 Vercel 環境都拒絕執行（#60）。
+- Preview 與 Production 共用同一個 Auth：同一組帳戶可以登入兩者；Preview 只應分享給已獲授權的人。
+- Free plan 的專案若長時間沒有活動可能被暫停（以 Supabase 現行條款為準）；暫停期間登入及 `/api/me` 會失敗（503）。
+
 ## 環境分工
 
 | 環境 | 用途 | 資料 | 誰可以改 |
 | --- | --- | --- | --- |
 | **Local** | 日常開發及 CI：`web/db/catalogSchema.test.ts` 在 PGlite 執行全部 migration 及 seed；有 Docker 時可另跑完整的本地 Supabase | 只有 seed 及合成測試資料 | 任何開發者 |
-| **Development**（獨立的 Supabase project） | 在真正的 Supabase 上測試 migration、RLS 及日後的 draft writer | seed 及測試產品資料（可以是公開官方資料，但不是正式發佈資料） | 開發者，經 `supabase db push` |
+| **Development**（Supabase project `insurance-ai-dev`；#60 起同時是正式環境，見上文「共用專案」） | 在真正的 Supabase 上測試 migration、RLS 及日後的 draft writer | seed 及測試產品資料（可以是公開官方資料，但不是正式發佈資料） | 開發者，經 `supabase db push` |
 | **Production**（另一個 Supabase project） | 日後正式使用 | 正式資料 | 只在用戶明確授權後；不作任何 migration 實驗 |
 
 原則：
@@ -132,7 +142,13 @@ PGlite 沒有 Supabase Auth，所以 `web/db/testDatabase.ts` 只建立最少的
 | `SUPABASE_PUBLISHABLE_KEY` | publishable key（舊稱 anon key）；受 RLS 限制 | 可以，但目前產品目錄對瀏覽器角色全部拒絕 |
 | `SUPABASE_SECRET_KEY` | secret key（舊稱 service_role key）；**略過 RLS** | **絕不可以**：只放伺服器端，不可加 `VITE_` 前綴，不可放進 repo |
 
-Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。目前 Vercel 部署出去的程式都沒有讀取這些變數。只有本機執行的工具會讀取：寫入工具及本機覆核 API（`web/server/productFactReview.ts`）讀取 `SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF` 及 `SUPABASE_SECRET_KEY`，而且只接受 Development 的 ref。
+Vercel：Preview 環境指向 Development project，Production 環境指向 Production project；key 設為 Sensitive。**目前沒有在 Vercel 設定任何這些變數。**
+
+讀取這些變數的程式：
+
+- 寫入工具及本機覆核 API（`web/server/productFactReview.ts`）：`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`、`SUPABASE_SECRET_KEY`，只接受 Development 的 ref。
+- Agent 伺服器端驗證（#52，`web/server/auth.ts`；Vercel 的 `/api/me` 及 `/api/needs-analysis`）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`、`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`。ref 依部署環境而定（#56）：Production 只接受 `supabase/production-project.json`（目前為 `null`，即一律拒絕），Preview 及本機只接受 Development，見 [AGENT_AUTH.md](AGENT_AUTH.md)「環境隔離」。全部只在伺服器讀取；未設定時受保護的路由回應 503 `auth_not_configured`。access token 以 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 驗證，不使用任何 JWT secret。
+- 瀏覽器登入（#54，`web/src/auth/`）：`VITE_SUPABASE_URL` 及 `VITE_SUPABASE_PUBLISHABLE_KEY`（即上表的 URL 及 publishable key，以 `VITE_` 前綴在 build 時放入瀏覽器 bundle）。只可以是 publishable key（或 legacy anon key）；secret／service-role key 會被 app 拒絕，`npm run build` 的 bundle check 亦會失敗。
 
 ## 寫入資料庫前的規則
 

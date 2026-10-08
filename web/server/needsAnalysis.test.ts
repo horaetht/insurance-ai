@@ -4,6 +4,8 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AUTH_WORST_CASE_MS, AuthError, createAgentAuthFromEnv, type AgentAuth } from "./auth.ts";
+import { IDS, accessToken, fakeSupabase, signingKey, type SigningKey } from "./testAuth.ts";
 import { MAX_BODY_BYTES, analyzeInsuranceNeeds, handleNeedsAnalysisRequest, type NeedsAnalysisProvider } from "./needsAnalysis.ts";
 import { buildUserMessage, NEEDS_ANALYSIS_JSON_SCHEMA, SYSTEM_PROMPT } from "./prompt.ts";
 import {
@@ -71,10 +73,21 @@ const validOutput = {
 
 const fixed = (output: unknown): NeedsAnalysisProvider => ({ name: "fixed", analyze: vi.fn(async () => output) });
 
+// These tests cover the analysis itself; auth.test.ts covers token and profile checks. This stand-in accepts any
+// request that carries a Bearer header, as an active agent.
+const agent: AgentAuth = {
+  requireAgent: async (request) => {
+    if (!request.headers.get("authorization")?.startsWith("Bearer ")) throw new AuthError("unauthenticated");
+    return { user_id: "00000000-0000-4000-8000-0000000000c1", display_name: "Synthetic Agent", role: "agent", status: "active" };
+  },
+};
+const BEARER = { authorization: "Bearer test" };
+const handle = (request: Request, provider: NeedsAnalysisProvider | null) => handleNeedsAnalysisRequest(request, provider, agent);
+
 const post = (body: unknown, headers: Record<string, string> = { "content-type": "application/json" }) =>
   new Request("http://localhost/api/needs-analysis", {
     method: "POST",
-    headers,
+    headers: { ...BEARER, ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 
@@ -128,7 +141,7 @@ describe("POST /api/needs-analysis", () => {
   };
 
   it("returns the result with no-store caching", async () => {
-    const response = await handleNeedsAnalysisRequest(post({ text: "我剛有小朋友" }), fixed(validOutput));
+    const response = await handle(post({ text: "我剛有小朋友" }), fixed(validOutput));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ status: "ok", result: { goals: [{ type: "家庭保障" }] } });
@@ -136,14 +149,14 @@ describe("POST /api/needs-analysis", () => {
 
   it("maps every failure to a stable error code", async () => {
     const ok = fixed(validOutput);
-    expect(await status(handleNeedsAnalysisRequest(new Request("http://localhost/api/needs-analysis"), ok))).toEqual([405, "method_not_allowed"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "x" }, { "content-type": "text/plain" }), ok))).toEqual([400, "bad_request"]);
-    expect(await status(handleNeedsAnalysisRequest(post("{"), ok))).toEqual([400, "bad_request"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: 1 }), ok))).toEqual([400, "bad_request"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "" }), ok))).toEqual([400, "empty_input"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "x".repeat(20000) }), ok))).toEqual([413, "payload_too_large"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "x" }), null))).toEqual([503, "not_configured"]);
-    expect(await status(handleNeedsAnalysisRequest(post({ text: "x" }), fixed({})))).toEqual([502, "malformed"]);
+    expect(await status(handle(new Request("http://localhost/api/needs-analysis"), ok))).toEqual([405, "method_not_allowed"]);
+    expect(await status(handle(post({ text: "x" }, { "content-type": "text/plain" }), ok))).toEqual([400, "bad_request"]);
+    expect(await status(handle(post("{"), ok))).toEqual([400, "bad_request"]);
+    expect(await status(handle(post({ text: 1 }), ok))).toEqual([400, "bad_request"]);
+    expect(await status(handle(post({ text: "" }), ok))).toEqual([400, "empty_input"]);
+    expect(await status(handle(post({ text: "x".repeat(20000) }), ok))).toEqual([413, "payload_too_large"]);
+    expect(await status(handle(post({ text: "x" }), null))).toEqual([503, "not_configured"]);
+    expect(await status(handle(post({ text: "x" }), fixed({})))).toEqual([502, "malformed"]);
   });
 });
 
@@ -151,21 +164,21 @@ describe("request body limit", () => {
   const streamed = (body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) =>
     new Request("http://localhost/api/needs-analysis", {
       method: "POST",
-      headers: { "content-type": "application/json", ...headers },
+      headers: { ...BEARER, "content-type": "application/json", ...headers },
       body,
       duplex: "half",
     } as RequestInit);
 
   it("refuses a declared oversized body without reading it", async () => {
     const { stream, counter } = endlessBody();
-    const response = await handleNeedsAnalysisRequest(streamed(stream, { "content-length": String(MAX_BODY_BYTES + 1) }), null);
+    const response = await handle(streamed(stream, { "content-length": String(MAX_BODY_BYTES + 1) }), null);
     expect(response.status).toBe(413);
     expect(counter.pulled).toBeLessThanOrEqual(CHUNK); // at most the stream's own first prefetch
   });
 
   it("stops reading an undeclared stream as soon as it passes the limit", async () => {
     const { stream, counter } = endlessBody();
-    const response = await handleNeedsAnalysisRequest(streamed(stream), fixed(validOutput));
+    const response = await handle(streamed(stream), fixed(validOutput));
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ status: "error", error: "payload_too_large" });
     expect(counter.pulled).toBeLessThanOrEqual(MAX_BODY_BYTES + 2 * CHUNK);
@@ -177,7 +190,7 @@ describe("request body limit", () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
     for (let i = 0; i < 20; i++) controller.enqueue(new TextEncoder().encode("x".repeat(CHUNK)));
-    const response = await handleNeedsAnalysisRequest(streamed(stream), fixed(validOutput));
+    const response = await handle(streamed(stream), fixed(validOutput));
     expect(response.status).toBe(413);
     expect(() => controller.close()).not.toThrow();
   });
@@ -186,7 +199,7 @@ describe("request body limit", () => {
     const base = JSON.stringify({ text: "想要醫療保障", pad: "" });
     const body = JSON.stringify({ text: "想要醫療保障", pad: "p".repeat(MAX_BODY_BYTES - new TextEncoder().encode(base).length) });
     expect(new TextEncoder().encode(body).length).toBe(MAX_BODY_BYTES);
-    expect((await handleNeedsAnalysisRequest(post(body), fixed(validOutput))).status).toBe(200);
+    expect((await handle(post(body), fixed(validOutput))).status).toBe(200);
   });
 
   it("stops the Node reader early for the Vite middleware", async () => {
@@ -212,7 +225,7 @@ describe("Vite middleware", () => {
   let server: Server;
   let port: number;
   beforeEach(async () => {
-    const middleware = createNeedsAnalysisMiddleware(createStubProvider());
+    const middleware = createNeedsAnalysisMiddleware(createStubProvider(), agent);
     server = createServer((req, res) =>
       middleware(req as never, res, () => {
         res.statusCode = 404;
@@ -237,7 +250,7 @@ describe("Vite middleware", () => {
       for (const chunk of chunks) req.write(chunk);
       req.end();
     });
-  const json = { "content-type": "application/json" };
+  const json = { ...BEARER, "content-type": "application/json" };
 
   it("serves the shared handler", async () => {
     const ok = await send("POST", [JSON.stringify({ text: "想補足醫療保障" })], json);
@@ -324,7 +337,8 @@ describe("providers", () => {
     }
     const vercel = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8"));
     const budgetMs = vercel.functions["api/needs-analysis.ts"].maxDuration * 1000;
-    const worstCaseMs = PROVIDER_TIMEOUT_MS * (PROVIDER_MAX_RETRIES + 1);
+    // Agent auth (JWKS fetch + profile lookup) runs first, then the provider.
+    const worstCaseMs = AUTH_WORST_CASE_MS + PROVIDER_TIMEOUT_MS * (PROVIDER_MAX_RETRIES + 1);
     expect(worstCaseMs + 5_000).toBeLessThanOrEqual(budgetMs); // leave time to validate and respond
   });
 
@@ -587,5 +601,93 @@ describe("Azure OpenAI provider", () => {
     expect(await analyzeInsuranceNeeds("機密描述", azure())).toEqual({ ok: false, error: "malformed" });
     const logged = vi.mocked(console.error).mock.calls.flat().join(" ");
     expect(logged).not.toContain("機密描述");
+  });
+});
+
+// Agent auth (#52) in front of the real Azure provider (SDK mocked): a caller who is not an active agent never
+// reaches the provider. Token and profile edge cases are in auth.test.ts.
+describe("POST /api/needs-analysis requires an active agent", () => {
+  let key: SigningKey;
+  let fake: ReturnType<typeof fakeSupabase>;
+  const azureProvider = () => createProviderFromEnv({
+    AI_PROVIDER: "azure_openai",
+    AZURE_OPENAI_API_KEY: "azure-test-key",
+    AZURE_OPENAI_ENDPOINT: "https://example-res.openai.azure.com/",
+    AZURE_OPENAI_DEPLOYMENT: "needs-analysis-test",
+  })!;
+  const azureReply = {
+    status: "completed",
+    incomplete_details: null,
+    output_text: JSON.stringify(validOutput),
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(validOutput), annotations: [] }] }],
+  };
+  const request = (headers: Record<string, string> = {}, body: unknown = { text: "我剛有小朋友" }) =>
+    new Request("http://localhost/api/needs-analysis", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  const call = async (headers: Record<string, string>, body?: unknown, auth = fake.auth) => {
+    const response = await handleNeedsAnalysisRequest(request(headers, body), azureProvider(), auth);
+    return [response.status, ((await response.json()) as { error?: string; status?: string }).error ?? "ok"];
+  };
+  const bearer = async (claims: Record<string, unknown> = {}) => ({ authorization: `Bearer ${await accessToken(key, claims)}` });
+
+  beforeEach(async () => {
+    key = await signingKey("key-1");
+    fake = fakeSupabase([key]);
+    openaiSdk.create.mockReset();
+    openaiSdk.create.mockResolvedValue(azureReply);
+  });
+  afterEach(() => openaiSdk.create.mockReset());
+
+  it.each([["agent", IDS.agent], ["manager", IDS.manager], ["admin", IDS.admin]] as const)("lets an active %s through to the provider", async (_role, sub) => {
+    expect(await call(await bearer({ sub }))).toEqual([200, "ok"]);
+    expect(openaiSdk.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses everyone else before the provider is called (0 calls)", async () => {
+    const other = await signingKey("key-2");
+    const now = Math.floor(Date.now() / 1000);
+    const refused: Array<[Record<string, string>, number, string]> = [
+      [{}, 401, "unauthenticated"],
+      [{ authorization: "Bearer not.a.token" }, 401, "unauthenticated"],
+      [{ authorization: `Bearer ${await accessToken(other)}` }, 401, "unauthenticated"],
+      [await bearer({ exp: now - 60, iat: now - 3600 }), 401, "unauthenticated"],
+      [await bearer({ sub: IDS.stranger }), 403, "no_profile"],
+      [await bearer({ sub: IDS.disabled }), 403, "account_disabled"],
+    ];
+    for (const [headers, status, error] of refused) expect(await call(headers), error).toEqual([status, error]);
+    expect(await call(await bearer(), undefined, createAgentAuthFromEnv({}, { platform: "local" }).auth)).toEqual([503, "auth_not_configured"]);
+    fake.state.profileStatus = 500;
+    expect(await call(await bearer())).toEqual([503, "auth_unavailable"]);
+    expect(openaiSdk.create).not.toHaveBeenCalled();
+  });
+
+  it("checks the caller before reading the body: an unauthenticated oversized upload is refused unread", async () => {
+    const { stream } = endlessBody();
+    const upload = new Request("http://localhost/api/needs-analysis", {
+      method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half",
+    } as RequestInit);
+    const response = await handleNeedsAnalysisRequest(upload, azureProvider(), fake.auth);
+    expect(response.status).toBe(401);
+    expect(upload.bodyUsed).toBe(false); // the stream's own first buffered chunk aside, nothing was read
+    expect(stream.locked).toBe(false);
+    expect(openaiSdk.create).not.toHaveBeenCalled();
+  });
+
+  it("ignores user_id and role in the body: identity and role come from the token and agent_profiles", async () => {
+    expect(await call(await bearer({ sub: IDS.disabled }), { text: "我剛有小朋友", user_id: IDS.admin, role: "admin" })).toEqual([403, "account_disabled"]);
+    expect(await call({ "x-user-id": IDS.admin, "x-role": "admin" }, { text: "x", user_id: IDS.admin })).toEqual([401, "unauthenticated"]);
+    expect(openaiSdk.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps the auth error in the API's error shape and logs no token", async () => {
+    const token = await accessToken(key, { sub: IDS.disabled });
+    const response = await handleNeedsAnalysisRequest(request({ authorization: `Bearer ${token}` }), azureProvider(), fake.auth);
+    expect(await response.text()).toBe(JSON.stringify({ status: "error", error: "account_disabled" }));
+    const logged = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(logged).toContain(`auth error=account_disabled user=${IDS.disabled}`);
+    expect(logged).not.toContain(token);
   });
 });

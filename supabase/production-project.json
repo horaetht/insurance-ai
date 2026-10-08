@@ -1,0 +1,6 @@
+{
+  "purpose": "The only Supabase project that Production agent auth may use (#56). Decision (#60): Production runs on the existing insurance-ai-dev project, shared with Development and Preview; it is not a separate Production project, and from now on it is managed as production (no seed, reset or clean-up). A project ref is not a secret.",
+  "project_ref": "pnpqygovifkiblnlxcnd",
+  "name": "insurance-ai-dev",
+  "shared_with_development": true
+}

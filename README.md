@@ -4,7 +4,7 @@
 
 ## 現況
 
-目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作登入、客戶儲存、推薦引擎或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，預設關閉，不推薦產品。10 個 Supabase migration 已經授權套用到 Development project `insurance-ai-dev`：產品目錄、Product Facts，以及最新的 `20261011120000_agent_profiles`（Agent 帳戶資料庫基礎，#49），套用後驗證通過。Agent 帳戶目前只有資料庫基礎：登入頁、session 及伺服器端驗證都未實作，也沒有任何帳戶。Production Supabase 從未套用任何 migration。Development 已有 Product Catalog 及 Product Facts 資料，全部仍待人工覆核，網頁原型尚未讀取這些資料。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
+目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及只讀取虛構案例的面談原型（`web/`）。尚未實作登入、客戶儲存、推薦引擎或正式報價；原型沒有任何產品資料，比較畫面只顯示空狀態。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，預設關閉，不推薦產品。10 個 Supabase migration 已經授權套用到 Development project `insurance-ai-dev`：產品目錄、Product Facts，以及最新的 `20261011120000_agent_profiles`（Agent 帳戶資料庫基礎，#49），套用後驗證通過。Agent 帳戶目前有資料庫基礎、伺服器端驗證（`/api/me`；`/api/needs-analysis` 需要 active agent）及前端登入頁（email + password、sessionStorage、AuthGate）；登入部分只在本機以合成資料測試，尚未在 Preview 或真實 Supabase 驗證，也沒有任何帳戶，所以還沒有人可以登入。Production Supabase 從未套用任何 migration。Development 已有 Product Catalog 及 Product Facts 資料，全部仍待人工覆核，網頁原型尚未讀取這些資料。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
 
 ## 預計工作流程
 
@@ -52,7 +52,7 @@ npm ci
 npm run dev        # 本地開發
 npm test           # 單元測試
 npm run build      # 型別檢查及建置
-npm run ui:check   # 建置後執行：檢查電腦／iPad 版面、44×44px 點擊區及回歸流程，並更新 docs/screenshots/
+npm run ui:check   # 自行以合成登入設定建置一份：檢查電腦／iPad 版面、44×44px 點擊區、登入及回歸流程，並更新 docs/screenshots/
 ```
 
 `npm run ui:check` 需要 Playwright 的 Chromium（`npx playwright install chromium`），CI 亦會執行。金額及人數只接受非負整數；小數、負數及其他字串會顯示錯誤並保留原有記錄。PWA 安裝功能留待後續 issue。

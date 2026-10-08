@@ -1,6 +1,7 @@
 // Server-only. Provider-independent needs analysis: a provider turns text into raw JSON, and this
 // module decides whether that output may be used. The browser only ever sees NeedsAnalysisResult.
 import { MAX_INPUT_LENGTH, parseNeedsAnalysis, type NeedsAnalysisResult } from "../src/domain/needsAnalysis.ts";
+import { AGENT_ROLES, authErrorCode, authErrorResponse, type AgentAuth, type AuthErrorCode } from "./auth.ts";
 
 export interface NeedsAnalysisProvider {
   readonly name: string;
@@ -46,8 +47,8 @@ function logFailure(code: AnalysisErrorCode) {
 
 export type ApiErrorCode = AnalysisErrorCode | "bad_request" | "method_not_allowed" | "not_configured" | "payload_too_large";
 
-// Wire format of POST /api/needs-analysis.
-export type NeedsAnalysisResponse = { status: "ok"; result: NeedsAnalysisResult } | { status: "error"; error: ApiErrorCode };
+// Wire format of POST /api/needs-analysis. Auth failures (auth.ts) use the same error shape.
+export type NeedsAnalysisResponse = { status: "ok"; result: NeedsAnalysisResult } | { status: "error"; error: ApiErrorCode | AuthErrorCode };
 
 export const MAX_BODY_BYTES = 16 * 1024;
 
@@ -98,8 +99,20 @@ async function readLimitedBody(request: Request): Promise<string | null> {
 
 // Web-standard handler shared by the Vercel function and the Vite dev/preview middleware.
 // A null provider means AI analysis is switched off for this deployment.
-export async function handleNeedsAnalysisRequest(request: Request, provider: NeedsAnalysisProvider | null): Promise<Response> {
+// Agents only (#52): any active agent, manager or admin. The caller is checked before the body is read, so an
+// unauthenticated, unknown or disabled caller never reaches the provider.
+export async function handleNeedsAnalysisRequest(
+  request: Request,
+  provider: NeedsAnalysisProvider | null,
+  auth: AgentAuth,
+): Promise<Response> {
   if (request.method !== "POST") return errorResponse("method_not_allowed");
+  try {
+    await auth.requireAgent(request, { roles: AGENT_ROLES });
+  } catch (error) {
+    const code = authErrorCode(error);
+    return authErrorResponse(code, { status: "error", error: code });
+  }
   if (!request.headers.get("content-type")?.includes("application/json")) return errorResponse("bad_request");
   const body = await readLimitedBody(request);
   if (body === null) return errorResponse("payload_too_large");

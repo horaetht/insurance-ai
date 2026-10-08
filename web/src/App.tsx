@@ -8,6 +8,7 @@ import { Comparison } from "./components/Comparison";
 import { DraftBadge } from "./components/DraftBadge";
 import { NeedsSummary } from "./components/NeedsSummary";
 import { PresentationMode } from "./components/PresentationMode";
+import { AccountBar } from "./auth/AuthGate";
 
 type View = "form" | "summary" | "compare";
 
@@ -86,6 +87,7 @@ export function App() {
           </div>
         </div>
         <div className="topbar-actions">
+          <AccountBar />
           <label className="case-select">
             <span className="visually-hidden">選擇虛構案例</span>
             <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>

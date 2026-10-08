@@ -182,17 +182,16 @@ export interface AgentAuthEnvOptions extends Partial<CommittedRefs> {
 }
 
 /**
- * Agent auth from the server environment (#52, #56). The deployment picks the one project it may use
- * (supabaseEnv.ts deploymentTarget): Production → supabase/production-project.json, everything else →
- * supabase/development-project.json. SUPABASE_PROJECT_REF, EXPECTED_SUPABASE_PROJECT_REF and the SUPABASE_URL host
- * (exactly https://<ref>.supabase.co) must all name that committed ref, and SUPABASE_SECRET_KEY must be set. An
- * unknown environment, an unset committed ref or any mismatch leaves every protected route answering 503
- * auth_not_configured.
+ * The Supabase project this deployment may call, from the server environment (#52, #56). The deployment picks the one
+ * project it may use (supabaseEnv.ts deploymentTarget): Production → supabase/production-project.json, everything else
+ * → supabase/development-project.json. SUPABASE_PROJECT_REF, EXPECTED_SUPABASE_PROJECT_REF and the SUPABASE_URL host
+ * (exactly https://<ref>.supabase.co) must all name that committed ref, and SUPABASE_SECRET_KEY must be set. Shared by
+ * agent auth and the product catalogue route (#64), so both always talk to the same, checked project.
  */
-export function createAgentAuthFromEnv(
+export function supabaseServerFromEnv(
   env: Record<string, string | undefined>,
-  { platform, fetchImpl = fetch, developmentRef = developmentProjectRef(), productionRef = productionProjectRef() }: AgentAuthEnvOptions,
-): { auth: AgentAuth; problems: AuthConfigProblem[] } {
+  { platform, developmentRef = developmentProjectRef(), productionRef = productionProjectRef() }: Omit<AgentAuthEnvOptions, "fetchImpl">,
+): { server: { baseUrl: string; secret: string } | null; problems: AuthConfigProblem[] } {
   const problems: AuthConfigProblem[] = [];
   const target = deploymentTarget(env, platform);
   const ref = target ? expectedRef(target, { developmentRef, productionRef }) : null;
@@ -210,7 +209,20 @@ export function createAgentAuthFromEnv(
   }
   const secret = env.SUPABASE_SECRET_KEY ?? "";
   if (!secret) problems.push("missing_secret");
-  if (problems.length || !baseUrl) return { auth: notConfiguredAuth, problems };
+  return { server: problems.length || !baseUrl ? null : { baseUrl, secret }, problems };
+}
+
+/**
+ * Agent auth from the server environment (#52, #56): supabaseServerFromEnv decides the project. An unknown
+ * environment, an unset committed ref or any mismatch leaves every protected route answering 503 auth_not_configured.
+ */
+export function createAgentAuthFromEnv(
+  env: Record<string, string | undefined>,
+  { fetchImpl = fetch, ...options }: AgentAuthEnvOptions,
+): { auth: AgentAuth; problems: AuthConfigProblem[] } {
+  const { server, problems } = supabaseServerFromEnv(env, options);
+  if (!server) return { auth: notConfiguredAuth, problems };
+  const { baseUrl, secret } = server;
 
   const issuer = `${baseUrl}/auth/v1`;
   const keys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {

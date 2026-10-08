@@ -1,12 +1,10 @@
-import type { Client } from "../domain/client";
+import type { ClientProfile } from "../domain/client";
 import { SEX_LABELS, coverageLabel, emergencyMonths, formatMoney, missingFields, monthlyBudget, monthlySurplus, needsFlags } from "../domain/client";
-import { DraftBadge, StaleNotice } from "./DraftBadge";
 
-export function NeedsSummary({ client, stale, invalidFields }: { client: Client; stale: boolean; invalidFields: string[] }) {
+export function NeedsSummary({ client, invalidFields }: { client: ClientProfile; invalidFields: string[] }) {
   const missing = missingFields(client);
   const flags = needsFlags(client);
   const months = emergencyMonths(client);
-  const analysis = client.draft_analysis;
 
   return (
     <div className="stack">
@@ -61,46 +59,9 @@ export function NeedsSummary({ client, stale, invalidFields }: { client: Client;
         </section>
       </div>
 
-      <section className="card card-draft">
-        <div className="card-title-row">
-          <h2>需求分析</h2>
-          <DraftBadge analysis={analysis} stale={stale} />
-        </div>
-        <p className="card-note">以下由開發者起草，經理覆核前不是確認答案。</p>
-        <StaleNotice stale={stale} />
-        <div className="split">
-          <div>
-            <h3>需求排序</h3>
-            <ol className="numbered">
-              {analysis.needs_priority.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ol>
-          </div>
-          <div>
-            <h3>補問清單</h3>
-            {analysis.follow_up_questions.length === 0 ? (
-              <p className="muted">沒有草擬補問。</p>
-            ) : (
-              <ul className="bullets">
-                {analysis.follow_up_questions.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-        {analysis.open_items.length > 0 && (
-          <>
-            <h3>待確認事項</h3>
-            <ul className="bullets">
-              {analysis.open_items.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </>
-        )}
-      </section>
+      <p className="card-note">
+        以上只根據已輸入的資料計算及列出。需求分析與產品配對是兩件事：需求整理完成，不代表已有合適或已核對的產品，產品結果見「候選比較」。
+      </p>
     </div>
   );
 }

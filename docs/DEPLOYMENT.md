@@ -25,7 +25,7 @@ App 仍然只使用虛構資料，不接受真實客戶資料。Production 已�
 | Production 網址 | `insurance-ai-web-alpha.vercel.app`、`insurance-ai-web-online-garage.vercel.app` |
 | 當時的 Production deployment | `insurance-ai-kzugys1ku-online-garage.vercel.app`，Ready，由 `main` `7cc0d54` 建置；build log 顯示 auth preflight ok、bundle check ok |
 | 存取保護（實測） | 兩個 Production 網址不經 Vercel Authentication，直接顯示 app 登入頁；個別 deployment URL 及 Preview URL 仍轉到 Vercel 登入。設定名稱當時未讀取，其後確認為 Standard Protection (Legacy)（見上文） |
-| 未登入的 API | `/api/me`（沒有 token 或 token 無效）及 `POST /api/needs-analysis` 都回應 401 `unauthenticated`；覆核 API 沒有部署（404） |
+| 未登入的 API | `/api/me`（沒有 token 或 token 無效）、`POST /api/needs-analysis` 及 `GET /api/product-catalog`（#64）都回應 401 `unauthenticated`；覆核 API 沒有部署（404） |
 | 登入後的驗證 | 見 #11；本文件不記錄結果 |
 
 查核只用未登入的 HTTP 請求及 `vercel ls`／`vercel inspect`／`vercel env ls`（只看名稱）。
@@ -44,7 +44,7 @@ Vercel 專案 `insurance-ai-web`，使用 horaetht/insurance-ai，不修改 Onli
 | Node.js | 24.x |
 | Environment Variables | Production build 需要六個 agent 登入變數（見下文「Agent 登入變數」），否則 preflight 令 build 失敗。AI 變數可選，見下文「AI 分析需求供應商設定」 |
 
-根目錄的 vercel.json 固定建置命令。web/src 會讀取 data/examples，因此整個 repo 必須可供建置使用。公開輸出僅為 web/dist。10 個虛構案例會打包到瀏覽器 JS；未來不能把真實客戶資料放進 fixtures。
+根目錄的 vercel.json 固定建置命令；整個 repo 必須可供建置使用（Functions 讀取 `supabase/*.json`）。公開輸出僅為 web/dist。自 #64 起虛構案例不再打包到瀏覽器 JS，bundle check 會令含有虛構案例內容的 build 失敗；仍然不能把真實客戶資料放進 fixtures。
 
 ## 發布與存取
 
@@ -53,7 +53,7 @@ Vercel 專案 `insurance-ai-web`，使用 horaetht/insurance-ai，不修改 Onli
 3. **兩層存取控制（現況）**：
    - **Production 網址**：不經 Vercel Authentication，app 本身的 agent 登入（AuthGate，`/api/me`）是入口；受保護的 API 在伺服器端驗證 token 及 `agent_profiles`（[AGENT_AUTH.md](AGENT_AUTH.md)）。
    - **個別 deployment URL 及 Preview**：仍由 Vercel Authentication 保護，需要獲授權的 Vercel 帳戶。
-4. Production 網址的靜態檔案（HTML、JS，包括打包進去的 10 個虛構案例）不需登入即可下載；app 在 `/api/me` 確認前不顯示內容，但 bundle 本身不是秘密。所以 bundle 及 fixtures 絕不可含真實客戶資料、secret 或內部資料。GitHub private、noindex 都不是存取控制。
+4. Production 網址的靜態檔案（HTML、JS）不需登入即可下載；app 在 `/api/me` 確認前不顯示內容，但 bundle 本身不是秘密。所以 bundle 及 fixtures 絕不可含真實客戶資料、secret 或內部資料。GitHub private、noindex 都不是存取控制。
 5. 改動 Deployment Protection 會改變誰可以存取 Production：改動前先確認 app 登入及 API 拒絕仍然有效，改動後以未登入的瀏覽器測試兩個 Production 網址、一個 deployment URL 及一個 Preview URL。
 6. 不要把 Vercel token、密碼或 API key 寫入前端；不要在 repo 保存或公開分享繞過保護的 token／link。
 
@@ -159,11 +159,21 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 | 建立或停用帳戶、Supabase migration、writers `--apply` | 寫入正式資料庫（共用專案，見 [SUPABASE.md](SUPABASE.md)） | 見 [AGENT_AUTH.md](AGENT_AUTH.md)「正式帳戶」及 SUPABASE.md |
 | Rollback | 改變兩個 Production 網址的版本，見下文「回退」 | 目標版本同時有 app 登入及受保護 API 的伺服器身份驗證，而且有該版本的驗證紀錄；回退後在兩個 Production 網址重做未登入／偽造 token 檢查 |
 
+### 產品目錄 API：merge 前的 Preview 驗證（#64）
+
+`GET /api/product-catalog` 的 PostgREST 關聯查詢只能在接上真實 Data API 的部署驗證，所以**在 merge 前**於該 PR 的 Preview 完成；Production 只作上線後複核。需要：該分支的 Preview 有六個 agent 登入變數（現時只設定給兩個舊分支，加入需另行授權），以及一個可登入的 active agent。
+
+1. 未登入及偽造 token → 401 `unauthenticated`（未設變數時是 503 `auth_not_configured`，代表尚未可驗證，不算通過）；POST → 405。
+2. Active agent 登入後 → 200，回應通過格式驗證；7 款產品及排除原因與資料庫唯讀查詢一致（`docs/CATALOG_INVENTORY.md`）。
+3. 不以核准事實或發佈產品製造正向結果；正向配對以本機合成 fixtures 驗證（`npm test`、`npm run ui:check`）。
+4. `vercel logs` 沒有例外、token、key 或資料庫錯誤內容。
+
 ### 上線驗證項目（結果記錄在 #11）
 
 - 未登入只見登入頁；未登入及偽造 token 呼叫 `/api/me` → 401；未登入 `POST /api/needs-analysis` → 401。
 - admin 登入成功，`GET /api/me` → 200，名稱及 role 正確；token 為 ES256。
-- 以虛構案例（`data/examples` 之一）執行 AI 分析需求 → **200**（`not_configured` 不算通過）。
+- 以虛構文字執行 AI 分析需求 → **200**（`not_configured` 不算通過）。
+- 登入後開啟「候選比較」：`GET /api/product-catalog` → 200，目錄覆蓋表的數目與資料庫一致；未登入 → 401（#64；merge 前須已在 Preview 通過上文的驗證，這裡只是上線後複核）。
 - 登出後立即清除登入、重新整理回到登入頁。
 - **iPad／Safari**：agent 帳戶基本登入、使用、登出；session 行為與下文一致。
 - Function log 不含 token、key、email 或密碼。
@@ -190,11 +200,11 @@ npm --prefix web run build
 ## 上線驗收
 
 - 記錄分支、commit SHA、Vercel deployment URL、保護設定與測試日期。
-- 未登入訪客在 Production 網址只見 app 登入頁，在 deployment／Preview 網址遇到 Vercel 授權頁；登入的 agent 能開啟全部 10 個虛構案例。
+- 未登入訪客在 Production 網址只見 app 登入頁，在 deployment／Preview 網址遇到 Vercel 授權頁；登入的 agent 看到空白的面談表格（沒有預填客戶）。
 - 電腦與 iPad Safari 的橫直屏、鍵盤、觸控和返回正常；資料不足案例亦可展示。
-- 無效數字不能進入展示；未知與 0 不混淆；修改草稿有過時標示。
-- 原型與勿輸入真實資料提示可見；沒有正式產品／報價／推薦。
-- 重新整理還原，沒有客戶資料保存。瀏覽器沒有應用錯誤或失敗資源請求。
+- 無效數字不能進入展示；未知與 0 不混淆；「清除全部」回到空白表格。
+- 原型與勿輸入真實資料提示可見；沒有報價；候選比較只顯示目錄的真實狀態，讀取失敗時顯示錯誤，不顯示示範結果。
+- 重新整理清除輸入，沒有客戶資料保存。瀏覽器沒有應用錯誤或失敗資源請求。
 - 將經理意見與實機型號／系統版本記錄在 #10。只有真正部署並驗證後才完成 #11。
 
 ## 回退

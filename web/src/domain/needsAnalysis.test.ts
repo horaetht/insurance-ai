@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cases } from "./cases";
+import { cases } from "./syntheticCases";
 import type { Client } from "./client";
 import {
   confirmedPatch,

@@ -171,10 +171,10 @@ describe("local only (#60): Production shares the Development ref, so the ref al
     expect(createReviewServiceFromEnv(good, { fetchImpl: vi.fn() }).problems).toEqual([]);
   });
 
-  it("has no Vercel Function: the only deployed API routes are /api/me and /api/needs-analysis", () => {
+  it("has no Vercel Function: the only deployed API routes are /api/me, /api/needs-analysis and the read-only /api/product-catalog (#64)", () => {
     const apiDir = new URL("../../api/", import.meta.url);
     const routes = readdirSync(apiDir).filter((name) => /\.(ts|js|mjs|cjs)$/.test(name)).sort();
-    expect(routes).toEqual(["me.ts", "needs-analysis.ts"]);
+    expect(routes).toEqual(["me.ts", "needs-analysis.ts", "product-catalog.ts"]);
     for (const route of routes) expect(readFileSync(new URL(route, apiDir), "utf8")).not.toMatch(/productFactReview|product-fact-review/);
     const vercel = JSON.parse(readFileSync(new URL("../../vercel.json", import.meta.url), "utf8")) as { functions?: Record<string, unknown>; rewrites?: unknown };
     expect(Object.keys(vercel.functions ?? {})).toEqual(["api/needs-analysis.ts"]);

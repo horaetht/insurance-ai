@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { Client } from "../domain/client";
+import type { ClientProfile } from "../domain/client";
 import {
   MAX_INPUT_LENGTH,
   confirmedPatch,
@@ -14,8 +14,8 @@ import { FAILURE_MESSAGES, requestNeedsAnalysis, type AnalysisFailure } from "..
 import { useAuth } from "../auth/AuthProvider";
 
 interface Props {
-  client: Client;
-  onChange: (patch: Partial<Client>) => void;
+  client: ClientProfile;
+  onChange: (patch: Partial<ClientProfile>) => void;
 }
 
 type Phase =
@@ -161,7 +161,7 @@ export function NeedsAnalysisPanel({ client, onChange }: Props) {
 }
 
 interface ReviewProps {
-  client: Client;
+  client: ClientProfile;
   review: Extract<Phase, { kind: "review" }>;
   stale: boolean;
   canConfirm: boolean;

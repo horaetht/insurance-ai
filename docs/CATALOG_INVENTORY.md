@@ -1,0 +1,91 @@
+# 產品目錄盤點（2026-10-08，#64，屬 #2）
+
+**這是唯讀快照，不是即時狀態。** 資料來源：本機 `data/import/manulife/`（PDF 不進 Git）、本機 `data/staging/`（importer 及抽取輸出，不進 Git），以及以 `supabase db query --linked` 對共用 project `insurance-ai-dev` 執行的 SELECT（2026-10-08 約 09:00–09:40 UTC）。沒有寫入、匯入、刪除或更改任何覆核狀態。畫面上的數目由 `GET /api/product-catalog` 即時讀取，不以本文件為準。
+
+## 1. 總覽
+
+| 階段 | 數目 | 依據 |
+| --- | --- | --- |
+| Manifest 產品／文件 | 7／11 | `data/import/manulife/manifest.json`（驗證通過） |
+| 本機 PDF | 11 份，全部在 manifest 內 | `import-summary.json`：11 個檔案、0 重複、0 錯誤 |
+| 已匯入資料庫（`product_documents`） | 11 份，7 個產品各 1 個版本 | DB SELECT |
+| 已抽取事實（`product_facts`） | 418 項（needs_review 415、approved 1、rejected 1、superseded 1） | DB SELECT |
+| 已核准事實 | 1 項，**來自 Phase 33 流程測試**，不是業務覆核（見第 4 節） | `product_fact_review_events` 4 筆 |
+| 已發佈版本（`product_versions.status = published`） | 0 | 全部 `needs_review` |
+| 確認在售（`products.status = active`） | 0 | 全部 `draft` |
+| **可供推薦** | **0** | 沒有產品符合 `docs/ARCHITECTURE.md`「產品配對」的使用條件 |
+
+歷史基準「10 份獨立 PDF、三款壽險產品共 127 項事實（ManuTerm 26、ManuPremier Protector 47、Universal Life 54）」與現況比較：PDF 實際是 11 份（VHIS 有 1 份單張加 4 份保單條款）；三款壽險在冊子抽取（`data/staging/product-facts/summary.json`）仍是 26／47／54 = 127 項，資料庫則是 26／48／54，ManuPremier Protector 多出的 1 項是 Phase 33 測試建立的取代事實（needs_review；被取代的原事實為 superseded）。全部 7 款產品在資料庫共 418 項。
+
+## 2. 每款產品
+
+| 產品 | 版本（文件編號） | PDF | 已匯入 | 事實 | 已核准 | 硬性篩選事實（未覆核） | 在售狀態 | 可推薦 | 不可推薦原因 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 精選定期壽險 ManuTerm | MKTPP41C (02/2026) | 1 | 1 | 26 | 0 | 11 | draft | 否 | 在售未確認；版本未發佈；沒有已核准事實 |
+| 優越終身保 ManuPremier Protector | MKTPP150C (02/2026) | 1 | 1 | 48（含 1 superseded） | 0 | 18 | draft | 否 | 同上 |
+| 萬用壽險 Universal Life | MKTPP63C (02/2026) | 1 | 1 | 54 | 0 | 11 | draft | 否 | 同上 |
+| 宏利晉悅自願醫保靈活計劃 | MKTPP135C_HK (12/2025) | 5（單張 1、條款 4） | 5 | 114 | 0 | 17 | draft | 否 | 同上 |
+| 活耀人生危疾保 PRO | MKTPP170C (07/2026) | 1 | 1 | 70 | 0 | 11 | draft | 否 | 同上 |
+| 宏摯家傳承保險計劃 | MKTPP204C_HK (08/2026) | 1 | 1 | 54（含 1 rejected） | 0 | 9 | draft | 否 | 同上 |
+| 宏瑞終身即期年金保險計劃 | MKTPP206C (04/2026) | 1 | 1 | 52 | 1（測試） | 10 | draft | 否 | 同上 |
+
+「硬性篩選事實」指 `recommendation_use = hard_filter` 而且仍是 needs_review／approved 的事實（共 87 項，已核准 1 項）。
+
+## 3. 來源核對
+
+| 項目 | 結果 |
+| --- | --- |
+| 官方網域 | `insurers.official_website = https://www.manulife.com.hk`；11 份文件及 801 段證據的來源網址全部在 `https://www.manulife.com.hk/` 之下 |
+| 文件 hash | 11 份 DB `sha256` 全部與本機 PDF 的 SHA-256 一致；沒有缺 hash 的文件 |
+| 產品名稱 | 與 manifest 一致；importer 身份核對 6 份 match、5 份 partial_match（`import-summary.json`），未逐份再人工核對 |
+| 版本／日期 | 每款有 `version_label`（文件編號及月份）；11 份文件的 `published_date` **全部為空**；`effective_from`／`effective_to` 全部為空 |
+| 頁碼及原文 | 418 項事實全部最少有一段證據（0 項缺證據）；證據的頁碼及原文來自 importer 抽取，未經人工逐段核對 |
+| 衝突關係 | `product_fact_relations`：conflicts 0、refines 20 |
+| 官網在售狀態 | **未確認**。2026-10-08T09:22Z 以 curl 及 WebFetch 存取 7 個產品頁及 11 個 PDF 網址，全部 HTTP 403；未能取得任何頁面內容。不據此判斷在售或停售 |
+| 頁面再下載比對 hash | 未能執行（同上 403） |
+
+## 4. 已有的覆核決定（全部是 Phase 33 流程測試）
+
+| 事件 | 動作 | 產品／事實 | 說明（摘自 note） | 現況 |
+| --- | --- | --- | --- | --- |
+| 1 | approve | 宏瑞終身即期年金／`policy_currency`（USD，p.15） | Phase 33 controlled review validation | approved |
+| 2 | reject | 宏摯家傳承／`credit_risk`（p.25） | intentionally rejected for workflow validation | rejected |
+| 3–4 | create_replacement、supersede | 優越終身保／`grace_period`（31 天，p.9） | controlled correction workflow validation | 取代事實 needs_review、原事實 superseded |
+
+這些決定的目的是測試覆核流程，不是業務覆核。其中 approved 的 1 項仍會通過閘門，但所屬產品不符合其他使用條件，所以不會影響配對。是否保留、撤回或重新覆核，由產品覆核者決定（第 7 節）；本次沒有改動。
+
+## 5. ManuTerm「10／20 年」與「至 75 歲」
+
+資料庫中的相關事實（全部 needs_review）：
+
+| 事實 | 值 | 證據 |
+| --- | --- | --- |
+| `premium_payment_term` | `{"options": ["10_years", "20_years"]}` | p.2「選擇10年或20年的保費繳付期」 |
+| `premium_payment_term` | `{"to_age": 75}` | p.3「保費繳付期 至75 歲」（表格，抽取文字有缺字） |
+| `coverage_term` | `{"to_age": 75}` | p.2「保證保障直至75歲」、p.3「保障年期 至75 歲」 |
+| `entry_age` | 16–65，條件 `level_premium_period_years = 10` | p.3（抽取文字有缺字） |
+| `entry_age` | 16–55，條件 `level_premium_period_years = 20` | p.3（同上） |
+
+本機 PDF 第 2 頁的完整句子是：「您可依照個人需要，選擇 10 年或 20 年的保費繳付期……您的保費於首 10 或 20 個保單年度（「首個水平保費期」）內保證不變……保費將於首個水平保費期完結時及其後每 10 年調整」。
+
+觀察：文字顯示「10／20 年」是**首個水平保費期**（保費保證不變的年期），「至 75 歲」是保障年期及表格中的保費繳付期，看來是兩個不同概念；但冊子第 2 頁本身用了「保費繳付期」一詞描述 10／20 年，而第 3 頁表格的文字以特殊字型編碼，抽取結果有缺字，本機亦沒有工具把該頁渲染成圖像人工核對。**證據不足以定案，保留待覆核**；建議覆核者以 PDF 原頁及保單條款確認後，以「更正」把 10／20 年記錄為水平保費期（例如另一個事實類型或 `fact_aspect`），而不是由本次自行裁定。資料庫目前沒有這兩項的 conflicts 關係，冊子抽取時只留下 warning（`premium_payment_term has 2 different values (pages [2, 3])`）。
+
+## 6. 遠端資料中的測試／示範資料（候選清單，未刪除）
+
+| 項目 | 識別依據 | 建議 |
+| --- | --- | --- |
+| Phase 33 的 4 筆覆核事件及其結果（第 4 節） | note 明確寫明流程測試 | 由產品覆核者決定；審計紀錄是 append-only，不能刪除，只能以新的覆核決定處理 |
+| 合成測試帳戶 `agent-dev-bootstrap-admin@example.com`、`agent-dev-e2e-agent@example.com` | `docs/SUPABASE.md`、`docs/AGENT_AUTH.md` 記錄為合成帳戶，#60 決定保留 | 保留（已有決定）。2026-10-08 只以計數核對：`agent_profiles` 有 admin／active 2、agent／disabled 1，`agent_profile_events` 4 筆；為免讀取個人資料，沒有讀取 email 或名稱，所以未能確認哪個帳戶對應哪一行 |
+| 客戶資料 | 資料庫沒有客戶相關 table | 沒有需要清理的項目 |
+
+瀏覽器儲存：app 從未把客戶或示範資料寫入 localStorage／sessionStorage（sessionStorage 只存登入 session，#54），所以沒有需要清理的舊 demo key，沒有加入清理程式。
+
+## 7. 尚未處理的工作（供決定，本次沒有執行）
+
+1. **在售狀態**：7 款產品逐一由人確認（官網或宏利內部渠道），記錄確認者、日期及依據，再把 `products.status` 改為 active／discontinued。自動化存取官網目前被 403 拒絕。
+2. **版本發佈**：確認每款的適用版本（文件編號、日期、`effective_from`），補上 `published_date`，覆核後把版本設為 published。
+3. **硬性篩選事實覆核**：87 項 hard_filter 事實，最少每款的投保年齡（`entry_age`）需核准；配對要求每款有已核准的投保年齡，其他已核准的硬性條件未有自動規則前一律顯示「需人工確認」。
+4. **ManuTerm 10／20 年**：見第 5 節。
+5. **Phase 33 測試決定**：決定保留、撤回或重新覆核（第 4 節）。
+6. **附加保障建模**：#2 的待決策項目不變。
+7. **其他產品**：manifest 以外的產品沒有 PDF、沒有匯入；是否擴展由團隊另行決定。

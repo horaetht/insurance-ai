@@ -25,10 +25,8 @@ export interface DraftAnalysis {
   open_items: string[];
 }
 
-export interface Client {
-  case_id: string;
-  synthetic: true;
-  scenarios: string[];
+// What the adviser records in the interview. The working app starts from blankClient() and keeps it in memory only.
+export interface ClientProfile {
   age: number | null;
   sex: "male" | "female" | null;
   residence: string | null;
@@ -49,7 +47,41 @@ export interface Client {
   loss_capacity: Level;
   smoking_status: string | null;
   health_summary: string | null;
+}
+
+// A synthetic evaluation case (data/examples): a profile plus its scenario tags and a developer-drafted analysis.
+// Used by the Python validator and the tests only; the adviser app never loads these (#64).
+export interface Client extends ClientProfile {
+  case_id: string;
+  synthetic: true;
+  scenarios: string[];
   draft_analysis: DraftAnalysis;
+}
+
+// A new interview: everything unknown. HKD and an unconfirmed coverage status are the form's normal defaults.
+export function blankClient(): ClientProfile {
+  return {
+    age: null,
+    sex: null,
+    residence: null,
+    occupation_summary: null,
+    dependents: null,
+    currency: "HKD",
+    monthly_income: null,
+    monthly_expenses: null,
+    total_debt: null,
+    liquid_assets: null,
+    annual_premium_budget: null,
+    existing_coverage_status: "unknown",
+    existing_coverage: null,
+    goals: [],
+    years_until_funds_needed: null,
+    preferred_currency: null,
+    risk_tolerance: null,
+    loss_capacity: null,
+    smoking_status: null,
+    health_summary: null,
+  };
 }
 
 export type NumberField =
@@ -61,19 +93,6 @@ export type NumberField =
   | "liquid_assets"
   | "annual_premium_budget"
   | "years_until_funds_needed";
-
-export const SCENARIO_LABELS: Record<string, string> = {
-  low_budget: "低預算",
-  existing_coverage: "已有保障",
-  unstable_contributions: "供款不穩",
-  short_term_liquidity: "短期用錢",
-  family_responsibility: "家庭責任",
-  retirement: "退休",
-  low_risk: "低風險",
-  non_guaranteed_sensitive: "對非保證回報敏感",
-  insufficient_data: "資料不足",
-  no_suitable_candidate: "無合適候選",
-};
 
 // Canonical goals offered in the interview form. Stored as-is in `goals`; array order is priority.
 // Older records may hold other goal text; those stay displayed and removable but cannot be added anew.
@@ -98,7 +117,7 @@ export const SMOKING_LABELS: Record<string, string> = { non_smoker: "不吸煙",
 
 export const SEX_LABELS = { male: "男", female: "女" } as const;
 
-export function coverageLabel(client: Client): string {
+export function coverageLabel(client: ClientProfile): string {
   if (client.existing_coverage_status === "unknown") return "待確認";
   if (client.existing_coverage_status === "none") return "確認沒有保障";
   return client.existing_coverage?.length
@@ -108,10 +127,8 @@ export function coverageLabel(client: Client): string {
 
 export const SOURCE_LABELS: Record<Coverage["source"], string> = { personal: "個人", employer: "僱主" };
 
-export const DRAFT_LABEL = "草稿，待經理覆核";
-
 // Fields that must be known before a needs summary is meaningful; label is the follow-up wording.
-export const REQUIRED_FIELDS: { key: keyof Client; label: string }[] = [
+export const REQUIRED_FIELDS: { key: keyof ClientProfile; label: string }[] = [
   { key: "age", label: "年齡" },
   { key: "sex", label: "性別" },
   { key: "occupation_summary", label: "職業概況" },
@@ -127,25 +144,25 @@ export const REQUIRED_FIELDS: { key: keyof Client; label: string }[] = [
   { key: "health_summary", label: "健康狀況摘要" },
 ];
 
-export function missingFields(client: Client): string[] {
+export function missingFields(client: ClientProfile): string[] {
   const missing = REQUIRED_FIELDS.filter(({ key }) => client[key] === null).map(({ label }) => label);
   if (client.existing_coverage_status === "some" && client.existing_coverage?.length === 0) missing.push("現有保障詳情");
   if (client.goals.length === 0) missing.push("保障或財務目標");
   return missing;
 }
 
-export function monthlySurplus(client: Client): number | null {
+export function monthlySurplus(client: ClientProfile): number | null {
   if (client.monthly_income === null || client.monthly_expenses === null) return null;
   return client.monthly_income - client.monthly_expenses;
 }
 
 // Months of expenses covered by liquid assets, rounded down to one decimal.
-export function emergencyMonths(client: Client): number | null {
+export function emergencyMonths(client: ClientProfile): number | null {
   if (client.liquid_assets === null || client.monthly_expenses === null || client.monthly_expenses === 0) return null;
   return Math.floor((client.liquid_assets / client.monthly_expenses) * 10) / 10;
 }
 
-export function monthlyBudget(client: Client): number | null {
+export function monthlyBudget(client: ClientProfile): number | null {
   return client.annual_premium_budget === null ? null : Math.round(client.annual_premium_budget / 12);
 }
 
@@ -158,7 +175,7 @@ export interface Flag {
 
 // Observations derived only from the client's own figures; no product or return assumptions.
 // Each rule carries separate advisor and client wording so the client view never shows internal notes.
-export function needsFlags(client: Client): Flag[] {
+export function needsFlags(client: ClientProfile): Flag[] {
   const flags: Flag[] = [];
   if (client.existing_coverage_status === "unknown") {
     flags.push({
@@ -243,7 +260,7 @@ export function needsFlags(client: Client): Flag[] {
 }
 
 // Plain-language topics for missing fields, used only on the client presentation screen.
-const CLIENT_TOPICS: Partial<Record<keyof Client, string>> = {
+const CLIENT_TOPICS: Partial<Record<keyof ClientProfile, string>> = {
   age: "您的年齡",
   sex: "您的性別（按投保文件所需資料確認）",
   occupation_summary: "您的工作情況",
@@ -258,7 +275,7 @@ const CLIENT_TOPICS: Partial<Record<keyof Client, string>> = {
   loss_capacity: "如資金出現損失，您在財務上可以承受的程度",
 };
 
-export function clientTopics(client: Client): string[] {
+export function clientTopics(client: ClientProfile): string[] {
   const topics = REQUIRED_FIELDS.filter(({ key }) => client[key] === null && CLIENT_TOPICS[key]).map(
     ({ key }) => CLIENT_TOPICS[key]!,
   );
@@ -267,12 +284,10 @@ export function clientTopics(client: Client): string[] {
   return topics;
 }
 
-// True when the working copy differs from the committed fixture in any client field.
-export function isModified(original: Client, current: Client): boolean {
-  return JSON.stringify(original) !== JSON.stringify(current);
+// True when anything has been recorded since the interview started from blankClient().
+export function hasEntries(profile: ClientProfile): boolean {
+  return JSON.stringify(profile) !== JSON.stringify(blankClient());
 }
-
-export const STALE_DRAFT_LABEL = "基於原始案例，未隨修改更新";
 
 export function formatMoney(value: number | null, currency: string, period?: "月" | "年"): string {
   if (value === null) return "未知";

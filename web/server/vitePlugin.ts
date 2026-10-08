@@ -9,6 +9,7 @@ import {
 import { createProviderFromEnv } from "./providers.ts";
 import type { AgentAuth } from "./auth.ts";
 import { ME_PATH, handleMeRequest } from "./me.ts";
+import { PRODUCT_CATALOG_PATH, handleProductCatalogRequest, type CatalogRead } from "./productCatalog.ts";
 
 export const NEEDS_ANALYSIS_PATH = "/api/needs-analysis";
 
@@ -108,6 +109,28 @@ export function meApi({ auth, problems }: { auth: AgentAuth; problems: readonly 
       if (problems.length) server.config.logger.info(`agent auth: ${problems.join(", ")} (protected routes answer auth_not_configured)`);
       server.middlewares.use(middleware);
     },
+    configurePreviewServer: (server) => void server.middlewares.use(middleware),
+  };
+}
+
+// GET /api/product-catalog (#64). Headers only, like /api/me; the same agent auth and the same project.
+export function createProductCatalogMiddleware(read: CatalogRead | null, auth: AgentAuth): Connect.NextHandleFunction {
+  return (req, res, next) => {
+    if (req.url?.split("?")[0] !== PRODUCT_CATALOG_PATH) return next();
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (typeof value === "string") headers.set(key, value);
+    }
+    const request = new Request(`http://localhost${req.url}`, { method: req.method ?? "GET", headers });
+    handleProductCatalogRequest(request, read, auth).then((response) => send(response, res)).catch(next);
+  };
+}
+
+export function productCatalogApi(read: CatalogRead | null, auth: AgentAuth): Plugin {
+  const middleware = createProductCatalogMiddleware(read, auth);
+  return {
+    name: "product-catalog-api",
+    configureServer: (server) => void server.middlewares.use(middleware),
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };
 }

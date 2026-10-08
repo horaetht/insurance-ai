@@ -2,12 +2,13 @@
 // bundled, so a deployment that could not sign anyone in, or that points at the wrong project, is never built.
 //
 // - Production on Vercel (VERCEL_ENV=production): all six variables are required and must name the committed
-//   Production project (supabase/production-project.json). While that ref is null, every Production build fails.
+//   Production project (supabase/production-project.json; since #60 the shared insurance-ai-dev project). If that
+//   ref is not set or not validly declared, every Production build fails.
 // - Preview / `vercel dev` (VERCEL_ENV=preview|development): no variables is allowed (the app shows "not configured");
 //   otherwise all six, naming the committed Development project.
 // - A Vercel build whose VERCEL_ENV is missing or unknown fails.
 // - A local build (CI, the UI check, a developer machine; no VERCEL and no VERCEL_ENV) may use synthetic browser
-//   settings, but never the Production project, and the server variables, if set, must name Development.
+//   settings, but never a separate Production project, and the server variables, if set, must name Development.
 // - Always: no VITE_* variable may hold a secret (an sb_secret_ key, a non-anon JWT or the value of a server secret).
 //
 // Findings carry a code and a variable name only. No value is ever printed.
@@ -136,7 +137,7 @@ function deployedFindings(env: Env, target: DeploymentTarget, refs: CommittedRef
 }
 
 /**
- * A local build: the browser settings may be synthetic (the UI check), but never the Production project, and the
+ * A local build: the browser settings may be synthetic (the UI check), but never a separate Production project, and the
  * publishable key must be one. Server variables are read at run time, where only Development is accepted; if they
  * are set here they must name Development too.
  */
@@ -145,7 +146,9 @@ function localFindings(env: Env, refs: CommittedRefs): PreflightFinding[] {
   for (const name of ["VITE_SUPABASE_URL", ...SERVER_REF_VARIABLES]) {
     if (!present(env, name)) continue;
     const actual = refOf(env, name, findings);
-    if (actual && refs.productionRef && actual === refs.productionRef) findings.push({ code: "other_environment_project", variable: name });
+    // A separate Production project may not be used locally; a shared one (#60) is the Development project.
+    const separateProduction = refs.productionRef && refs.productionRef !== refs.developmentRef ? refs.productionRef : null;
+    if (actual && separateProduction && actual === separateProduction) findings.push({ code: "other_environment_project", variable: name });
     else if (actual && !name.startsWith("VITE_")) {
       const mismatch = compareRef(name, actual, refs.developmentRef, refs.productionRef);
       if (mismatch) findings.push(mismatch);

@@ -233,8 +233,12 @@ export async function handleProductFactReviewRequest(request: Request, service: 
 // Supabase Development transport. Same guard as the Python writers (supabaseEnv.ts): SUPABASE_PROJECT_REF and
 // EXPECTED_SUPABASE_PROJECT_REF must both equal supabase/development-project.json; there is no Production
 // configuration. The secret key is read from the server environment only and never logged or returned.
+//
+// Local only (#60): Production now shares the Development project, so the ref alone cannot keep this API out of a
+// deployment. It is refused whenever the environment names a Vercel deployment (VERCEL or VERCEL_ENV set, including
+// Production), whatever the ref; it has no Vercel Function, and the Vite middleware also answers loopback requests only.
 
-export type ReviewConfigProblem = "not_development" | "missing_secret" | "invalid_reviewer";
+export type ReviewConfigProblem = "not_local" | "not_development" | "missing_secret" | "invalid_reviewer";
 
 export function createReviewServiceFromEnv(
   env: Record<string, string | undefined>,
@@ -242,6 +246,7 @@ export function createReviewServiceFromEnv(
 ): { service: ReviewService; problems: ReviewConfigProblem[] } {
   const problems: ReviewConfigProblem[] = [];
   const ref = env.SUPABASE_PROJECT_REF;
+  if (env.VERCEL || env.VERCEL_ENV) problems.push("not_local");
   if (!isDevelopmentRef(env, developmentRef)) problems.push("not_development");
   const secret = env.SUPABASE_SECRET_KEY;
   if (!secret) problems.push("missing_secret");

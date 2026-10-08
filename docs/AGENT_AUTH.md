@@ -1,16 +1,17 @@
 # Agent 帳戶與登入設計（Login / Agent Account phase）
 
-此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者尚未 merge，只在 Preview（Development project、合成測試帳戶）驗證過；Production 沒有任何 auth 設定或帳戶，所以實際上還沒有人可以在正式網址登入。不要聲稱登入已經可用。
+此文件記錄內部 agent 登入的設計及已作出的決定。**目前已實作資料庫基礎（#49，已套用到 Development）、伺服器端驗證（#52）及前端登入（#54）**；後兩者尚未 merge，只在 Preview（合成測試帳戶）驗證過；Production 還沒有 auth 變數或正式帳戶，所以實際上還沒有人可以在正式網址登入。不要聲稱登入已經可用。
 
 ## 現況（2026-10-07）
 
-- 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已經**套用到 Development**（`insurance-ai-dev`），套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。Production 沒有套用，**也還沒有 Production Supabase project**。
+- **決定（#60）：正式上線沿用現有 Supabase 專案 `insurance-ai-dev`（`pnpqygovifkiblnlxcnd`）**，與 Development／Preview **共用**；這不是獨立的 Production project。不建立新專案、不升級付費方案。這個資料庫今後按正式環境管理（見 [SUPABASE.md](SUPABASE.md)「共用專案」）。
+- 資料庫基礎（migration `20261011120000_agent_profiles.sql`）已套用到 `insurance-ai-dev`，套用後驗證通過，詳見 [SUPABASE.md](SUPABASE.md)。
 - Development 的一次性 bootstrap **已在 Preview 端到端驗證時使用**（2026-10-07，經授權）：兩個合成測試帳戶（`@example.com`，名稱標示「（測試）」），一個 bootstrap admin、一個已停用的 agent，共 3 筆稽核事件；保留不刪。
 - 沒有任何真實 agent 帳戶。
-- **環境隔離（#56，未 merge）**：agent auth 依部署環境只接受一個 committed project；Production 的 ref（`supabase/production-project.json`）**尚未設定（`null`）**，所以 Production build 會失敗，Production auth 回應 503。見下文「環境隔離」。
+- **環境隔離（#56、#60，未 merge）**：agent auth 依部署環境只接受一個 committed project。`supabase/production-project.json` 現在是 `insurance-ai-dev` 的 ref，並明確聲明 `"shared_with_development": true`；所以 Production 與 Preview 都只接受這個共用專案。見下文「環境隔離」。
 - **伺服器端驗證已實作（#52，PR #53，未 merge）**：JWT（JWKS）驗證、`requireAgent()`、`GET /api/me`、`/api/needs-analysis` 需要 active agent。見下文「伺服器端驗證」。
 - **前端登入已在本機實作及測試（#54，疊加在 #53 之上，未 merge）**：email + password 登入頁、瀏覽器 supabase-js、sessionStorage session、AuthGate、登出、API 帶 Bearer token。見下文「前端登入」。
-- **Preview 端到端已驗證（2026-10-07，Development project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。**Production auth 尚未設定或驗證。** 本機測試仍只用合成 session 及 stub。
+- **Preview 端到端已驗證（2026-10-07，Development project，合成帳戶）**：真實登入、ES256 JWKS、`/api/me`、停用帳戶即時失效、第二次 bootstrap 被拒、瀏覽器 sessionStorage 及登出。AI 分析 200 未測（該分支沒有 AI 變數）。PR #59 的立即清除 session（攔住登出請求、複製分頁、立即重新整理、refresh／逾時／重新登入 race）亦於同日在 Preview 驗證；iPad／Safari 未測。**Production auth 尚未設定或驗證。** 本機測試仍只用合成 session 及 stub。
 - **未實作**：admin CLI、review role gate、`reviewer_mismatch`、reviewer 身份遷移、重設密碼、MFA。
 - 遠端 Auth 設定（包括 sign-up）及 Vercel 環境變數沒有改動。
 
@@ -148,13 +149,15 @@ Agent auth 依部署環境只接受一個 Supabase project；期望的 ref 一�
 
 | 執行位置 | 判斷 | 只接受 |
 | --- | --- | --- |
-| Vercel Function，`VERCEL_ENV=production` | Production | `supabase/production-project.json` 的 ref |
+| Vercel Function，`VERCEL_ENV=production` | Production | `supabase/production-project.json` 的 ref（#60：共用的 `insurance-ai-dev`） |
 | Vercel Function，`VERCEL_ENV=preview` 或 `development`（`vercel dev`） | Development | `supabase/development-project.json` 的 ref |
 | Vercel Function，`VERCEL_ENV` 缺少、空白或其他值 | 未知 | 不接受任何 project（`unknown_environment`） |
 | 本機（Vite dev／preview server、測試） | Development，**不理會** `VERCEL_ENV` | `supabase/development-project.json` 的 ref |
 
 - 執行位置由程式入口決定（`api/*.ts` 傳入 `platform: "vercel"`，`vite.config.ts` 傳入 `"local"`），沒有預設值。
-- **Production ref 尚未提供**：`production-project.json` 的 `project_ref` 是 `null`（沒有假值，也不沿用 Development ref）。在設定之前，Production auth 一律回應 503（`project_not_set`），Production build 亦會失敗。
+- **共用專案（#60）**：`production-project.json` 的 `project_ref` 是 `pnpqygovifkiblnlxcnd`，與 `development-project.json` 相同，並有 `"shared_with_development": true`。共用必須明確聲明：ref 相同但沒有聲明（例如複製檔案）、或聲明了但 ref 不同，都當作未設定（`project_not_set`，fail closed）。檔案缺少、ref 為 `null` 或格式不符時同樣如此。
+- 其餘檢查不變：URL 及兩個 ref 變數必須一致並等於 committed ref、前後端同一 project、key 類型、build preflight；未知 `VERCEL_ENV` 仍然拒絕。
+- **本機覆核 API 只限本機（#60）**：兩個環境共用 ref 後，ref 不能再分辨 Production，所以覆核 API 另外檢查部署環境：環境內有 `VERCEL` 或 `VERCEL_ENV`（包括 Production）即拒絕（`not_local`），不論 ref；它亦沒有 Vercel Function（測試確認 `api/` 只有 `me.ts`、`needs-analysis.ts`），Vite middleware 只接受 loopback。用 `vercel env pull` 把 `VERCEL*` 寫進 `web/.env*` 時，本機覆核 API 也會拒絕（fail closed）。
 - 拒絕代碼：`unknown_environment`、`project_not_set`、`wrong_project`（refs 或 URL 不是該 committed ref，包括 Preview 指向 Production、Production 指向 Development）、`missing_url`、`invalid_url`、`missing_secret`。
 - 本機覆核 API（#33）及 Python writers **不變**，在任何環境都只接受 Development。
 
@@ -162,10 +165,10 @@ Agent auth 依部署環境只接受一個 Supabase project；期望的 ref 一�
 
 | Build | 規則 |
 | --- | --- |
-| Vercel Production | 六個變數全部必須存在；兩個 URL 及兩個 ref 變數都必須是 committed Production ref；committed ref 為 `null` 時一律失敗 |
+| Vercel Production | 六個變數全部必須存在；兩個 URL 及兩個 ref 變數都必須是 committed Production ref（共用的 `insurance-ai-dev`）；committed ref 未設定或共用未有效聲明時一律失敗 |
 | Vercel Preview／`vercel dev` | 六個都沒有設定可以（app 顯示「此環境未設定登入」）；有任何一個就必須六個齊全並指向 committed Development ref |
 | Vercel，`VERCEL_ENV` 未知或缺少 | 失敗（`VERCEL_ENV` 單獨存在時亦按該環境判斷，不當作本機） |
-| 本機（CI、ui:check、開發者電腦） | 瀏覽器設定可以是合成值（ui:check），但不可以是 Production project；伺服器 ref 變數如有設定，必須是 Development |
+| 本機（CI、ui:check、開發者電腦） | 瀏覽器設定可以是合成值（ui:check），但不可以是**獨立的** Production project（共用專案即 Development，可以）；伺服器 ref 變數如有設定，必須是 Development |
 | 任何環境 | `VITE_*` 不可含 secret（`sb_secret_…`、非 anon 的 JWT、或任何伺服器 secret 的值） |
 
 另外：`VITE_SUPABASE_URL` 與 `SUPABASE_URL` 必須是同一個 project（`frontend_backend_mismatch`）；部署時 `VITE_SUPABASE_PUBLISHABLE_KEY` 必須是 `sb_publishable_…`、`SUPABASE_SECRET_KEY` 必須是 `sb_secret_…`（legacy JWT key 不接受）。Build 之後的 `scripts/bundle-check.mjs` 不變，繼續檢查 bundle 不含 secret。
@@ -209,9 +212,25 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 
 **#57 的測試刻意令登出請求一直不回應**，不以等待後的結果判定：controller（假 client）及 `supabase.test.ts`（真實 supabase-js）在每次狀態改變的當下記錄 storage，證明 account_disabled、401、一般登出的畫面出現時 auth key 已是 0、伺服器仍收到以舊 token 發出的 `scope=local` 登出、立即重新整理顯示登入頁且沒有 `/api/me` 或 token 請求；另有逾時後舊 client 的 refresh／登出遲到、及登出未完成時重新登入的測試。`ui:check` 以 Playwright 攔住 `/auth/v1/logout` 不回應，用 MutationObserver 在訊息第一次出現的同一個 DOM 變動中讀取 sessionStorage；然後以 `window.open` 複製分頁（新分頁得到當下 sessionStorage 的副本，原頁面不會卸載），確認副本只顯示登入頁、沒有 `/api/me`；最後再實際重新整理。只靠實際重新整理不足夠：它會中止被攔住的登出請求，令舊做法也可能在頁面卸載時剛好清除 storage（已在 Chromium 觀察到）。把次序改回舊做法（先顯示畫面、或登出完成後才清除、或清除時不隔離舊 client）會令這些測試失敗（已驗證）。
 
+## 正式帳戶（#60；需另行授權）
+
+共用專案的一次性 bootstrap **已經使用**（Preview 端到端驗證的合成 admin「Dev Bootstrap Admin（測試）」），不能、也不會重跑。正式帳戶經既有的管理流程建立；**不要把測試 admin 當作正式帳戶**。測試帳戶及其稽核紀錄保留，不刪除。
+
+1. **你的 admin**
+   1. Supabase Dashboard → Authentication → Users → Add user → Create new user：你的 email、你自己設定的密碼、勾選 Auto Confirm User（不寄信）。記下新 user 的 UUID。
+   2. 查出目前 active 的 admin（現時只有測試 admin）：`select user_id, display_name from public.agent_profiles where role = 'admin' and status = 'active';`
+   3. 在 SQL Editor 以 RPC 建立 profile（不直接寫表）：
+      `select public.agent_profile_create(jsonb_build_object('actor_id', '<active admin 的 user_id>', 'user_id', '<你的 UUID>', 'display_name', '<你的名稱>', 'role', 'admin', 'reason', 'Production owner admin'));`
+      稽核紀錄會記錄建立者是測試 admin，這是 bootstrap 已用掉後唯一的既有路徑。
+2. **媽媽的 agent**：同樣先在 Dashboard 建立 auth user（Auto Confirm，密碼由你們當面設定），再以**你的** admin UUID 作 `actor_id` 呼叫 `agent_profile_create`，`role` 為 `agent`。
+3. **（建議，待你決定）** 確認你的 admin 可登入後，以你的 admin 為 actor 呼叫 `agent_profile_set_status` 停用測試 admin（`reason` 必填）；profile 及稽核紀錄保留，最後一位 admin 的保護不受影響。
+4. 驗證：`select role, status, count(*) from public.agent_profiles group by 1, 2;` 及事件數目與預期相符。
+
+如 SQL Editor 拒絕執行（權限），改由伺服器端以 secret key 呼叫 `/rest/v1/rpc/agent_profile_create`；不要把 secret key 或密碼貼到聊天、issue 或 log。
+
 ## 之後的 issue（未實作）
 
-- Production 推出（需另行授權）：建立 Production Supabase project、套用 migrations、Auth 設定及非對稱 signing key、提交 `production-project.json` 的正式 ref、Vercel Production 變數、首位 admin bootstrap、staged Production 驗證後才 promote。
+- Production 推出（需另行授權）：Vercel Production 變數、正式 admin 及 agent 帳戶（見下文「正式帳戶」）、staged Production 驗證後才 promote。步驟見 [DEPLOYMENT.md](DEPLOYMENT.md)「正式上線（共用 Supabase）」。
 - Admin CLI：經 Auth Admin API 建立帳戶、停用時同步 ban；Development ref 關卡。
 - Review role gate 及 `reviewer_mismatch`。
 - #51：撤銷 service_role 的 MAINTAIN 權限。
@@ -222,7 +241,7 @@ Preflight 不能離線證明 `sb_publishable_`／`sb_secret_` key 屬於哪一�
 - 部署時必須同時有瀏覽器變數（`VITE_SUPABASE_*`，build 時）及伺服器變數（#52）。沒有瀏覽器變數時 app 只顯示「此環境未設定登入」；只有瀏覽器變數而沒有伺服器變數時，登入後 `/api/me` 回應 503，顯示「服務暫時無法使用」。
 - 每次載入都會呼叫一次 `/api/me`；登入狀態在前端的副本可能落後，但伺服器每個受保護的 request 都重新檢查，所以停用仍即時生效（下一個 API 呼叫即會被拒絕並回到封鎖畫面）。
 - sessionStorage 在同一分頁內有效：在共用 iPad 上離開前仍應按「登出」；關閉分頁亦會清除。
-- Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取，但要到 staged Production 才能實際驗證；讀取失敗時是 503 `auth_not_configured`（fail closed）。Production project 如仍使用 legacy HS256，所有 token 都會被拒絕。
+- Development 已使用非對稱 ES256 signing key，Vercel 打包後的 function 能讀取 `supabase/development-project.json`（2026-10-07 Preview 驗證）。`supabase/production-project.json` 以同一方式讀取，但要到 staged Production 才能實際驗證；讀取失敗時是 503 `auth_not_configured`（fail closed）。共用專案使用同一個 ES256 key，Production 與 Preview 的 token 互通（同一個 Auth）。
 - 沒有速率限制；登入嘗試的限制由 Supabase Auth 負責，API 的速率限制屬之後的工作。
 - Supabase Auth Admin API 的 soft delete 不會刪除 `auth.users` 的 row，所以不受 RESTRICT 阻擋；帳戶的停用必須經 `agent_profile_set_status`。
 - 同一 transaction 內對同一 profile 的同一欄位作兩次改動（例如 agent → manager → admin）會被拒絕（fail closed）；函式每次只作一項改動。同一 transaction 內建立後再改名可以。

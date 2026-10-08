@@ -3,7 +3,7 @@
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthError, createAgentAuthFromEnv, type AgentRole } from "./auth.ts";
-import { developmentProjectRef, productionProjectRef } from "./supabaseEnv.ts";
+import { developmentProjectRef, productionProjectRef, productionSharesDevelopment } from "./supabaseEnv.ts";
 import { IDS, TEST_ENV, TEST_ISSUER, TEST_REF, TEST_SECRET, accessToken, fakeSupabase, signingKey, withBearer, type SigningKey } from "./testAuth.ts";
 
 let key: SigningKey;
@@ -322,13 +322,57 @@ describe("configuration (#56): the deployment picks the one project agent auth m
   });
 });
 
-describe("committed project files (#56)", () => {
-  it("the Production ref is not set yet, and the Development ref is the committed Development project", () => {
-    expect(productionProjectRef()).toBeNull();
-    expect(developmentProjectRef()).toMatch(/^[a-z0-9]{20}$/);
-    expect(productionProjectRef(() => JSON.stringify({ project_ref: "prodprojectref000000" }))).toBe("prodprojectref000000");
-    for (const body of ["{}", "not json", JSON.stringify({ project_ref: "TOO-SHORT" }), JSON.stringify({ project_ref: 12 })]) {
+describe("committed project files (#56, #60)", () => {
+  it("Production is the shared insurance-ai-dev project, declared as shared", () => {
+    expect(developmentProjectRef()).toBe("pnpqygovifkiblnlxcnd");
+    expect(productionProjectRef()).toBe("pnpqygovifkiblnlxcnd");
+    expect(productionSharesDevelopment()).toBe(true);
+  });
+
+  it("sharing must be declared and true: otherwise the Production ref counts as not set", () => {
+    const DEV = "devprojectref0000000";
+    const files = (dev: unknown, prod: unknown) => (url: URL) => JSON.stringify(url.pathname.endsWith("development-project.json") ? dev : prod);
+    const dev = { project_ref: DEV };
+    // The Development ref without the declaration (e.g. a copied file), or with a non-true flag: refused.
+    for (const prod of [{ project_ref: DEV }, { project_ref: DEV, shared_with_development: "true" }, { project_ref: DEV, shared_with_development: false }]) {
+      expect(productionProjectRef(files(dev, prod)), JSON.stringify(prod)).toBeNull();
+    }
+    // The declaration with a different ref (a stale flag): refused.
+    expect(productionProjectRef(files(dev, { project_ref: "prodprojectref000000", shared_with_development: true }))).toBeNull();
+    // Declared and true: the shared ref. A separate project without the flag: its own ref.
+    expect(productionProjectRef(files(dev, { project_ref: DEV, shared_with_development: true }))).toBe(DEV);
+    expect(productionSharesDevelopment(files(dev, { project_ref: DEV, shared_with_development: true }))).toBe(true);
+    expect(productionProjectRef(files(dev, { project_ref: "prodprojectref000000" }))).toBe("prodprojectref000000");
+    expect(productionSharesDevelopment(files(dev, { project_ref: "prodprojectref000000" }))).toBe(false);
+    for (const body of ["{}", "not json", JSON.stringify({ project_ref: "TOO-SHORT" }), JSON.stringify({ project_ref: 12 }), JSON.stringify({ project_ref: null })]) {
       expect(productionProjectRef(() => body), body).toBeNull();
+    }
+  });
+});
+
+describe("shared project (#60): Production and Preview both use the committed shared project", () => {
+  const SHARED = { developmentRef: TEST_REF, productionRef: TEST_REF };
+  const OTHER = "someotherprojectref0";
+  const envFor = (ref: string, extra: Record<string, string | undefined> = {}) => ({
+    SUPABASE_URL: `https://${ref}.supabase.co`, SUPABASE_SECRET_KEY: TEST_SECRET, SUPABASE_PROJECT_REF: ref, EXPECTED_SUPABASE_PROJECT_REF: ref, ...extra,
+  });
+  const problemsOf = (env: Record<string, string | undefined>, platform: "vercel" | "local") => createAgentAuthFromEnv(env, { platform, ...SHARED }).problems;
+
+  it("passes in Production, Preview, vercel dev and locally with the shared project", () => {
+    for (const vercelEnv of ["production", "preview", "development"]) expect(problemsOf(envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), "vercel"), vercelEnv).toEqual([]);
+    expect(problemsOf(envFor(TEST_REF), "local")).toEqual([]);
+  });
+
+  it("refuses another project, URL/ref mismatches, missing settings and unknown environments", () => {
+    for (const vercelEnv of ["production", "preview"]) {
+      expect(problemsOf(envFor(OTHER, { VERCEL_ENV: vercelEnv }), "vercel")).toEqual(["wrong_project"]);
+      expect(problemsOf({ ...envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), SUPABASE_URL: `https://${OTHER}.supabase.co` }, "vercel")).toEqual(["wrong_project"]);
+      expect(problemsOf({ ...envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), EXPECTED_SUPABASE_PROJECT_REF: OTHER }, "vercel")).toEqual(["wrong_project"]);
+      expect(problemsOf({ ...envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), SUPABASE_SECRET_KEY: "" }, "vercel")).toEqual(["missing_secret"]);
+      expect(problemsOf({ ...envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), SUPABASE_URL: undefined }, "vercel")).toEqual(["missing_url"]);
+    }
+    for (const vercelEnv of [undefined, "", "staging", "Production"]) {
+      expect(problemsOf(envFor(TEST_REF, { VERCEL_ENV: vercelEnv }), "vercel"), String(vercelEnv)).toEqual(["unknown_environment"]);
     }
   });
 });

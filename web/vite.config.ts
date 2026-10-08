@@ -30,7 +30,8 @@ function agentAuthPreflight(mode: string): Plugin {
 // middleware only; Vite exposes nothing but VITE_* variables to the browser bundle. The dev and preview servers are
 // local: agent auth accepts the Development project only (#56).
 export default defineConfig(({ mode }) => {
-  const supabaseEnv = loadEnv(mode, process.cwd(), ["SUPABASE_", "EXPECTED_SUPABASE_", "PRODUCT_FACT_REVIEWER_"]);
+  // VERCEL / VERCEL_ENV too: the review API refuses to run in any Vercel environment (#60).
+  const supabaseEnv = loadEnv(mode, process.cwd(), ["SUPABASE_", "EXPECTED_SUPABASE_", "PRODUCT_FACT_REVIEWER_", "VERCEL"]);
   const agentAuth = createAgentAuthFromEnv(supabaseEnv, { platform: "local" });
   return {
     plugins: [

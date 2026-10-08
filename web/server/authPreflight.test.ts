@@ -38,10 +38,8 @@ describe("Production builds", () => {
     }
   });
 
-  it("fail with the real committed files today: the Production ref is null", () => {
-    expect(productionProjectRef()).toBeNull();
-    const refs = { developmentRef: developmentProjectRef(), productionRef: productionProjectRef() };
-    expect(codes(findings(production(configFor(PROD)), refs))).toContain("project_not_set:supabase/production-project.json");
+  it("fail while the committed Production ref is not set (null), whatever the variables say", () => {
+    expect(codes(findings(production(configFor(PROD)), { developmentRef: DEV, productionRef: null }))).toContain("project_not_set:supabase/production-project.json");
   });
 
   it("fail without auth variables: every missing name is listed", () => {
@@ -137,6 +135,46 @@ describe("key roles and secrets", () => {
       ]));
       expect(all.join()).not.toContain("VITE_HARMLESS");
     }
+  });
+});
+
+describe("shared project (#60): Production and Preview both name the committed shared project", () => {
+  const SHARED: CommittedRefs = { developmentRef: DEV, productionRef: DEV };
+
+  it("Production, Preview and vercel dev builds pass with all six variables naming the shared project", () => {
+    expect(authPreflight(production(configFor(DEV)), SHARED)).toEqual({ platform: "vercel", target: "production", configured: true, findings: [] });
+    expect(findings(preview(configFor(DEV)), SHARED)).toEqual([]);
+    expect(findings({ VERCEL: "1", VERCEL_ENV: "development", ...configFor(DEV) }, SHARED)).toEqual([]);
+  });
+
+  it("the real committed files: Production and Preview accept insurance-ai-dev, and nothing else", () => {
+    const refs = { developmentRef: developmentProjectRef(), productionRef: productionProjectRef() };
+    expect(refs).toEqual({ developmentRef: "pnpqygovifkiblnlxcnd", productionRef: "pnpqygovifkiblnlxcnd" });
+    expect(findings(production(configFor("pnpqygovifkiblnlxcnd")), refs)).toEqual([]);
+    expect(findings(preview(configFor("pnpqygovifkiblnlxcnd")), refs)).toEqual([]);
+    expect(codes(findings(production(configFor(OTHER)), refs))).toContain("wrong_project:SUPABASE_URL");
+  });
+
+  it("another project, URL/ref mismatches, missing settings and wrong key types still fail", () => {
+    for (const env of [production, preview]) {
+      expect(codes(findings(env(configFor(OTHER)), SHARED))).toEqual([
+        "wrong_project:EXPECTED_SUPABASE_PROJECT_REF", "wrong_project:SUPABASE_PROJECT_REF", "wrong_project:SUPABASE_URL", "wrong_project:VITE_SUPABASE_URL",
+      ]);
+      expect(codes(findings(env({ ...configFor(DEV), SUPABASE_URL: `https://${OTHER}.supabase.co` }), SHARED))).toEqual(["frontend_backend_mismatch:VITE_SUPABASE_URL", "wrong_project:SUPABASE_URL"]);
+      expect(codes(findings(env({ ...configFor(DEV), EXPECTED_SUPABASE_PROJECT_REF: OTHER }), SHARED))).toEqual(["wrong_project:EXPECTED_SUPABASE_PROJECT_REF"]);
+      expect(codes(findings(env({ ...configFor(DEV), SUPABASE_SECRET_KEY: "" }), SHARED))).toEqual(["missing_variable:SUPABASE_SECRET_KEY"]);
+      expect(codes(findings(env({ ...configFor(DEV), SUPABASE_SECRET_KEY: PUBLISHABLE }), SHARED))).toEqual(["invalid_secret_key:SUPABASE_SECRET_KEY"]);
+      expect(codes(findings(env({ ...configFor(DEV), VITE_SUPABASE_PUBLISHABLE_KEY: SECRET }), SHARED))).toEqual(["secret_in_browser_variable:VITE_SUPABASE_PUBLISHABLE_KEY"]);
+      expect(codes(findings(env({ ...configFor(DEV), VITE_SUPABASE_PUBLISHABLE_KEY: legacyKey("anon") }), SHARED))).toEqual(["invalid_publishable_key:VITE_SUPABASE_PUBLISHABLE_KEY"]);
+    }
+    expect(codes(findings(production({}), SHARED))).toEqual(AUTH_VARIABLES.map((name) => `missing_variable:${name}`).sort());
+    expect(codes(findings({ VERCEL: "1", ...configFor(DEV) }, SHARED))).toEqual(["unknown_environment:VERCEL_ENV"]);
+    expect(codes(findings({ VERCEL: "1", VERCEL_ENV: "staging", ...configFor(DEV) }, SHARED))).toEqual(["unknown_environment:VERCEL_ENV"]);
+  });
+
+  it("local builds may use the shared project; other server refs still fail", () => {
+    expect(findings(configFor(DEV), SHARED)).toEqual([]);
+    expect(codes(findings({ SUPABASE_PROJECT_REF: OTHER }, SHARED))).toEqual(["wrong_project:SUPABASE_PROJECT_REF"]);
   });
 });
 

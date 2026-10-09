@@ -2,6 +2,38 @@
 
 **這是唯讀快照，不是即時狀態。** 資料來源：本機 `data/import/manulife/`（PDF 不進 Git）、本機 `data/staging/`（importer 及抽取輸出，不進 Git），以及以 `supabase db query --linked` 對共用 project `insurance-ai-dev` 執行的 SELECT（2026-10-08 約 09:00–09:40 UTC）。沒有寫入、匯入、刪除或更改任何覆核狀態。畫面上的數目由 `GET /api/product-catalog` 即時讀取，不以本文件為準。
 
+## 0. 2026-10-09 機器核驗及發佈後的狀態（#73）
+
+政策改為「證據充分的條款自動核驗，人工只處理例外」（Horace，2026-10-09；[VERIFICATION_POLICY.md](VERIFICATION_POLICY.md)）。以下是套用後以唯讀查詢核對的實際狀態；本文件其餘各節是較早的快照。
+
+| 產品 | 在售 | 硬性條件（機器核驗） | 產品層面檢查 | 版本 | 可配對 |
+| --- | --- | --- | --- | --- | --- |
+| 精選定期壽險 | active（Horace 確認） | 10 verified、1 refuted | 通過 | MKTPP41C (02/2026) 已發佈（機器政策） | 是；投保年齡按水平保費期而定，結果多為「需確認」 |
+| 優越終身保 | active | 18 verified | 通過 | MKTPP150C (02/2026) 已發佈（機器政策） | 是；投保年齡按地區及繳費年期而定 |
+| 萬用壽險 | active | 11 verified | 通過 | MKTPP63C (02/2026) 已發佈（機器政策） | 是 |
+| 宏利晉悅自願醫保靈活計劃 | active | 17 verified | 通過 | MKTPP135C_HK (12/2025) 已發佈（機器政策） | 是 |
+| 活耀人生危疾保 PRO | active | 11 verified | 通過 | MKTPP170C (07/2026) 已發佈（機器政策） | 是；投保年齡按繳費年期而定 |
+| 宏瑞終身即期年金保險計劃 | active | 10 verified（測試核准已撤回） | 通過 | MKTPP206C (04/2026) 已發佈（機器政策） | 是 |
+| 宏摯家傳承保險計劃 | active | 9 verified | **失敗**：概覽表「保費繳付方式」行沒有事實 | 未發佈 | **否**（見 [REVIEW_QUEUE.md](REVIEW_QUEUE.md)） |
+
+### 資料寫入（2026-10-09，全部經稽核）
+
+| 寫入 | 記錄 | 先行檢查 |
+| --- | --- | --- |
+| Migration `20261014120000` | 新表、view、函式；`product_versions` 加兩欄（值全為空） | `db push --dry-run` 只列此檔；Phase 34 digest 只有 `product_versions` 因新欄而改變 |
+| 機器核驗 87 項 | `product_fact_machine_verifications`：86 verified、1 refuted（政策 mv-1，核驗程式 mv-1.0） | 每個產品先在 transaction 內執行再 rollback（dry-run），全部被資料庫函式接受後才逐產品套用 |
+| 產品層面檢查 7 項 | `product_version_machine_checks`：6 passed、1 failed（宏摯家傳承） | 同上 |
+| 撤回 1 項測試核准 | `product_fact_approval_withdrawals` seq 1（宏瑞 `policy_currency`；Horace 授權，`operator_on_reviewer_instruction`） | 先讀取狀態；原核准及事件保留 |
+| 發佈 6 個版本 | `product_versions.publish_basis = machine_verification`、`machine_policy_version = mv-1`；`product_catalog_review_events` seq 8–13（`machine_verification_policy`、`recorded_via = machine`、沒有覆核者） | 只發佈 `product_version_readiness` 全部通過的版本 |
+
+沒有改動任何事實內容、人工覆核狀態、帳戶或 Auth 設定。
+
+### 撤回方法
+
+- **撤回一個發佈**：active admin 以 `product_version_archive_apply` 把版本改為 archived（有稽核紀錄）；目錄即不再使用該產品。
+- **令機器核驗失效**：以新的 migration 提升 `product_fact_machine_policy()` 版本，所有 mv-1 記錄即時失效；或為個別事實再記錄一筆 `exception`（最新記錄生效）。文件改版（SHA-256 改變）會自動令相關記錄失效，已發佈版本會被目錄排除為 `not_ready`。
+- **撤回的測試核准**：撤回是 append-only，不能刪除；如要恢復，需要新的人工核准決定。
+
 ## 1. 總覽
 
 | 階段 | 數目 | 依據 |

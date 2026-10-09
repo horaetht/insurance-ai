@@ -786,7 +786,11 @@ Migration：`20261012120000_product_catalog_review_functions.sql`。產品可用
 | `product_version_publish_plan`／`product_version_publish_apply` | `{product_version_id, reviewer_id, note, effective_from?}` | 版本須為 draft／needs_review；同一產品不可已有另一個 published 版本；`approved_by` = 覆核者、`approved_at` = 現在；`effective_from` 只在有文件證據時提供，**不會自動補日期** |
 | `product_version_archive_apply` | `{product_version_id, reviewer_id, note}` | 只限 published → archived；即撤回發佈 |
 
-- **覆核者必須是真人帳戶**：`reviewer_id` 必須是 `agent_profiles` 中 active 的 admin 或 manager。沒有機器覆核者；自動化流程不可以任何人的身份呼叫 apply。
+- **覆核者必須是真人帳戶**：`reviewer_id` 必須是 `agent_profiles` 中 active 的 admin 或 manager。沒有機器覆核者；自動化流程不可以自行作出決定，亦不可以任何人的身份作出對方沒有明確作出的決定。
+- **決定依據及錄入方式（#70，migration `20261013120000_product_catalog_review_basis.sql`）**：每筆事件記錄 `decision_basis` 及 `recorded_via`。
+  - `decision_basis = official_page_checked`（預設）：有人在 `evidence_checked_on` 查核了 `evidence_url`。
+  - `decision_basis = reviewer_attestation`：覆核者在 `evidence_checked_on` 那天作出確認；`evidence_url` 是目錄記錄的官方頁面，**不表示**當天有人瀏覽該頁。
+  - `recorded_via = reviewer`（預設）：覆核者自己錄入。`operator_on_reviewer_instruction`：由其他人（例如自動化流程）按覆核者明確的指示錄入覆核者本人的決定；備註必須寫明。本機覆核 API 不接受 `recorded_via`（一律為 reviewer）。
 - **備註必填**；每次 apply 在同一 transaction 寫入一筆 `product_catalog_review_events`（append-only，表擁有者亦不能 UPDATE／DELETE／TRUNCATE；service_role 只有 SELECT／INSERT，沒有 MAINTAIN）。
 - **可重跑、不重複**：plan 只回傳差異，不寫入；已經是目標狀態時 apply 回傳 `no_change`，不再寫事件。
 - **不改事實**：這些函式不碰 `product_facts` 及其覆核狀態。

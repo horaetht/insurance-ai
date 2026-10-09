@@ -123,6 +123,44 @@ describe("product status", () => {
   });
 });
 
+describe("decision basis and entry channel (#70)", () => {
+  const basis = async () =>
+    (await db.query<Json>("select decision_basis, recorded_via, evidence_checked_on::text as checked from public.product_catalog_review_events order by seq")).rows;
+
+  it("defaults to a page check entered by the reviewer, as in #66", async () => {
+    expect(await ok("product_status_plan", statusRequest())).toMatchObject({ decision_basis: "official_page_checked", recorded_via: "reviewer" });
+    await ok("product_status_apply", statusRequest());
+    expect(await basis()).toEqual([{ decision_basis: "official_page_checked", recorded_via: "reviewer", checked: "2026-10-01" }]);
+  });
+
+  it("records a reviewer attestation entered by an operator, with every other rule unchanged", async () => {
+    const attested = statusRequest({
+      decision_basis: "reviewer_attestation", recorded_via: "operator_on_reviewer_instruction",
+      note: "Reviewer attestation (synthetic); entered by an operator on the reviewer's instruction; site not checked by the operator",
+    });
+    expect(await ok("product_status_plan", attested)).toMatchObject({ to: "active", decision_basis: "reviewer_attestation", recorded_via: "operator_on_reviewer_instruction" });
+    await ok("product_status_apply", attested);
+    expect(await basis()).toEqual([{ decision_basis: "reviewer_attestation", recorded_via: "operator_on_reviewer_instruction", checked: "2026-10-01" }]);
+    // Still a human reviewer, still evidence, still no future date.
+    await ok("product_status_apply", { product_id: productId, reviewer_id: ADMIN, status: "draft", note: "reset" });
+    expect(await refused("product_status_apply", { ...attested, reviewer_id: AGENT })).toBe("reviewer_not_authorized");
+    expect(await refused("product_status_apply", { ...attested, evidence_url: null, evidence_checked_on: null })).toBe("evidence_required");
+    expect(await refused("product_status_apply", { ...attested, evidence_checked_on: "2999-01-01" })).toBe("invalid_request");
+  });
+
+  it("refuses an unknown basis or channel, and records them on publish and archive too", async () => {
+    expect(await refused("product_status_apply", statusRequest({ decision_basis: "ai_checked" }))).toBe("invalid_request");
+    expect(await refused("product_status_apply", statusRequest({ recorded_via: "claude" }))).toBe("invalid_request");
+    expect(await refused("product_status_apply", statusRequest({ decision_basis: 1 }))).toBe("invalid_request");
+    await ok("product_version_publish_apply", publishRequest({ decision_basis: "reviewer_attestation", recorded_via: "operator_on_reviewer_instruction" }));
+    await ok("product_version_archive_apply", { product_version_id: versionId, reviewer_id: ADMIN, note: "rollback", recorded_via: "operator_on_reviewer_instruction" });
+    expect((await basis()).map((r: Json) => [r.decision_basis, r.recorded_via])).toEqual([
+      ["reviewer_attestation", "operator_on_reviewer_instruction"],
+      ["official_page_checked", "operator_on_reviewer_instruction"],
+    ]);
+  });
+});
+
 describe("version publish and archive", () => {
   it("publishes with the reviewer as approver, never inventing a date, and audits it", async () => {
     expect(await ok("product_version_publish_plan", publishRequest())).toMatchObject({ from: "needs_review", to: "published", effective_from: null });

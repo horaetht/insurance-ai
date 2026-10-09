@@ -818,3 +818,22 @@ Migration：`20261012120000_product_catalog_review_functions.sql`。產品可用
 ### 機器核驗（`machine_verify.py`）
 
 唯讀，不寫資料庫、不核准任何事實。對匯出的硬性條件事實逐項核對：本機官方 PDF 的 SHA-256 與資料庫相同、官方網域、證據原文在所記錄的頁、數值中的數字出現在證據原文、須條款確認的閘門、未解決衝突及附帶條件。結果只有 `machine_consistent` 及 `needs_attention`，兩者都**不是**覆核決定：前者只代表原文與數字對得上，不代表表格的欄位對應正確。
+
+## 25. 機器核驗（#73）
+
+Migration：`20261014120000_product_fact_machine_verification.sql`。政策、規則及失效條件見 [VERIFICATION_POLICY.md](VERIFICATION_POLICY.md)。
+
+| 物件 | 作用 |
+| --- | --- |
+| `product_fact_machine_verifications` | append-only 機器判定：`result` verified／refuted／exception、原因、證據位置、事實指紋、文件 hash、政策及核驗程式版本 |
+| `product_version_machine_checks` | append-only 產品層面檢查（例如概覽表有行而沒有事實） |
+| `product_fact_approval_withdrawals` | append-only 人工核准撤回（只限 active admin 授權） |
+| `product_fact_machine_status`（view） | 每項事實最新的機器記錄及其是否仍然有效 |
+| `product_fact_usability`（view） | 每項現行事實的依據：`human_review`、`machine_verification` 或沒有 |
+| `product_version_readiness(id)`／`product_version_readiness_status`（view） | 發佈與目錄載入共用的資格規則 |
+| `product_fact_machine_verify_record`、`product_version_machine_check_record`、`product_fact_approval_withdraw`、`product_version_machine_publish_apply` | service_role 寫入；拒絕代碼 `product_fact_machine:<code>`（`policy_version_mismatch`、`content_mismatch`、`document_changed`、`document_not_found`、`not_ready`、`no_change`…） |
+
+- `product_versions.publish_basis`（`human_review`／`machine_verification`）及 `machine_policy_version`；發佈關卡改為：有真人 `approved_by`，或依機器政策發佈而沒有 `approved_by`。
+- `product_catalog_review_events`：機器決定的 `reviewer_id` 為 NULL，`decision_basis = machine_verification_policy`、`recorded_via = machine`；其他決定必須有覆核者（資料庫檢查）。
+- 人工發佈現在亦須產品在售及投保年齡可用。
+- 目錄載入（`web/server/productCatalog.ts`）讀 `product_fact_usability` 決定哪些事實可用，讀 `product_version_readiness_status` 決定已發佈版本是否仍可使用；每項事實在畫面標示「人工覆核」或「機器核驗（政策、核驗程式版本）」。

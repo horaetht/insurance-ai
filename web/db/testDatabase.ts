@@ -18,7 +18,8 @@ export const FACT_TABLES = ["product_fact_types", "product_condition_keys", "pro
 // relations (#34.2), agent profile audit log (#49).
 export const APPEND_ONLY_TABLES = [
   "product_fact_review_events", "product_fact_authority_events", "product_fact_relations", "agent_profile_events",
-  "product_catalog_review_events",
+  "product_catalog_review_events", "product_fact_machine_verifications", "product_version_machine_checks",
+  "product_fact_approval_withdrawals",
 ];
 // Never deleted, so service_role has SELECT, INSERT and UPDATE only: agent profiles (#49).
 export const NO_DELETE_TABLES = ["agent_profiles"];

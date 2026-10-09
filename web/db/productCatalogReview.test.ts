@@ -4,6 +4,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createDatabase } from "./testDatabase.ts";
+import { makeEntryAgeUsable } from "./readyVersion.ts";
 
 const ADMIN = "00000000-0000-4000-8000-0000000000a1";
 const MANAGER = "00000000-0000-4000-8000-0000000000b1";
@@ -66,7 +67,11 @@ beforeEach(async () => {
   productId = (await db.query<{ id: string }>("insert into public.products (insurer_id, slug, name_zh_hk) values ($1, 'synthetic-term', '合成定期') returning id", [insurer])).rows[0].id;
   versionId = (await db.query<{ id: string }>("insert into public.product_versions (product_id, version_label, status) values ($1, 'SYN-1', 'needs_review') returning id", [productId])).rows[0].id;
   otherVersionId = (await db.query<{ id: string }>("insert into public.product_versions (product_id, version_label, status) values ($1, 'SYN-2', 'needs_review') returning id", [productId])).rows[0].id;
+  // #73: publishing needs a usable entry age (here machine-verified) and an active product (set directly where a test publishes).
+  await makeEntryAgeUsable(db, versionId);
+  await makeEntryAgeUsable(db, otherVersionId);
 });
+const activate = () => db.query("update public.products set status = 'active' where id = $1", [productId]);
 
 describe("reviewer identity", () => {
   it("accepts only an active admin or manager", async () => {
@@ -149,6 +154,7 @@ describe("decision basis and entry channel (#70)", () => {
   });
 
   it("refuses an unknown basis or channel, and records them on publish and archive too", async () => {
+    await activate();
     expect(await refused("product_status_apply", statusRequest({ decision_basis: "ai_checked" }))).toBe("invalid_request");
     expect(await refused("product_status_apply", statusRequest({ recorded_via: "claude" }))).toBe("invalid_request");
     expect(await refused("product_status_apply", statusRequest({ decision_basis: 1 }))).toBe("invalid_request");
@@ -163,6 +169,7 @@ describe("decision basis and entry channel (#70)", () => {
 
 describe("version publish and archive", () => {
   it("publishes with the reviewer as approver, never inventing a date, and audits it", async () => {
+    await activate();
     expect(await ok("product_version_publish_plan", publishRequest())).toMatchObject({ from: "needs_review", to: "published", effective_from: null });
     expect((await version()).status).toBe("needs_review");
     await ok("product_version_publish_apply", publishRequest());
@@ -172,12 +179,14 @@ describe("version publish and archive", () => {
   });
 
   it("keeps a date only when one is given from the evidence", async () => {
+    await activate();
     await ok("product_version_publish_apply", publishRequest({ effective_from: "2026-02-01" }));
     expect((await version()).effective_from).toBe("2026-02-01");
     expect(await refused("product_version_publish_plan", { ...publishRequest(), product_version_id: otherVersionId, effective_from: "2026-2-1" })).toBe("invalid_request");
   });
 
   it("allows only one published version per product, and archive is the rollback", async () => {
+    await activate();
     await ok("product_version_publish_apply", publishRequest());
     expect(await refused("product_version_publish_apply", publishRequest({ product_version_id: otherVersionId }))).toBe("another_version_published");
     expect(await refused("product_version_archive_apply", { product_version_id: otherVersionId, reviewer_id: ADMIN, note: "x" })).toBe("invalid_state");

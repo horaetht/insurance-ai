@@ -24,6 +24,8 @@ const fact = (fact_type: string, value: unknown, extra: Partial<CatalogFact> = {
   conditions: {},
   use: "hard_filter_candidate",
   hard_condition: (extra.use ?? "hard_filter_candidate") === "hard_filter_candidate",
+  basis: "machine_verification",
+  verification: { policy_version: "mv-1", verifier_version: "mv-1.0" },
   conflicts_with: [],
   citations: [citation(3, `合成證據：${fact_type}`)],
   ...extra,
@@ -40,9 +42,9 @@ const product = (slug: string, subcategory: string, facts: CatalogFact[], extra:
   subcategory,
   status: "active",
   official_product_url: null,
-  version: { version_id: "00000000-0000-4000-8000-0000000000f1", version_label: "SYN-1 (01/2026)", status: "published", approved_at: "2026-10-01T00:00:00Z" },
+  version: { version_id: "00000000-0000-4000-8000-0000000000f1", version_label: "SYN-1 (01/2026)", status: "published", approved_at: null, publish_basis: "machine_verification" },
   exclusions: [],
-  fact_counts: { total: facts.length, approved: facts.length, needs_review: 0, usable: facts.length },
+  fact_counts: { total: facts.length, approved: 0, needs_review: 0, machine_verified: facts.length, usable: facts.length },
   facts,
   open_conditions: [],
   ...extra,
@@ -217,6 +219,38 @@ describe("matching: one product", () => {
   it("never outputs a premium, return, percentage or score", () => {
     const text = JSON.stringify([matchProduct(term, client()), matchProduct(term, client({ age: null }))].map((m) => [m.checks.map((c) => c.detail), m.limitations, m.follow_ups]));
     expect(text).not.toMatch(/[%％]|score|分數|回報率|保費為|HKD \d|USD \d/);
+  });
+});
+
+describe("verified product attributes (#73)", () => {
+  const withAttributes = (extra: CatalogFact[] = []) =>
+    product("attr", "life_protection", [
+      fact("entry_age", age(18, 60)),
+      fact("coverage_term", { type: "whole_of_life" }),
+      fact("savings_component", { value: true }),
+      fact("issue_region", { options: ["HK", "MO"] }),
+      fact("policy_currency", { currency: "USD" }, { use: "comparison" }),
+      ...extra,
+    ]);
+
+  it("shows verified product attributes as details with sources, so a fully verified product can be eligible", () => {
+    const match = matchProduct(withAttributes(), client());
+    expect(match.status).toBe("eligible");
+    expect(match.checks.map((c) => c.id)).toEqual(["goals", "entry_age", "policy_currency"]);
+    expect(match.reference_facts.map((f) => f.label).sort()).toEqual(["coverage_term", "issue_region", "savings_component"]);
+    expect(match.reference_facts.every((f) => f.citations.length > 0 && f.basis === "machine_verification")).toBe(true);
+  });
+
+  it("still blocks on an attribute that is not verified, or a type with no rule", () => {
+    const open = { ...withAttributes(), open_conditions: [{ fact_type: "coverage_term", display_name: "保障年期", reason: "needs_review" as const, count: 1 }] };
+    expect(matchProduct(open, client()).status).toBe("needs_confirmation");
+    expect(matchProduct(withAttributes([fact("residency_requirement", { stated: true })]), client()).status).toBe("needs_confirmation");
+  });
+
+  it("keeps the basis of every cited fact", () => {
+    const human = withAttributes().facts.map((f) => (f.fact_type === "entry_age" ? { ...f, basis: "human_review" as const, verification: null } : f));
+    const match = matchProduct({ ...withAttributes(), facts: human }, client());
+    expect(match.checks.find((c) => c.id === "entry_age")!.facts[0]).toMatchObject({ basis: "human_review", verification: null });
   });
 });
 

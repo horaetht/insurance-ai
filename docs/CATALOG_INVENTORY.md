@@ -75,7 +75,9 @@
 - 投保年齡：「精選定期壽險10：16 – 65（適用於首個水平保費期為10年的保單）」、「精選定期壽險20：16 – 55（適用於首個水平保費期為20年的保單）」；
 - 保障年期：至75歲；**保費繳付期：至75歲**；付款／保單貨幣：港元／美元。
 
-所以原文支持：10／20 年是**首個水平保費期**（兩個計劃變體「精選定期壽險10／20」），保費繳付期是至 75 歲；資料庫中 `premium_payment_term {"options": ["10_years", "20_years"]}` 的標籤與表格不符。這是機器核對的發現，**不是覆核決定**：資料庫沒有改動，由覆核者以「更正」處理（建議把該項改為水平保費期的記錄，並保留至 75 歲的保費繳付期）。
+所以原文支持：10／20 年是**首個水平保費期**（兩個計劃變體「精選定期壽險10／20」），保費繳付期是至 75 歲；資料庫中 `premium_payment_term {"options": ["10_years", "20_years"]}` 的標籤與表格不符。這是機器核對的發現，**不是覆核決定**：資料庫沒有改動，由覆核者處理。
+
+**2026-10-09 準備的處理建議**（`docs/REVIEW_QUEUE.md`）：同一版本已另有 `level_premium_period {"options_years": [10, 20]}`（p.2「您的保費於首10或20個保單年度（「首個水平保費期」）內保證不變」）。覆核頁的「更正」只能改數值、條件及面向，不能改事實類型，所以建議**駁回** `premium_payment_term {"options": ["10_years", "20_years"]}`（備註：屬首個水平保費期，見 level_premium_period），並核准 `premium_payment_term {"to_age": 75}` 及 `level_premium_period`。第 3、4 頁其餘 9 項硬性條件與原頁圖像一致。
 
 ## 6. 遠端資料中的測試／示範資料（候選清單，未刪除）
 
@@ -86,6 +88,33 @@
 | 客戶資料 | 資料庫沒有客戶相關 table | 沒有需要清理的項目 |
 
 瀏覽器儲存：app 從未把客戶或示範資料寫入 localStorage／sessionStorage（sessionStorage 只存登入 session，#54），所以沒有需要清理的舊 demo key，沒有加入清理程式。
+
+## 5a. Horace 的人工確認及在售記錄（2026-10-09，#70）
+
+**Horace 的人工確認（2026-10-09）**：(1) 目錄中的產品文件均為最新版本；(2) 目錄中全部 7 個產品仍在售。這是 Horace 的確認，**不是** Claude 獨立核實官網（官網對自動化環境回應 403），亦**不代表**任何產品條款或事實已獲批准。
+
+依此確認，以 `product_status_plan` 先預覽、再以 `product_status_apply` 把 7 款產品由 `draft` 改為 `active`，同一 transaction 寫入稽核紀錄（`product_catalog_review_events` seq 1–7，2026-10-09 10:41:41 UTC）：
+
+| 欄位 | 記錄值 |
+| --- | --- |
+| `reviewer_id` | Horace 的 admin 帳戶（`81dc4f1f-…`，active admin） |
+| `decision_basis` | `reviewer_attestation`：覆核者的確認，不是頁面查核 |
+| `recorded_via` | `operator_on_reviewer_instruction`：由 Claude Code 依 Horace 明確指示錄入 |
+| `evidence_url` | 目錄記錄的官方產品頁（`products.official_product_url`），不代表當日曾瀏覽 |
+| `evidence_checked_on` | 2026-10-09：Horace 作出確認的日期 |
+| `note` | 寫明以上各點及「此確認不代表任何產品條款或事實已獲批准」 |
+
+核對結果：只有 `products` 表改變（Phase 34 digest 其餘 11 項不變）；重新 plan 時 `would_change = false`（重跑不會再寫）；沒有版本被發佈，沒有事實或覆核狀態改變。
+
+**版本沒有發佈**：「文件為最新版本」確認了版本身份，但發佈規則還要求必要條件（投保年齡）已核准；7 款的投保年齡全部仍是 needs_review。宏瑞終身即期年金唯一已核准的事實是 Phase 33 測試核准，不能作為發佈依據。所以 7 款的排除原因現在只剩 `no_published_version`，可配對產品仍是 0。
+
+**撤回方法**（每項都會留下稽核紀錄；不刪除歷史）：
+
+```sql
+select public.product_status_apply(jsonb_build_object(
+  'product_id', '<product id>', 'reviewer_id', '<active admin user_id>', 'status', 'draft',
+  'note', '撤回在售記錄：<原因>'));
+```
 
 ## 6a. 機器核驗（2026-10-08，#66）
 
@@ -105,9 +134,9 @@
 
 ## 7. 尚未處理的工作（供決定，本次沒有執行）
 
-1. **在售狀態**：7 款產品逐一由人確認（官網或宏利內部渠道），記錄確認者、日期及依據，再以 `product_status_apply`（`docs/PRODUCT_FACTS_SCHEMA.md` 第 24 節）改為 active／discontinued。自動化存取官網目前被 403 拒絕（2026-10-08 21:19 UTC 以一般 Chromium 瀏覽器重試，同樣是 Access Denied）。
-2. **版本發佈**：確認每款的適用版本（文件編號、日期、`effective_from`），以 `product_version_publish_apply` 發佈；只在文件寫明時提供日期。
-3. **硬性篩選事實覆核**：87 項 hard_filter 事實，最少每款的投保年齡（`entry_age`）需核准；配對要求每款有已核准的投保年齡，其他已核准的硬性條件未有自動規則前一律顯示「需人工確認」。
+1. ~~在售狀態~~：2026-10-09 已依 Horace 的人工確認記錄為 active（第 5a 節）。
+2. **版本發佈**：文件版本已由 Horace 確認為最新；待投保年齡等必要條件核准後，以 `product_version_publish_apply` 發佈；文件沒有寫明生效日時不填 `effective_from`。
+3. **硬性篩選事實覆核**：87 項 hard_filter 事實，逐項建議見 `docs/REVIEW_QUEUE.md`；最少每款的投保年齡（`entry_age`）需核准，其他已核准的硬性條件未有自動規則前一律顯示「需人工確認」。
 4. **ManuTerm 10／20 年**：見第 5 節。
 5. **Phase 33 測試決定**：決定保留、撤回或重新覆核（第 4 節）。
 6. **附加保障建模**：#2 的待決策項目不變。

@@ -7,7 +7,9 @@
 //   - A product is recommendable only when products.status is "active" (on sale, confirmed by a person), it has
 //     exactly one version that is "published", approved and in effect, the insurer has an official website on record,
 //     and at least one fact of that version is usable.
-//   - A fact is usable only when it is approved, passes product_fact_recommendation_gate (anything but "blocked"), and
+//   - A fact is usable only when it has a basis (product_fact_usability, #73): a valid human approval, or a valid
+//     machine verification under the current policy. It must also pass product_fact_recommendation_gate (anything but
+//     "blocked"), and
 //     has at least one evidence row on an active document of the same product whose https source URL is on the
 //     insurer's official domain and which has a SHA-256. Unusable facts are counted, never sent.
 //   - Facts of products that are not recommendable are never sent; only names, statuses and counts are.
@@ -65,14 +67,24 @@ export function supabaseCatalogRead(baseUrl: string, secret: string, fetchImpl: 
 
 const PRODUCTS_QUERY =
   "products?select=id,slug,name_en,name_zh_hk,category,subcategory,status,official_product_url," +
-  "insurers(official_website),product_versions(id,version_label,status,approved_at,effective_from,effective_to)&order=slug";
+  "insurers(official_website),product_versions(id,version_label,status,approved_at,effective_from,effective_to,publish_basis)&order=slug";
 const FACT_STATUS_QUERY = "product_facts?select=id,product_version_id,fact_type,category,review_status&order=id";
 const FACT_TYPES_QUERY = "product_fact_types?select=fact_type,category,display_name_zh_hk,recommendation_use&order=fact_type,category";
-const factsQuery = (versionIds: string[]) =>
+const factsQuery = (factIds: string[]) =>
   "product_facts?select=id,product_version_id,fact_type,category,fact_aspect,value_jsonb,conditions_jsonb,source_authority,review_status," +
   "product_fact_types(display_name_zh_hk,recommendation_use,requires_human_review,requires_policy_confirmation)," +
   "product_fact_evidence(page_number,source_section,evidence_text,product_documents(id,product_id,document_type,source_url,sha256,active))" +
-  `&review_status=eq.approved&product_version_id=in.(${versionIds.join(",")})&order=id`;
+  `&id=in.(${factIds.join(",")})&order=id`;
+// #73: each current fact's basis (human_review | machine_verification | none) and the shared readiness rule.
+const usabilityQuery = (versionIds: string[]) =>
+  "product_fact_usability?select=product_fact_id,product_version_id,fact_type,category,review_status,recommendation_use,basis,machine_refuted,policy_version,verifier_version" +
+  `&product_version_id=in.(${versionIds.join(",")})&order=product_fact_id`;
+const readinessQuery = (versionIds: string[]) =>
+  `product_version_readiness_status?select=product_version_id,publish_basis,readiness&product_version_id=in.(${versionIds.join(",")})&order=product_version_id`;
+// Readiness blockers that take a published version out of matching. Open hard conditions do not: matching shows them.
+const READINESS_EXCLUDES = new Set(["product_not_active", "entry_age_not_usable", "unresolved_conflicts", "product_check_failed"]);
+const MACHINE_PUBLISH_EXCLUDES = new Set(["product_check_missing", "product_check_stale"]);
+const FACT_ID_CHUNK = 80;
 const relationsQuery = (versionIds: string[]) =>
   `product_fact_relations?select=source_fact_id,target_fact_id&relation_type=eq.conflicts&product_version_id=in.(${versionIds.join(",")})&order=id`;
 
@@ -98,9 +110,14 @@ function publishedVersions(versions: unknown, today: string): CatalogVersion[] {
     .filter((v) => {
       const from = str(v?.effective_from);
       const to = str(v?.effective_to);
-      return v?.status === "published" && str(v?.approved_at) && (!from || from <= today) && (!to || to >= today) && UUID.test(String(v?.id));
+      // Published by a person (approved_at) or by the machine policy (#73); the database enforces which applies.
+      const decided = str(v?.approved_at) || v?.publish_basis === "machine_verification";
+      return v?.status === "published" && decided && (!from || from <= today) && (!to || to >= today) && UUID.test(String(v?.id));
     })
-    .map((v) => ({ version_id: v.id, version_label: str(v.version_label), status: v.status as VersionStatus, approved_at: str(v.approved_at) }));
+    .map((v) => ({
+      version_id: v.id, version_label: str(v.version_label), status: v.status as VersionStatus, approved_at: str(v.approved_at),
+      publish_basis: v.publish_basis === "human_review" || v.publish_basis === "machine_verification" ? v.publish_basis : null,
+    }));
 }
 
 function citationsOf(fact: Record<string, unknown>, productId: string, host: string): Citation[] {
@@ -178,7 +195,7 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
       official_product_url: str(row.official_product_url),
       version: published.length === 1 ? published[0] : null,
       exclusions,
-      fact_counts: { ...counts, usable: 0 },
+      fact_counts: { ...counts, machine_verified: 0, usable: 0 },
       facts: [],
       open_conditions: [],
     };
@@ -188,9 +205,14 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
   // Facts are read only for products that have passed every other rule.
   const candidates = drafts.filter((d) => d.product.exclusions.length === 0);
   const versionIds = candidates.map((d) => d.product.version!.version_id);
-  const [factRows, relationRows] = versionIds.length
-    ? await Promise.all([read(factsQuery(versionIds)), read(relationsQuery(versionIds))])
-    : [[], []];
+  const [usabilityRows, readinessRows, relationRows] = versionIds.length
+    ? await Promise.all([read(usabilityQuery(versionIds)), read(readinessQuery(versionIds)), read(relationsQuery(versionIds))])
+    : [[], [], []];
+  const usability = new Map(usabilityRows.map((row) => [String(row.product_fact_id), row]));
+  const usableIds = usabilityRows.filter((row) => row.basis === "human_review" || row.basis === "machine_verification").map((row) => String(row.product_fact_id));
+  const factRows: Record<string, unknown>[] = [];
+  for (let i = 0; i < usableIds.length; i += FACT_ID_CHUNK) factRows.push(...(await read(factsQuery(usableIds.slice(i, i + FACT_ID_CHUNK)))));
+  const readiness = new Map(readinessRows.map((row) => [String(row.product_version_id), row]));
 
   // product_fact_contractual_gate: a conflict counts while both facts are still needs_review or approved.
   const open = (id: string) => ["needs_review", "approved"].includes(statusById.get(id) ?? "");
@@ -215,13 +237,26 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
       entry.count += 1;
       open.set(key, entry);
     };
-    for (const row of statusRows) {
-      if (String(row.product_version_id) === versionId && row.review_status === "needs_review" && isHard(row)) addOpen(row, "needs_review");
+    // A hard condition with no basis (neither a valid human approval nor a valid machine verification) is open, unless
+    // the machine refuted it against the source (a resolved error, kept out of matching and listed for review).
+    for (const row of usabilityRows) {
+      if (String(row.product_version_id) === versionId && row.basis == null && row.machine_refuted !== true && isHard(row)) addOpen(row, "needs_review");
+    }
+    const ready = readiness.get(versionId)?.readiness as { blockers?: unknown } | undefined;
+    const blockers = Array.isArray(ready?.blockers) ? (ready!.blockers as string[]) : ["readiness_unknown"];
+    const machinePublished = product.version!.publish_basis === "machine_verification";
+    if (blockers.some((b) => READINESS_EXCLUDES.has(b) || b === "readiness_unknown" || (machinePublished && MACHINE_PUBLISH_EXCLUDES.has(b)))) {
+      product.exclusions.push("not_ready");
     }
     for (const row of factRows.filter((f) => f.product_version_id === versionId)) {
       const type = (row.product_fact_types ?? {}) as Record<string, unknown>;
+      const basisRow = usability.get(String(row.id));
+      const basis = basisRow?.basis === "human_review" || basisRow?.basis === "machine_verification" ? basisRow.basis : null;
+      if (!basis) continue;
+      // A fact with a basis is gated like an approved one; the gate's other rules (policy confirmation, adviser-only
+      // types, source authority) apply unchanged.
       const use = recommendationGate(
-        str(row.review_status),
+        "approved",
         str(type.recommendation_use),
         typeof type.requires_human_review === "boolean" ? type.requires_human_review : null,
         typeof type.requires_policy_confirmation === "boolean" ? type.requires_policy_confirmation : null,
@@ -248,12 +283,15 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
         conditions: conditions && typeof conditions === "object" && !Array.isArray(conditions) ? (conditions as Record<string, unknown>) : {},
         use,
         hard_condition: hard,
+        basis,
+        verification: basis === "machine_verification" ? { policy_version: String(basisRow!.policy_version), verifier_version: String(basisRow!.verifier_version) } : null,
         conflicts_with: conflicts.get(String(row.id)) ?? [],
         citations,
       });
     }
     product.facts = facts;
     product.fact_counts.usable = facts.length;
+    product.fact_counts.machine_verified = usabilityRows.filter((r) => String(r.product_version_id) === versionId && r.basis === "machine_verification").length;
     product.open_conditions = [...open.values()].sort((a, b) => a.fact_type.localeCompare(b.fact_type) || a.reason.localeCompare(b.reason));
     if (facts.length === 0) {
       product.exclusions.push("no_usable_facts");

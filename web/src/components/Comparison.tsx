@@ -30,7 +30,7 @@ const OUTCOME_LABELS: Record<CheckOutcome, string> = {
   conflict: "資料衝突",
   missing: "未有已核准資料",
   manual: "需人工確認",
-  pending: "待覆核",
+  pending: "待核驗",
 };
 
 const DOCUMENT_LABELS: Record<string, string> = {
@@ -132,6 +132,7 @@ function MatchCard({ match }: { match: ProductMatch }) {
           <h3>{match.name}</h3>
           <p className="muted">
             {product.name_en && product.name_zh_hk ? `${product.name_en}・` : ""}版本 {product.version?.version_label ?? "未知"}
+            {product.version?.publish_basis === "machine_verification" ? "（依機器核驗政策發佈）" : product.version?.publish_basis === "human_review" ? "（人工覆核發佈）" : ""}
             {product.official_product_url && (
               <>
                 ・
@@ -173,7 +174,7 @@ function MatchCard({ match }: { match: ProductMatch }) {
 
       {match.reference_facts.length > 0 && (
         <details>
-          <summary>其他已覆核資料（只供參考，不用作篩選）（{match.reference_facts.length}）</summary>
+          <summary>產品資料（已核驗，只供參考，不用作篩選）（{match.reference_facts.length}）</summary>
           <ul className="check-list">
             {match.reference_facts.map((fact) => (
               <li key={fact.fact_id}>
@@ -203,9 +204,16 @@ function CheckItem({ check }: { check: Check }) {
   );
 }
 
+// Human review and machine verification are different things and are always labelled as such (#73).
+const basisLabel = (fact: FactRef) =>
+  fact.basis === "human_review"
+    ? "核驗：人工覆核"
+    : `核驗：機器核驗（政策 ${fact.verification?.policy_version}，核驗程式 ${fact.verification?.verifier_version}）`;
+
 function Citations({ fact }: { fact: FactRef }) {
   return (
     <ul className="citation-list" aria-label={`${fact.label} 的來源`}>
+      <li className="citation-basis muted">{basisLabel(fact)}</li>
       {fact.citations.map((citation) => (
         <CitationItem key={`${citation.document_id}-${citation.page_number}-${citation.evidence_text}`} citation={citation} />
       ))}
@@ -243,7 +251,7 @@ function CatalogCoverage({ snapshot }: { snapshot: CatalogSnapshot }) {
             <tr>
               <th scope="col">產品</th>
               <th scope="col">狀態</th>
-              <th scope="col">已核准／全部事實</th>
+              <th scope="col">人工／機器核驗／全部事實</th>
               <th scope="col">未可用的硬性條件</th>
               <th scope="col">未能使用的原因</th>
             </tr>
@@ -266,7 +274,7 @@ function CoverageRow({ product }: { product: CatalogProduct }) {
       <th scope="row">{productName(product)}</th>
       <td>{PRODUCT_STATUS_LABELS[product.status]}</td>
       <td>
-        {counts.approved}／{counts.total}
+        {counts.approved}／{counts.machine_verified}／{counts.total}
       </td>
       <td>{product.exclusions.length > 0 ? "—" : product.open_conditions.reduce((sum, c) => sum + c.count, 0)}</td>
       <td>{product.exclusions.length === 0 ? "可用於配對" : product.exclusions.map((e) => EXCLUSION_LABELS[e]).join("；")}</td>

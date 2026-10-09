@@ -43,11 +43,35 @@ const factRow = (n: number, versionN: number, extra: Record<string, unknown> = {
   product_fact_evidence: [evidence(1)], ...extra,
 });
 
-/** A fake reader: answers by table, records every query. `approved` answers the approved-facts query of candidates. */
+/**
+ * A fake reader: answers by table, records every query. `approved` holds the facts that have a basis (default
+ * human_review; a row may set `basis` / `machine_refuted`); the usability and readiness views are derived from the
+ * tables unless a test gives them.
+ */
 function fakeRead(tables: Record<string, Record<string, unknown>[]>) {
+  const typeOf = (row: Record<string, unknown>) => TYPES.find((t) => t.fact_type === row.fact_type && t.category === row.category);
+  const usability = () => {
+    const withBasis = (tables.approved ?? []).map((row) => ({
+      product_fact_id: row.id, product_version_id: row.product_version_id, fact_type: row.fact_type, category: row.category,
+      review_status: row.review_status, recommendation_use: (row.product_fact_types as { recommendation_use?: unknown } | undefined)?.recommendation_use ?? typeOf(row)?.recommendation_use,
+      basis: row.basis === undefined ? "human_review" : row.basis, machine_refuted: row.machine_refuted ?? false,
+      policy_version: row.basis === "machine_verification" ? "mv-1" : null, verifier_version: row.basis === "machine_verification" ? "mv-1.0" : null,
+    }));
+    const known = new Set(withBasis.map((r) => r.product_fact_id));
+    const without = (tables.product_facts ?? [])
+      .filter((row) => !known.has(row.id) && ["needs_review", "approved"].includes(String(row.review_status)))
+      .map((row) => ({ product_fact_id: row.id, product_version_id: row.product_version_id, fact_type: row.fact_type, category: row.category,
+        review_status: row.review_status, recommendation_use: typeOf(row)?.recommendation_use, basis: null, machine_refuted: row.machine_refuted ?? false }));
+    return [...withBasis, ...without];
+  };
+  const readiness = () => (tables.products ?? []).flatMap((p) => (p.product_versions as { id: string }[]).map((v) => ({ product_version_id: v.id, readiness: { blockers: [] } })));
   const read = vi.fn<CatalogRead>(async (query) => {
-    if (query.includes("review_status=eq.approved")) return tables.approved ?? [];
-    return tables[query.slice(0, query.indexOf("?"))] ?? [];
+    const table = query.slice(0, query.indexOf("?"));
+    const ids = /&id=in\.\(([^)]*)\)/.exec(query);
+    if (table === "product_facts" && ids) return (tables.approved ?? []).filter((row) => ids[1].split(",").includes(String(row.id)));
+    if (table === "product_fact_usability") return tables.product_fact_usability ?? usability();
+    if (table === "product_version_readiness_status") return tables.product_version_readiness_status ?? readiness();
+    return tables[table] ?? [];
   });
   return read;
 }
@@ -65,7 +89,7 @@ describe("loadCatalogSnapshot", () => {
       exclusions: ["product_not_active", "no_published_version"],
       version: null,
       facts: [],
-      fact_counts: { total: 2, approved: 1, needs_review: 1, usable: 0 },
+      fact_counts: { total: 2, approved: 1, needs_review: 1, machine_verified: 0, usable: 0 },
     });
     expect(read.mock.calls.map(([q]) => q.split("?")[0])).toEqual(["products", "product_facts", "product_fact_types"]);
     expect(parseCatalogSnapshot(snapshot).ok).toBe(true);
@@ -112,9 +136,9 @@ describe("loadCatalogSnapshot", () => {
       { document_id: id(901), document_type: "product_brochure", source_url: OFFICIAL_URL, sha256: SHA, page_number: 3, source_section: null, evidence_text: "合成證據" },
     ]);
     expect(product.fact_counts.usable).toBe(2);
-    // Only approved facts of the one published version are asked for.
-    const factsQuery = read.mock.calls.map(([q]) => q).find((q) => q.includes("review_status=eq.approved"))!;
-    expect(factsQuery).toContain(`product_version_id=in.(${id(101)})`);
+    // Content is asked for by id, only for facts with a basis in the one published version.
+    expect(read.mock.calls.map(([q]) => q).find((q) => q.startsWith("product_fact_usability"))).toContain(`product_version_id=in.(${id(101)})`);
+    expect(read.mock.calls.map(([q]) => q).find((q) => q.includes("&id=in.("))).toContain(id(1));
     expect(parseCatalogSnapshot(snapshot).ok).toBe(true);
   });
 
@@ -164,7 +188,8 @@ describe("open hard conditions (#64 review)", () => {
     expect(product.open_conditions).toEqual([{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 2 }]);
     // Unapproved content is never asked for, so it cannot be sent.
     const factQueries = read.mock.calls.map(([q]) => q).filter((q) => q.startsWith("product_facts"));
-    expect(factQueries.filter((q) => q.includes("value_jsonb")).every((q) => q.includes("review_status=eq.approved"))).toBe(true);
+    const contentQueries = factQueries.filter((q) => q.includes("value_jsonb"));
+    expect(contentQueries.every((q) => q.includes("&id=in.(") && !q.includes(id(2)) && !q.includes(id(3)))).toBe(true);
     expect(JSON.stringify(snapshot)).not.toContain(pendingValue);
     expect(parseCatalogSnapshot(snapshot).ok).toBe(true);
   });
@@ -195,6 +220,53 @@ describe("open hard conditions (#64 review)", () => {
     });
     const [product] = (await loadCatalogSnapshot(read, NOW)).products;
     expect(product.facts.map((f) => [f.use, f.hard_condition])).toEqual([["comparison", false]]);
+  });
+});
+
+describe("machine verification basis (#73)", () => {
+  it("sends a machine-verified fact with its basis and versions, and a human-approved one as human_review", async () => {
+    const read = fakeRead({
+      products: [productRow(1)], product_fact_types: TYPES,
+      approved: [factRow(1, 101, { basis: "machine_verification" }), factRow(9, 101, { fact_type: "policy_currency", category: "premium", product_fact_types: { ...HARD, recommendation_use: "comparison" } })],
+    });
+    const [product] = (await loadCatalogSnapshot(read, NOW)).products;
+    expect(product.facts.map((f) => [f.fact_id, f.basis, f.verification])).toEqual([
+      [id(1), "machine_verification", { policy_version: "mv-1", verifier_version: "mv-1.0" }],
+      [id(9), "human_review", null],
+    ]);
+    expect(product.fact_counts.machine_verified).toBe(1);
+  });
+
+  it("keeps a refuted hard condition out of the open conditions, and an unverified or withdrawn one in", async () => {
+    const read = fakeRead({
+      products: [productRow(1)], product_fact_types: TYPES,
+      product_facts: [
+        status(2, "needs_review", "residency_requirement"),
+        { ...status(3, "needs_review", "residency_requirement"), machine_refuted: true },
+        status(4, "approved", "residency_requirement"), // approval withdrawn: no basis
+      ],
+      approved: [factRow(1, 101)],
+    });
+    const [product] = (await loadCatalogSnapshot(read, NOW)).products;
+    expect(product.open_conditions).toEqual([{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 2 }]);
+  });
+
+  it("excludes a published version that fails the shared readiness rule, and accepts a machine publish", async () => {
+    const machine = productRow(1, { product_versions: [version(101, { approved_at: null, publish_basis: "machine_verification" })] });
+    const ok = await loadCatalogSnapshot(fakeRead({ products: [machine], product_fact_types: TYPES, approved: [factRow(1, 101, { basis: "machine_verification" })] }), NOW);
+    expect(ok.products[0]).toMatchObject({ exclusions: [], version: { publish_basis: "machine_verification" } });
+    for (const blockers of [["entry_age_not_usable"], ["product_check_stale"], ["unresolved_conflicts"]]) {
+      const read = fakeRead({ products: [machine], product_fact_types: TYPES, approved: [factRow(1, 101, { basis: "machine_verification" })],
+        product_version_readiness_status: [{ product_version_id: id(101), readiness: { blockers } }] });
+      expect((await loadCatalogSnapshot(read, NOW)).products[0].exclusions, blockers.join()).toEqual(["not_ready"]);
+    }
+    // Open hard conditions are not an exclusion: matching shows them as needs_confirmation.
+    const open = fakeRead({ products: [machine], product_fact_types: TYPES, approved: [factRow(1, 101, { basis: "machine_verification" })],
+      product_version_readiness_status: [{ product_version_id: id(101), readiness: { blockers: ["open_hard_conditions"] } }] });
+    expect((await loadCatalogSnapshot(open, NOW)).products[0].exclusions).toEqual([]);
+    // An unpublished-looking row (neither approved nor machine-published) is never a usable version.
+    const neither = productRow(1, { product_versions: [version(101, { approved_at: null })] });
+    expect((await loadCatalogSnapshot(fakeRead({ products: [neither], product_fact_types: TYPES }), NOW)).products[0].exclusions).toEqual(["no_published_version"]);
   });
 });
 

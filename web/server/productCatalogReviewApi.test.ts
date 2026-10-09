@@ -3,6 +3,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatabase } from "../db/testDatabase.ts";
+import { makeEntryAgeUsable } from "../db/readyVersion.ts";
 import { REVIEW_PREFIX, handleProductFactReviewRequest, reviewErrorFrom, type ReviewRpc, type ReviewService } from "./productFactReview.ts";
 
 const ADMIN = "00000000-0000-4000-8000-0000000000a1";
@@ -86,6 +87,8 @@ describe("publish-gate routes (#66)", () => {
   });
 
   it("publishes and archives a version", async () => {
+    await db.query("update public.products set status = 'active' where id = $1", [productId]);
+    await makeEntryAgeUsable(db, versionId);
     expect((await read(await post(`/versions/${versionId}/publish`, { note: "合成測試", plan: true }))).body.result).toMatchObject({ to: "published", effective_from: null });
     expect((await read(await post(`/versions/${versionId}/publish`, { note: "合成測試" }))).status).toBe(200);
     expect((await read(await post(`/versions/${versionId}/archive`, { note: "撤回" }))).status).toBe(200);

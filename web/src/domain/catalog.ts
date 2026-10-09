@@ -16,6 +16,7 @@ export const EXCLUSIONS = [
   "multiple_published_versions", // more than one: which one applies is ambiguous
   "official_domain_unknown", // the insurer has no official website on record, so sources cannot be checked
   "no_usable_facts", // nothing approved passes the gate with a valid source
+  "not_ready", // the published version no longer meets the shared readiness rule (#73)
 ] as const;
 export type Exclusion = (typeof EXCLUSIONS)[number];
 
@@ -24,7 +25,8 @@ export const EXCLUSION_LABELS: Record<Exclusion, string> = {
   no_published_version: "沒有已核准發佈的產品版本",
   multiple_published_versions: "有多於一個已發佈版本，未能確定適用版本",
   official_domain_unknown: "未有保險公司官方網域記錄，未能核對來源",
-  no_usable_facts: "沒有已核准而且有來源的產品事實",
+  no_usable_facts: "沒有已核驗（人工或機器）而且有來源的產品事實",
+  not_ready: "已發佈版本不再符合使用條件（例如投保年齡的核驗已失效）",
 };
 
 // What a fact may be used for: the result of product_fact_recommendation_gate (docs/PRODUCT_FACTS_SCHEMA.md §10).
@@ -75,6 +77,9 @@ export interface CatalogFact {
   // The fact type is a hard (eligibility) condition (product_fact_types.recommendation_use = hard_filter), whatever
   // use the gate allows. A hard condition that is not usable as hard_filter_candidate still needs a person.
   hard_condition: boolean;
+  // How the fact became usable (#73): a person's approval, or a valid machine verification (policy and verifier version).
+  basis: "human_review" | "machine_verification";
+  verification: { policy_version: string; verifier_version: string } | null;
   // Ids of facts this one is in an unresolved conflicts relation with (product_fact_contractual_gate).
   conflicts_with: string[];
   citations: Citation[];
@@ -84,7 +89,7 @@ export interface CatalogFact {
 // evidence of an unapproved fact never leave the server. Rejected and superseded facts are not conditions any more and
 // are never reported; a fact type with only such facts is simply absent.
 export const OPEN_CONDITION_REASONS = [
-  "needs_review", // a current fact of this type is not reviewed yet
+  "needs_review", // a current fact of this type has no valid human approval and no valid machine verification
   "no_usable_source", // approved, but no evidence on an active, hashed, official document of this product
   "not_usable_for_filtering", // approved, but the gate does not allow it as a filter (e.g. policy confirmation pending)
 ] as const;
@@ -102,12 +107,15 @@ export interface CatalogVersion {
   version_label: string | null;
   status: VersionStatus;
   approved_at: string | null;
+  // Who published it: a person (human_review) or the machine verification policy (#73). Null for older rows.
+  publish_basis: "human_review" | "machine_verification" | null;
 }
 
 export interface FactCounts {
   total: number;
   approved: number;
   needs_review: number;
+  machine_verified: number;
   usable: number;
 }
 
@@ -194,6 +202,10 @@ function validFact(value: unknown): value is CatalogFact {
     FACT_USES.includes(value.use as FactUse) &&
     value.use !== "blocked" &&
     typeof value.hard_condition === "boolean" &&
+    (value.basis === "human_review" || value.basis === "machine_verification") &&
+    (value.basis === "machine_verification"
+      ? isObject(value.verification) && isString(value.verification.policy_version) && isString(value.verification.verifier_version)
+      : value.verification === null) &&
     Array.isArray(value.conflicts_with) &&
     value.conflicts_with.every(isString) &&
     Array.isArray(value.citations) &&
@@ -234,13 +246,15 @@ function validProduct(value: unknown): value is CatalogProduct {
         isString(version.version_id) &&
         isNullableString(version.version_label) &&
         VERSION_STATUSES.includes(version.status as VersionStatus) &&
-        isNullableString(version.approved_at))) &&
+        isNullableString(version.approved_at) &&
+        (version.publish_basis === null || version.publish_basis === "human_review" || version.publish_basis === "machine_verification"))) &&
     Array.isArray(exclusions) &&
     exclusions.every((e) => EXCLUSIONS.includes(e as Exclusion)) &&
     isObject(counts) &&
     isCount(counts.total) &&
     isCount(counts.approved) &&
     isCount(counts.needs_review) &&
+    isCount(counts.machine_verified) &&
     isCount(counts.usable) &&
     Array.isArray(facts) &&
     facts.every(validFact) &&

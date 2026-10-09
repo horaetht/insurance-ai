@@ -20,6 +20,8 @@ const fact = {
   conditions: {},
   use: "hard_filter_candidate",
   hard_condition: true,
+  basis: "machine_verification",
+  verification: { policy_version: "mv-1", verifier_version: "mv-1.0" },
   conflicts_with: [],
   citations: [citation],
 };
@@ -32,9 +34,9 @@ const recommendable = {
   subcategory: "life_protection",
   status: "active",
   official_product_url: null,
-  version: { version_id: "00000000-0000-4000-8000-0000000000f1", version_label: "SYN", status: "published", approved_at: "2026-10-01T00:00:00Z" },
+  version: { version_id: "00000000-0000-4000-8000-0000000000f1", version_label: "SYN", status: "published", approved_at: null, publish_basis: "machine_verification" },
   exclusions: [],
-  fact_counts: { total: 1, approved: 1, needs_review: 0, usable: 1 },
+  fact_counts: { total: 1, approved: 0, needs_review: 0, machine_verified: 1, usable: 1 },
   facts: [fact],
   open_conditions: [],
 };
@@ -60,6 +62,10 @@ describe("parseCatalogSnapshot", () => {
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [] })).ok).toBe(false);
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, exclusions: ["made_up"] })).ok).toBe(false);
     expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [{ ...fact, hard_condition: undefined }] })).ok).toBe(false);
+    // #73: a fact must say how it became usable, and a machine basis must name its policy and verifier.
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [{ ...fact, basis: "model_confidence" }] })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [{ ...fact, verification: null }] })).ok).toBe(false);
+    expect(parseCatalogSnapshot(snapshot({ ...recommendable, facts: [{ ...fact, basis: "human_review", verification: null }] })).ok).toBe(true);
   });
 
   it("accepts open conditions only as type, reason and a positive count, and only on a recommendable product", () => {

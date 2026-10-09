@@ -1,1 +1,3 @@
 pypdf==6.19.0
+# Machine verification (#73): table and character-position parsing of the official PDFs. MIT licence.
+pdfplumber==0.11.10

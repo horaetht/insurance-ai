@@ -23,6 +23,8 @@ export interface FactRef {
   fact_id: string;
   label: string;
   citations: Citation[];
+  basis: CatalogFact["basis"];
+  verification: CatalogFact["verification"];
 }
 
 export interface Check {
@@ -71,8 +73,17 @@ export const SUBCATEGORY_GOALS: Record<string, readonly string[]> = {
 const LONG_TERM_SUBCATEGORIES = new Set(["savings", "retirement"]);
 const SHORT_TERM_YEARS = 3;
 
-// Every product needs an approved entry-age condition before it can be eligible.
+// Every product needs a usable (human-approved or machine-verified) entry-age condition before it can be eligible.
 const REQUIRED_HARD_FILTERS = ["entry_age"] as const;
+
+// Hard conditions that describe the product rather than the client (#73): the interview records nothing to check them
+// against, so once verified they are product details shown with their source, not checks that can never pass.
+// Unverified ones stay open conditions; a type not listed here or ruled below still needs a person.
+export const PRODUCT_ATTRIBUTE_TYPES: ReadonlySet<string> = new Set([
+  "coverage_term", "premium_payment_term", "whole_life_or_term", "savings_component", "product_type", "age_basis",
+  "premium_frequency", "plan_options", "deductible_options", "annuity_type", "vhis_certification", "minimum_nominal_amount",
+  "issue_region", "payment_currencies",
+]);
 
 const ALWAYS_LIMITATIONS = [
   "沒有正式報價：不顯示保費，亦未核對保費是否在預算之內。",
@@ -80,7 +91,9 @@ const ALWAYS_LIMITATIONS = [
 ];
 
 const factLabel = (fact: CatalogFact) => fact.display_name ?? fact.fact_type;
-const ref = (fact: CatalogFact): FactRef => ({ fact_id: fact.fact_id, label: factLabel(fact), citations: fact.citations });
+const ref = (fact: CatalogFact): FactRef => ({
+  fact_id: fact.fact_id, label: factLabel(fact), citations: fact.citations, basis: fact.basis, verification: fact.verification,
+});
 
 const UNIT_YEARS: Record<string, number> = { years: 1, year: 1, months: 1 / 12, month: 1 / 12, days: 1 / 365, day: 1 / 365 };
 
@@ -173,7 +186,7 @@ function currencyCheck(facts: CatalogFact[], preferred: string | null): Check {
 }
 
 const OPEN_DETAIL: Record<OpenCondition["reason"], (count: number) => string> = {
-  needs_review: (n) => `有 ${n} 項此類硬性條件尚未覆核；內容不在此顯示，覆核前不能視為符合。`,
+  needs_review: (n) => `有 ${n} 項此類硬性條件尚未經人工覆核或機器核驗；內容不在此顯示，核驗前不能視為符合。`,
   no_usable_source: (n) => `有 ${n} 項此類硬性條件已核准，但沒有可核對的官方來源，不能使用。`,
   not_usable_for_filtering: (n) => `有 ${n} 項此類硬性條件已核准，但仍未可用作篩選（例如須保單條款確認）。`,
 };
@@ -226,7 +239,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   }
 
   // Any other approved hard condition has no automatic rule yet: it needs a person, never a silent pass.
-  const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, "policy_currency"]);
+  const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, "policy_currency", ...PRODUCT_ATTRIBUTE_TYPES]);
   for (const fact of hard.filter((f) => !ruled.has(f.fact_type))) {
     checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [ref(fact)] });
   }
@@ -279,7 +292,8 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   const status: MatchStatus = failed ? "ineligible" : open ? "needs_confirmation" : "eligible";
   if (status === "needs_confirmation") limitations.unshift("有條件未能確認：不可視為符合資格。");
 
-  const used = new Set([...hardFacts, ...currencyFacts].map((f) => f.fact_id));
+  // Usable product attributes are reference details (with their sources), never silent passes of a client check.
+  const used = new Set([...hardFacts.filter((f) => !(PRODUCT_ATTRIBUTE_TYPES.has(f.fact_type) && f.use === "hard_filter_candidate")), ...currencyFacts].map((f) => f.fact_id));
   return {
     product,
     name: productName(product),

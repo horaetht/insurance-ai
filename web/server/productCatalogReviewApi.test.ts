@@ -71,6 +71,13 @@ describe("publish-gate routes (#66)", () => {
     expect(await status()).toBe("draft");
   });
 
+  it("passes a decision basis but never an entry channel from the request (#70)", async () => {
+    const plan = await read(await post(`/products/${productId}/status`, { ...statusBody, decision_basis: "reviewer_attestation", plan: true }));
+    expect(plan.body.result).toMatchObject({ decision_basis: "reviewer_attestation", recorded_via: "reviewer" });
+    expect((await read(await post(`/products/${productId}/status`, { ...statusBody, recorded_via: "operator_on_reviewer_instruction" }))).body.error).toBe("bad_request");
+    expect((await read(await post(`/products/${productId}/status`, { ...statusBody, decision_basis: "guess" }))).body.error).toBe("bad_request");
+  });
+
   it("maps evidence refusals to fixed codes", async () => {
     expect((await read(await post(`/products/${productId}/status`, { status: "active", note: "x" }))).body.error).toBe("evidence_required");
     expect((await read(await post(`/products/${productId}/status`, { ...statusBody, evidence_url: "https://example.test/a" }))).body.error).toBe("evidence_not_official");

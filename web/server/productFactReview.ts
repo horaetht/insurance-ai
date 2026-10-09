@@ -198,10 +198,11 @@ export function parseActionBody(action: Action, body: unknown): Parsed<Record<st
 // #66: publish-gate bodies → database request (without the target id / reviewer_id, which the server adds).
 type CatalogAction = "status" | "publish" | "archive";
 const CATALOG_FIELDS: Record<CatalogAction, readonly string[]> = {
-  status: ["status", "note", "evidence_url", "evidence_checked_on", "plan"],
-  publish: ["note", "effective_from", "plan"],
-  archive: ["note"],
+  status: ["status", "note", "evidence_url", "evidence_checked_on", "decision_basis", "plan"],
+  publish: ["note", "effective_from", "decision_basis", "plan"],
+  archive: ["note", "decision_basis"],
 };
+// recorded_via is not accepted here: a reviewer using this local API enters the decision themself (#70).
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseCatalogBody(action: CatalogAction, body: unknown): Parsed<{ plan: boolean; request: Record<string, unknown> }> {
@@ -222,6 +223,9 @@ export function parseCatalogBody(action: CatalogAction, body: unknown): Parsed<{
     return { ok: false, detail: "evidence_url must be text" };
   }
   if (action === "status" && typeof body.status !== "string") return { ok: false, detail: "status must be text" };
+  if (body.decision_basis !== undefined && body.decision_basis !== "official_page_checked" && body.decision_basis !== "reviewer_attestation") {
+    return { ok: false, detail: "decision_basis must be official_page_checked or reviewer_attestation" };
+  }
   const request: Record<string, unknown> = {};
   for (const key of CATALOG_FIELDS[action]) if (key !== "plan" && body[key] !== undefined) request[key] = body[key];
   return { ok: true, value: { plan: body.plan === true, request } };

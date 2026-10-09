@@ -22,6 +22,7 @@ from scripts.product_ingestion.verify.rules import Verdict, canonical, squash
 
 OFFICIAL_HOST = "www.manulife.com.hk"
 ROW_TYPES = ("entry_age", "coverage_term", "policy_currency", "minimum_nominal_amount", "premium_frequency", "payment_currencies")
+MATRIX_TYPES = ("premium_frequency", "minimum_premium")  # from the minimum-premium matrix when the brochure has one (#76)
 
 
 class Library:
@@ -186,6 +187,32 @@ def verify_row_type(fact_type, facts, library):
     location = dict(row.location, cells=[c[0] for c in row.cells])
     if expected is None:
         return {f["fact_id"]: Verdict("exception", ["summary_row_not_parsed"], [location], f"row:{fact_type}") for f in facts}
+    return judge(fact_type, facts, expected, location, f"row:{fact_type}", row.location["source"] in ("ruled_table", "line_geometry"))
+
+
+def find_matrix_for(facts, library):
+    """The minimum-premium matrix on the facts' evidence pages, else anywhere in the same documents (#76)."""
+    candidates = list(dict.fromkeys(loc for fact in facts for loc in evidence_locations(fact)))
+    for filename in list(dict.fromkeys(f for f, _ in candidates)):
+        candidates += [(filename, n) for n in range(1, library.page_count(filename) + 1) if (filename, n) not in candidates]
+    for filename, number in candidates:
+        matrix = rules.find_matrix(Layouts(library), filename, number)
+        if matrix is not None:
+            return matrix
+    return None
+
+
+def verify_matrix_type(fact_type, facts, library, matrix, policy_currencies):
+    """The matrix must list exactly the product's policy currencies (each policy_currency fact), else nothing passes."""
+    listed = {a["currency"] for _t, _f, amounts in matrix.cells for a in amounts}
+    if not policy_currencies or any(set(c) != listed for c in policy_currencies):
+        return {f["fact_id"]: Verdict("exception", ["matrix_currencies_differ_from_policy_currency"], [matrix.location], f"matrix:{fact_type}")
+                for f in facts}
+    return judge(fact_type, facts, rules.matrix_entries(matrix, fact_type), matrix.location, f"matrix:{fact_type}", True)
+
+
+def judge(fact_type, facts, expected, location, method, refutable):
+    """Verdicts for all facts of one type against what the source supports, judged together (completeness)."""
     expected_keys = {entry_key(c, v): (c, v) for c, v in expected}
     stored = {f["fact_id"]: entry_key(f.get("conditions"), f["value"]) for f in facts}
     supported = {fid for fid, key in stored.items() if key in expected_keys}
@@ -195,15 +222,15 @@ def verify_row_type(fact_type, facts, library):
         fid = fact["fact_id"]
         if fid in supported:
             if missing:
-                verdicts[fid] = Verdict("exception", ["row_has_variants_not_stored:" + json.dumps(missing, ensure_ascii=False)], [location], f"row:{fact_type}")
+                verdicts[fid] = Verdict("exception", ["row_has_variants_not_stored:" + json.dumps(missing, ensure_ascii=False)], [location], method)
             else:
-                verdicts[fid] = Verdict("verified", [], [location], f"row:{fact_type}")
+                verdicts[fid] = Verdict("verified", [], [location], method)
             continue
         same_conditions = [v for c, v in expected if (c or {}) == (fact.get("conditions") or {})]
-        if same_conditions and row.location["source"] in ("ruled_table", "line_geometry"):
-            verdicts[fid] = Verdict("refuted", ["summary_row_gives:" + json.dumps(same_conditions, ensure_ascii=False)], [location], f"row:{fact_type}")
+        if same_conditions and refutable:
+            verdicts[fid] = Verdict("refuted", ["summary_row_gives:" + json.dumps(same_conditions, ensure_ascii=False)], [location], method)
         else:
-            verdicts[fid] = Verdict("exception", ["not_supported_by_row"], [location], f"row:{fact_type}")
+            verdicts[fid] = Verdict("exception", ["not_supported_by_row"], [location], method)
     return verdicts
 
 
@@ -359,8 +386,13 @@ def verify_product(facts, library):
         if fact.get("review_status") not in ("needs_review", "approved"):
             continue
         by_type[fact["fact_type"]].append(fact)
+    matrix = find_matrix_for(by_type.get("premium_frequency", []) + by_type.get("minimum_premium", []), library) \
+        if by_type.get("premium_frequency") or by_type.get("minimum_premium") else None
     for fact_type, group in by_type.items():
-        if fact_type in ROW_TYPES or fact_type == "premium_payment_term":
+        if fact_type in MATRIX_TYPES and matrix is not None:
+            currencies = [f["value"].get("options") or [f["value"].get("currency")] for f in by_type.get("policy_currency", [])]
+            verdicts.update(verify_matrix_type(fact_type, group, library, matrix, currencies))
+        elif fact_type in ROW_TYPES or fact_type == "premium_payment_term":
             verdicts.update(verify_row_type(fact_type, group, library))
         elif fact_type in TEXT_RULES:
             for fact in group:
@@ -417,6 +449,15 @@ def product_checks(facts, library):
             checks.append({"check": f"row_without_fact:{fact_type}", "result": "failed", "location": row.location})
         elif row is not None:
             checks.append({"check": f"row_has_fact:{fact_type}", "result": "passed", "location": row.location})
+    # A minimum-premium matrix in the brochure (#76) carries two fact types; both must have been extracted.
+    brochures = [f for f in documents if library.documents.get(f, {}).get("document", {}).get("document_type") == "product_brochure"]
+    matrix = next((m for f in brochures for n in range(1, library.page_count(f) + 1)
+                   for m in [rules.find_matrix(Layouts(library), f, n)] if m is not None), None)
+    if matrix is not None:
+        for fact_type in MATRIX_TYPES:
+            ok = fact_type in present
+            checks.append({"check": f"matrix_{'has' if ok else 'without'}_fact:{fact_type}", "result": "passed" if ok else "failed",
+                           "location": {k: matrix.location[k] for k in ("document", "page", "row", "header", "source")}})
     if not any(c["check"] == "row_has_fact:entry_age" for c in checks):
         checks.append({"check": "entry_age_row_found", "result": "failed"})
     return checks

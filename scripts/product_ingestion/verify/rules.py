@@ -9,7 +9,9 @@ import re
 from dataclasses import dataclass, field
 
 POLICY_VERSION = "mv-1"
-VERIFIER_VERSION = "mv-1.0"
+# mv-1.1 (#76): adds the payment-mode × payment-term × currency matrix (premium_frequency, minimum_premium). Every rule
+# of mv-1.0 is unchanged; tests/test_verify_real_pdfs.py checks that mv-1.0 verdicts are reproduced.
+VERIFIER_VERSION = "mv-1.1"
 
 # Summary-table row labels (first column) and the hard fact type each row carries.
 ROW_LABELS = {
@@ -313,6 +315,126 @@ def payment_term_entries(row):
     if len(values) == 1 or len({repr(v) for v in values}) == 1:
         v = values[0]
         return [({}, {"options": [v]} if isinstance(v, str) else v)]
+    return None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Minimum premium matrix (#76): the payment-mode row whose value cell is the header 最低保費要求, with one sub-row per
+# payment mode (每年／每半年／每季／每月) under the payment-term columns. A single-premium column is one merged cell
+# ending in （整付保費）: paid once, so it belongs to no sub-row.
+
+MATRIX_ROW = "保費繳付方式"
+MATRIX_HEADER = "最低保費要求"
+SINGLE_MARK = "（整付保費）"
+_MONEY_CELL = re.compile(r"(?:[\d,]+(?:港元|美元|人民幣|加元|澳元|英鎊|新加坡元)／)*[\d,]+(?:港元|美元|人民幣|加元|澳元|英鎊|新加坡元)")
+
+
+@dataclass
+class Matrix:
+    page: int
+    document: str
+    # [(term, frequency or None, amounts)]; frequency None only for the single-premium merged cell
+    cells: list
+    location: dict
+
+
+def _amounts_exact(text):
+    """Amounts of a cell that is nothing but a money list (each currency once), else None."""
+    if not _MONEY_CELL.fullmatch(text):
+        return None
+    amounts = parse_amounts(text)
+    if len({a["currency"] for a in amounts}) != len(amounts) or any(f"{a['amount']:,}" not in text for a in amounts):
+        return None
+    return amounts
+
+
+def find_matrix(layouts, document, page):
+    """The minimum-premium matrix on a page as Matrix, or None when absent or not parsed without ambiguity."""
+    layout = layouts.page(document, page)
+    if layout is None:
+        return None
+    lines = layout.lines
+    start = next((i for i, line in enumerate(lines)
+                  if [squash(c.text) for c in line.cells()[:2]] == [MATRIX_ROW, MATRIX_HEADER]), None)
+    if start is None:
+        return None
+    label_x = lines[start].cells()[0].x0
+    value_x = lines[start].cells()[1].x0
+    headers = header_columns(layouts, document, page)
+    terms = {text: parse_payment_term(text) for text, _x0, _x1 in headers}
+    if not headers or not all(isinstance(t, str) for t in terms.values()):
+        return None
+    # Sub-rows: payment-mode labels in the label column, until the next label-column text that is not one.
+    bands, end = [], None
+    for line in lines[start + 1:]:
+        first = line.cells()[0]
+        if first.x0 > label_x + 4:
+            continue
+        word = squash(first.text)
+        if word in FREQUENCIES:
+            bands.append((FREQUENCIES[word], word, line.top))
+            continue
+        end = line.top
+        break
+    if not bands or len({b[0] for b in bands}) != len(bands):
+        return None
+    end = float("inf") if end is None else end
+    # Every value cell between the first sub-row and the end, by column (header geometry) and sub-row (line position).
+    texts = {}
+    for line in lines[start + 1:]:
+        if not bands[0][2] - 2 <= line.top < end:
+            continue
+        band = [b for b in bands if b[2] - 2 <= line.top][-1]
+        for cell in line.cells():
+            if cell.x0 < value_x - 8:
+                continue  # the label column
+            column = _column_for(headers, cell.x0, cell.x1)
+            if column is None:
+                return None
+            texts.setdefault(column, []).append((line.top, cell.x0, band, squash(cell.text)))
+    cells = []
+    location_cells = []
+    for column, _x0, _x1 in headers:
+        term = terms[column]
+        parts = sorted(texts.get(column, []))
+        whole = "".join(p[3] for p in parts)
+        if term == "single":
+            # One merged cell for the whole row, marked as single premium; nothing else in the column.
+            if not whole.endswith(SINGLE_MARK):
+                return None
+            amounts = _amounts_exact(whole[: -len(SINGLE_MARK)])
+            if amounts is None:
+                return None
+            cells.append(("single", None, amounts))
+            location_cells.append({"column": column, "sub_row": None, "text": whole})
+            continue
+        if SINGLE_MARK in whole:
+            return None
+        for code, word, _top in bands:
+            text = "".join(p[3] for p in parts if p[2][0] == code)
+            amounts = _amounts_exact(text) if text else None
+            if amounts is None:
+                return None  # an empty or unreadable cell is not "mode not offered"
+            cells.append((term, code, amounts))
+            location_cells.append({"column": column, "sub_row": word, "text": text})
+    # Every cell lists the same currencies in the same order.
+    if len({tuple(a["currency"] for a in amounts) for _t, _f, amounts in cells}) != 1:
+        return None
+    location = {"document": document, "page": page, "row": MATRIX_ROW, "header": MATRIX_HEADER, "source": "line_geometry_matrix",
+                "columns": [h[0] for h in headers], "sub_rows": [b[1] for b in bands], "cells": location_cells}
+    return Matrix(page, document, cells, location)
+
+
+def matrix_entries(matrix, fact_type):
+    """[(conditions, value)] the matrix supports for premium_frequency or minimum_premium."""
+    if fact_type == "minimum_premium":
+        return [({"premium_payment_term": term} if frequency is None else {"premium_payment_term": term, "payment_frequency": frequency},
+                 {"options": amounts}) for term, frequency, amounts in matrix.cells]
+    if fact_type == "premium_frequency":
+        modes = {}
+        for term, frequency, _amounts in matrix.cells:
+            modes.setdefault(term, []).append("single" if frequency is None else frequency)
+        return [({"premium_payment_term": term}, {"options": codes}) for term, codes in modes.items()]
     return None
 
 

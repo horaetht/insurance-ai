@@ -527,8 +527,11 @@ def minimum_premium_matrix(doc):
         block = re.search(r"最低保費要求(.+?)(?:身心|身故|貨幣轉換|$)", text)
         if not header or not block:
             continue
-        terms = ["single" if t == "整付保費" else f"{int(t[:-1])}_years" for t in _TERM_TOKEN.findall(header.group(1))]
+        labels = _TERM_TOKEN.findall(header.group(1))
+        terms = ["single" if t == "整付保費" else f"{int(t[:-1])}_years" for t in labels]
         regular = [t for t in terms if t != "single"]
+        modes = {term: [] for term in terms}  # payment modes each term column carries, in row order
+        single_cell = None
         for frequency in re.finditer(rf"(每年|每半年|每季|每月)((?:{_MONEY_LIST}(?:（整付保費）)?)+)", block.group(1)):
             groups = re.findall(rf"({_MONEY_LIST})(（整付保費）)?", frequency.group(2))
             singles = [g for g in groups if g[1]]
@@ -537,6 +540,10 @@ def minimum_premium_matrix(doc):
                 continue
             code = {"每年": "annual", "每半年": "semi_annual", "每季": "quarterly", "每月": "monthly"}[frequency.group(1)]
             evidence = frequency.group(0)[:160]
+            for term in regular:
+                modes[term].append((code, frequency.group(1)))
+            if singles:
+                single_cell = singles[0][0] + singles[0][1]
             for term, group in [("single", g) for g in singles] + list(zip(regular, others)):
                 # a single premium is paid once: the row it is printed in is not a payment frequency
                 conditions = {"premium_payment_term": term} if term == "single" else {
@@ -546,6 +553,23 @@ def minimum_premium_matrix(doc):
                            else ")"))
                 facts.append(doc.make("minimum_premium", {"options": money_list(group[0])}, page, frequency, "text",
                                       "medium", conditions, note, evidence=evidence))
+        # The same row as payment modes per term column (#76): the sub-row labels a column has amounts for. The
+        # single-premium column is one merged cell marked （整付保費）: paid once, not in any of the sub-rows.
+        # Evidence must be verbatim page text: the row header with its first sub-row, or the merged cell itself.
+        head = re.search(r"保費繳付方式最低保費要求(?:每年|每半年|每季|每月)", text)
+        for term, label in zip(terms, labels):
+            if term == "single":
+                if single_cell is None:
+                    continue
+                value, evidence = {"options": ["single"]}, single_cell
+            else:
+                if not modes[term] or head is None:
+                    continue
+                value, evidence = {"options": [code for code, _ in modes[term]]}, head.group(0)
+            facts.append(doc.make("premium_frequency", value, page, block, "text", "medium", {"premium_payment_term": term},
+                                  f"計劃概覽 row 保費繳付方式 (header 最低保費要求), column {label}: sub-rows "
+                                  + ("（整付保費） merged cell" if term == "single" else "／".join(w for _, w in modes[term])),
+                                  evidence=evidence))
     return _tag(facts, LAYOUT)
 
 

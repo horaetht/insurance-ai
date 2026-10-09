@@ -837,3 +837,35 @@ Migration：`20261014120000_product_fact_machine_verification.sql`。政策、�
 - `product_catalog_review_events`：機器決定的 `reviewer_id` 為 NULL，`decision_basis = machine_verification_policy`、`recorded_via = machine`；其他決定必須有覆核者（資料庫檢查）。
 - 人工發佈現在亦須產品在售及投保年齡可用。
 - 目錄載入（`web/server/productCatalog.ts`）讀 `product_fact_usability` 決定哪些事實可用，讀 `product_version_readiness_status` 決定已發佈版本是否仍可使用；每項事實在畫面標示「人工覆核」或「機器核驗（政策、核驗程式版本）」。
+
+## 26. 最低保費矩陣及共用的可用來源規則（#76）
+
+### 繳費模式與最低保費（現有 fact schema，不需擴充）
+
+儲蓄計劃「計劃概覽」的「保費繳付方式 ‖ 最低保費要求」一行，按繳費年期分欄、按繳費模式分子行。整付保費欄是一個合併儲存格，以「（整付保費）」標示。這個關係用兩種現有事實表達：
+
+| 事實 | 條件 | 值 | 意思 |
+| --- | --- | --- | --- |
+| `premium_frequency` | `premium_payment_term`（`3_years`…） | `{"options": ["annual", "semi_annual", "quarterly", "monthly"]}` | 該繳費年期可選的繳費模式（子行標籤，按原文次序） |
+| `premium_frequency` | `premium_payment_term: single` | `{"options": ["single"]}` | 整付：一次過繳付，不屬任何子行 |
+| `minimum_premium` | `premium_payment_term` ＋ `payment_frequency` | `{"options": [{"amount", "currency"}, …]}` | **每期**最低保費（例如每月一期），每個保單貨幣各一個金額，照印出的數字 |
+| `minimum_premium` | `premium_payment_term: single` | 同上 | 整付保費的最低金額 |
+
+- 金額**不換算**：各幣種是原文分別列出的門檻，不是匯率換算。每月的最低保費不是年保費，也不會乘以 12。
+- 最低保費只供顧問參考（`recommendation_use = human_review_required`），不是硬性篩選，也不會與客戶預算比較。配對結果仍然寫明「沒有正式報價」。畫面以 `web/src/domain/factText.ts` 重述（例如「3年繳費，每月繳付：每期最低保費（每月一期） 315美元／…」）。
+- 匯入：`category_rules.minimum_premium_matrix` 由同一行產生兩種事實。證據原文必須是該頁的原文：3年／5年欄引「保費繳付方式最低保費要求每年」，整付欄引合併儲存格全文；欄及子行記在 notes 及機器核驗的位置內。重複匯入由 `(product_version_id, semantic_fingerprint)` 唯一索引擋住。
+
+### 可用來源（migration `20261015120000_product_fact_usable_source.sql`）
+
+`product_fact_usability` 新增三欄（原有欄位不變）：
+
+| 欄 | 意思 |
+| --- | --- |
+| `source_usable` | `product_fact_has_usable_source(id)`：最少一項證據有頁碼及原文，而所屬文件屬同一產品、仍然有效（active）、有 SHA-256，網址是保險公司官方網域（`product_official_url`，與 `isOfficialUrl` 相同） |
+| `gate_use` | `product_fact_recommendation_gate` 在有依據時的結果 |
+| `usable` | 有依據（人工核准或有效機器核驗）**而且** `source_usable` **而且** `gate_use <> 'blocked'` |
+
+`product_version_readiness` 改用 `usable` 計算：投保年齡須 `usable` 而且 `gate_use = hard_filter_candidate`；不可用的硬性條件都算待核驗；衝突只計可用的一方。結果多了 `decided_without_usable_source`（有決定但沒有可用來源的硬性條件數目）。兩個發佈函數及目錄載入都讀同一規則：
+
+- 人工核准的證據文件停用後，決定本身保留（`review_status` 及稽核記錄不變），但不再可用。新發佈會被拒絕：人工發佈為 `invalid_state`，機器發佈為 `not_ready`。
+- 已發佈的版本不會被改寫，但 readiness 會出現 `entry_age_not_usable`（若投保年齡失去來源）或 `open_hard_conditions`。目錄載入按既有規則處理：前者排除為 `not_ready`；後者在配對中顯示「需確認」（原因 `no_usable_source`）。

@@ -179,6 +179,7 @@ function MatchCard({ match }: { match: ProductMatch }) {
             {match.reference_facts.map((fact) => (
               <li key={fact.fact_id}>
                 <strong>{fact.label}</strong>
+                {fact.detail && <p className="fact-detail">{fact.detail}</p>}
                 <Citations fact={fact} />
               </li>
             ))}
@@ -198,7 +199,10 @@ function CheckItem({ check }: { check: Check }) {
       </div>
       <p>{check.detail}</p>
       {check.facts.map((fact) => (
-        <Citations key={fact.fact_id} fact={fact} />
+        <div key={fact.fact_id}>
+          {fact.detail && <p className="fact-detail">{fact.detail}</p>}
+          <Citations fact={fact} />
+        </div>
       ))}
     </li>
   );

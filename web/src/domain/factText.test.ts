@@ -25,6 +25,11 @@ describe("factText", () => {
       .toBe("整付保費：整付（一次過繳付）");
   });
 
+  it("restates a supported age basis and says nothing for any other code (#5)", () => {
+    expect(factText({ fact_type: "age_basis", value: { value: "age_nearest_birthday", label_zh: "合成" }, conditions: {} })).toBe("按最接近生日年齡計算");
+    expect(factText({ fact_type: "age_basis", value: { value: "age_last_birthday" }, conditions: {} })).toBeNull();
+  });
+
   it("says nothing rather than guess", () => {
     expect(factText({ fact_type: "minimum_premium", value: money([1, "XYZ"]), conditions: {} })).toBeNull();
     expect(factText({ fact_type: "minimum_premium", value: money([1, "USD"]), conditions: { premium_payment_term: "3_years" } })).toBeNull(); // no mode

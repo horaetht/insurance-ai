@@ -1,6 +1,7 @@
 // Plain-language text for verified product facts (#76). Display only: it restates a fact's own value and conditions,
 // never derives a premium, converts a currency, or compares anything with the client's budget.
 import type { CatalogFact } from "./catalog";
+import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis } from "./client";
 
 // Used when the vocabulary has no Chinese display name (product_fact_types.display_name_zh_hk is null).
 export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
@@ -79,6 +80,10 @@ export function factText(fact: Pick<CatalogFact, "fact_type" | "value" | "condit
   const when = conditionText(fact.conditions);
   if (when === null) return null;
   const prefix = when ? `${when}：` : "";
+  if (fact.fact_type === "age_basis") {
+    const code = (fact.value as { value?: unknown } | null)?.value;
+    return (AGE_BASES as readonly unknown[]).includes(code) ? `${prefix}按${AGE_BASIS_LABELS[code as AgeBasis]}計算` : null;
+  }
   if (fact.fact_type === "premium_frequency") {
     const options = (fact.value as { options?: unknown } | null)?.options;
     if (!Array.isArray(options) || options.length === 0 || !options.every((o) => typeof o === "string" && o in FREQUENCY)) return null;

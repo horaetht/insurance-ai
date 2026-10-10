@@ -69,6 +69,16 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing fields"):
             validate_client(self.client)
 
+    def test_age_basis_is_optional_and_never_defaulted(self):
+        self.assertNotIn("age_basis", self.client)  # older cases: unconfirmed, not actual_age
+        validate_client(self.client)
+        for basis in [None, "actual_age", "age_nearest_birthday", "age_next_birthday"]:
+            self.client["age_basis"] = basis
+            validate_client(self.client)
+        self.client["age_basis"] = "age_last_birthday"
+        with self.assertRaisesRegex(ValueError, "age_basis"):
+            validate_client(self.client)
+
     def test_coverage_state_consistency(self):
         for status, coverage in [("unknown", None), ("none", []), ("some", [])]:
             self.client.update(existing_coverage_status=status, existing_coverage=coverage)

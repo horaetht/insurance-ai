@@ -4,6 +4,7 @@
   "scenarios": [],
   "sex": null,
   "age": null,
+  "age_basis": null,
   "residence": null,
   "occupation_summary": null,
   "dependents": null,

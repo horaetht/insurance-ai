@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ClientProfile } from "../domain/client";
+import { type AgeReadiness, type ClientProfile, ageReadiness } from "../domain/client";
 import {
   type CatalogProduct, type CatalogSnapshot, type Citation, type ProductStatus, EXCLUSION_LABELS, isRecommendable, productName,
 } from "../domain/catalog";
@@ -22,6 +22,11 @@ const MATCH_LABELS: Record<MatchStatus, string> = {
   ineligible: "不符合",
 };
 
+const CANDIDATE_GROUPS = {
+  eligible: "初步條件符合：已檢查的條件全部符合",
+  needs_confirmation: "需確認：有條件未能確認，不可視為符合",
+} as const;
+
 const OUTCOME_LABELS: Record<CheckOutcome, string> = {
   pass: "符合",
   fail: "不符合",
@@ -41,9 +46,19 @@ const DOCUMENT_LABELS: Record<string, string> = {
   regulatory_document: "監管文件",
 };
 
+// Why preliminary matching waits (#5): it needs the insured's age nearest birthday, typed or confirmed by the adviser.
+const AGE_GATE: Record<Exclude<AgeReadiness, "ready">, { text: string; action: string }> = {
+  age_missing: { text: "未填寫受保人投保年齡（最接近生日），未能進行初步配對。", action: "前往填寫投保年齡" },
+  age_unconfirmed: {
+    text: "投保年齡未確認為最接近生日計算（例如由 AI 描述套用），確認前不會進行初步配對。",
+    action: "前往確認投保年齡",
+  },
+};
+
 // Candidate products from the reviewed catalogue only. The catalogue is read once the tab is first opened; matching
-// then runs in the browser on every edit. Errors are shown as they are: there is no demo or fallback result.
-export function Comparison({ client, active }: { client: ClientProfile; active: boolean }) {
+// then runs in the browser on every edit, and only once the age is ready, so a result never outlives the data it was
+// built from. Errors are shown as they are: there is no demo or fallback result.
+export function Comparison({ client, active, onEditAge }: { client: ClientProfile; active: boolean; onEditAge: () => void }) {
   const auth = useAuth();
   const [load, setLoad] = useState<Load>({ kind: "idle" });
   const request = useRef<AbortController | null>(null);
@@ -67,13 +82,20 @@ export function Comparison({ client, active }: { client: ClientProfile; active: 
   useEffect(() => () => request.current?.abort(), []);
 
   const snapshot = load.kind === "ready" ? load.snapshot : null;
-  const result = useMemo(() => (snapshot ? matchCatalog(snapshot, client) : null), [snapshot, client]);
+  const readiness = ageReadiness(client);
+  // An empty catalogue or one with nothing usable is reported whatever the age; product checks wait for the age.
+  const matchable = snapshot ? snapshot.products.some(isRecommendable) : false;
+  const result = useMemo(
+    () => (snapshot && (readiness === "ready" || !matchable) ? matchCatalog(snapshot, client) : null),
+    [snapshot, client, readiness, matchable],
+  );
+  const gate = snapshot && matchable && readiness !== "ready" ? AGE_GATE[readiness] : null;
 
   return (
     <div className="stack">
       <section className="card">
         <div className="card-title-row">
-          <h2>候選產品</h2>
+          <h2>候選產品（初步配對）</h2>
           <button type="button" className="btn-secondary" onClick={() => void fetchCatalog()} disabled={load.kind === "loading"}>
             {load.kind === "loading" ? "讀取中…" : "重新讀取目錄"}
           </button>
@@ -88,6 +110,14 @@ export function Comparison({ client, active }: { client: ClientProfile; active: 
           {load.kind === "loading" && <p className="muted">正在讀取產品目錄…</p>}
           {load.kind === "error" && <p className="field-error">{CATALOG_FAILURE_MESSAGES[load.error]}</p>}
         </div>
+        {gate && (
+          <div className="flag flag-warn age-gate" role="note">
+            <p>{gate.text}</p>
+            <button type="button" className="btn-secondary" onClick={onEditAge}>
+              {gate.action}
+            </button>
+          </div>
+        )}
         {result?.kind === "empty_catalog" && <p className="flag flag-warn">產品目錄沒有任何產品，未能配對。</p>}
         {result?.kind === "no_recommendable_products" && (
           <div className="empty-state compact-empty">
@@ -103,7 +133,20 @@ export function Comparison({ client, active }: { client: ClientProfile; active: 
             {result.candidates.length === 0 ? (
               <p className="flag flag-warn">沒有符合已記錄目標及已覆核條件的候選產品。不會放寬條件。</p>
             ) : (
-              result.candidates.map((match) => <MatchCard key={match.product.product_id} match={match} />)
+              // Kept apart so a product that still needs confirmation is never read as meeting the conditions.
+              (["eligible", "needs_confirmation"] as const).map((status) => {
+                const group = result.candidates.filter((m) => m.status === status);
+                return group.length === 0 ? null : (
+                  <section key={status} className="stack" aria-label={CANDIDATE_GROUPS[status]}>
+                    <h3>
+                      {CANDIDATE_GROUPS[status]}（{group.length}）
+                    </h3>
+                    {group.map((match) => (
+                      <MatchCard key={match.product.product_id} match={match} />
+                    ))}
+                  </section>
+                );
+              })
             )}
             {result.ineligible.length > 0 && (
               <details className="match-group">

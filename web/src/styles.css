@@ -468,6 +468,36 @@ h3 {
   align-content: start;
 }
 
+/* #5: the age field and, for an age not typed there, the confirmation under it. */
+.age-field {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.age-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+}
+
+.age-confirm .btn-secondary,
+.age-gate .btn-secondary {
+  justify-self: start;
+}
+
+.age-gate {
+  display: grid;
+  gap: 8px;
+}
+
+.age-gate p {
+  margin: 0;
+}
+
 .field-head {
   display: flex;
   align-items: center;

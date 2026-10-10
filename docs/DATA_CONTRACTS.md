@@ -22,6 +22,8 @@
 
 使用 `case_id`，不收姓名、電話或身份證。區分可持續預算、風險意願（risk_tolerance）和財務損失承受能力（loss_capacity）。`sex` 為 male（男）、female（女）或 null（未知），只手動記錄，不推斷、不用於生成保費或核保結論。按正式投保文件所需資料確認，不能直接以稱謂或外觀代填。
 
+`age_basis` 記錄 `age` 這個數字按哪種方式計算：actual_age（實際年齡，已滿周歲）、age_nearest_birthday（最接近生日年齡）、age_next_birthday（下次生日年齡）或 null（未確認）。面談表格只有一個「受保人投保年齡（最接近生日）」欄位：顧問在此欄手動輸入有效年齡時記錄為 age_nearest_birthday；清空時年齡及基準均為 null。AI 不輸出或推定基準；套用 AI 識別的年齡時基準為 null，須由顧問按「已確認此數字為最接近生日投保年齡」確認。系統不換算數字，不收集出生日期或評估日期。舊案例沒有此欄位時視為未確認，不默認任何基準。產品配對只在年齡已填（0 是有效年齡）而且已確認為最接近生日年齡後進行；年齡只在客戶與產品的計算方式相同時比較。
+
 `existing_coverage_status` 明確記錄 unknown（未確認）、none（確認沒有保障）或 some（有保障）。unknown 必須配合 `existing_coverage=null`；none 必須配合 `[]`；some 必須配合清單，可暫為 `[]`，這時表示「有保障、詳情待補」，不可當成沒有保障。移除最後一項只清空明細，仍保留 some；需要經理另行選擇狀態。切換至 unknown 或 none 會清除明細。所有摘要及展示必須同時讀取狀態及明細。`health_summary=null` 表示未收集，不能當成健康或可承保。`existing_coverage` 每項需有 `coverage_type`、`source`（personal / employer）、`sum_assured` 及 `currency`；保額未知填 null。
 
 `scenarios` 標記案例用來測試的情境，只可使用 `scripts/validate_data.py` 列出的標籤。`draft_analysis` 只可包含 status、label、reviewed_by、reviewed_at、follow_up_questions、needs_priority、candidate_directions、not_suitable_directions 及 open_items。status=draft 時 label 必須是「草稿，待經理覆核」且不可填核對人；manager_reviewed 必須填核對人與日期。候選方向只寫產品類別和理由，不可寫保費、回報或百分比。

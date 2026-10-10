@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClientProfile } from "./domain/client";
 import { blankClient, hasEntries, missingFields } from "./domain/client";
 import { ClientForm } from "./components/ClientForm";
@@ -49,6 +49,19 @@ export function App() {
   if (presentBlocked && invalidFields.length === 0) setPresentBlocked(false); // re-arm once fixed
   const showBlocked = presentBlocked && invalidFields.length > 0;
   const missingCount = useMemo(() => missingFields(client).length, [client]);
+  // 前往填寫／確認投保年齡 (#5): back to the form with the age field focused once it is visible.
+  const focusAge = useRef(false);
+  const editAge = useCallback(() => {
+    focusAge.current = true;
+    setView("form");
+  }, []);
+  useEffect(() => {
+    if (view !== "form" || !focusAge.current) return;
+    focusAge.current = false;
+    const age = document.getElementById("age-field");
+    age?.scrollIntoView({ block: "center" });
+    age?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
+  }, [view]);
 
   return (
     <div className="app">
@@ -134,7 +147,7 @@ export function App() {
             <NeedsSummary client={client} invalidFields={invalidFields} />
           </div>
           <div hidden={view !== "compare"}>
-            <Comparison client={client} active={view === "compare"} />
+            <Comparison client={client} active={view === "compare"} onEditAge={editAge} />
           </div>
         </main>
       </div>

@@ -76,11 +76,14 @@ const MIN_HIT = 44;
 const AI_PATH = "/api/needs-analysis";
 const CATALOG_PATH = "/api/product-catalog";
 
+// #5: the one age field. Typing into it records the age nearest birthday; an age applied from the AI needs confirming.
+const AGE = "受保人投保年齡（最接近生日）";
+
 // Synthetic interview values typed into the blank form by the tests (#64). Invented; not a fixture the app can load.
 const PROFILES = {
-  basic: { numbers: { 年齡: "29", 受養人數目: "0", 每月收入: "35,000", 每月開支: "25,000" }, goals: ["醫療保障"] },
-  family: { numbers: { 年齡: "38", 受養人數目: "2", 每月收入: "60,000", 每月開支: "42,000", 流動資產: "150,000", 可持續保費預算: "24,000" }, goals: ["人壽保障", "家庭保障"] },
-  short: { numbers: { 年齡: "45", 每月收入: "20,000", 每月開支: "21,000", 幾年後需要用錢: "2" }, goals: ["儲蓄增值"] },
+  basic: { numbers: { [AGE]: "29", 受養人數目: "0", 每月收入: "35,000", 每月開支: "25,000" }, goals: ["醫療保障"] },
+  family: { numbers: { [AGE]: "38", 受養人數目: "2", 每月收入: "60,000", 每月開支: "42,000", 流動資產: "150,000", 可持續保費預算: "24,000" }, goals: ["人壽保障", "家庭保障"] },
+  short: { numbers: { [AGE]: "45", 每月收入: "20,000", 每月開支: "21,000", 幾年後需要用錢: "2" }, goals: ["儲蓄增值"] },
 };
 
 // Synthetic catalogue replies for GET /api/product-catalog. Invented products, URLs and evidence only.
@@ -111,6 +114,9 @@ const CATALOG = {
             hard_condition: true, basis: "machine_verification", verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [], citations: [synCitation(3, "合成證據：投保年齡 18 至 60 歲")] },
           { fact_id: "00000000-0000-4000-8000-000000000102", fact_type: "policy_currency", display_name: "保單貨幣", fact_aspect: null,
             value: { currency: "HKD" }, conditions: {}, use: "comparison", hard_condition: false, basis: "human_review", verification: null, conflicts_with: [], citations: [synCitation(4, "合成證據：保單貨幣港元")] },
+          { fact_id: "00000000-0000-4000-8000-000000000103", fact_type: "age_basis", display_name: null, fact_aspect: null,
+            value: { value: "age_nearest_birthday", label_zh: "最接近生日之年齡" }, conditions: {}, use: "hard_filter_candidate", hard_condition: true, basis: "machine_verification",
+            verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [], citations: [synCitation(3, "合成證據：年齡指最接近生日之年齡")] },
         ],
         // A hard condition still under review: reported by type and count only, so the card can be at most 需確認.
         open_conditions: [{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 1 }],
@@ -128,9 +134,24 @@ const CATALOG = {
             citations: [synCitation(7, "合成證據：提早退保可能取回少於已繳保費")] },
         ],
       }),
+      // #5: a product whose verified age basis differs from the interview's: its entry age is never compared.
+      synProduct(3, {
+        status: "active", exclusions: [], fact_counts: { total: 4, approved: 2, needs_review: 2, machine_verified: 0, usable: 2 },
+        version: { version_id: "00000000-0000-4000-8000-0000000000f3", version_label: "SYN-ACT (01/2026)", status: "published", approved_at: "2026-10-08T08:00:00Z", publish_basis: "human_review" },
+        facts: [
+          { fact_id: "00000000-0000-4000-8000-000000000301", fact_type: "entry_age", display_name: "投保年齡", fact_aspect: null,
+            value: { min: { value: 18, unit: "years" }, max: { value: 65, unit: "years" } }, conditions: {}, use: "hard_filter_candidate",
+            hard_condition: true, basis: "human_review", verification: null, conflicts_with: [], citations: [synCitation(2, "合成證據：投保年齡 18 至 65 歲")] },
+          { fact_id: "00000000-0000-4000-8000-000000000302", fact_type: "age_basis", display_name: null, fact_aspect: null,
+            value: { value: "actual_age", label_zh: "實際年齡" }, conditions: {}, use: "hard_filter_candidate", hard_condition: true, basis: "human_review",
+            verification: null, conflicts_with: [], citations: [synCitation(2, "合成證據：年齡指實際年齡")] },
+        ],
+      }),
     ],
   },
 };
+// Product 1 alone: with an age outside its range there is no candidate at all.
+CATALOG.single = { ...CATALOG.usable, products: [CATALOG.usable.products[0]] };
 
 const viewports = {
   desktop: { width: 1440, height: 900, hasTouch: false },
@@ -216,6 +237,9 @@ const watchAuthMessage = (text) => (page) => page.addInitScript(([key, text]) =>
 
 const tab = (page, name) => page.locator(".tabs").getByRole("button", { name }).click();
 const field = (page, label) => page.locator(".field", { has: page.locator(`label:text-is("${label}")`) });
+// #5: shown under the age field only for an age not typed there (e.g. applied from the AI analysis).
+const ageConfirm = (page) => page.locator(".age-confirm");
+const CONFIRM_AGE = "已確認此數字為最接近生日投保年齡";
 const metric = (page, label) => page.locator(".metric", { hasText: label }).locator("dd").textContent();
 
 // Probes points 21px from the centre in each direction (a 42px box inside the 44px target);
@@ -322,7 +346,7 @@ async function regressions(browser) {
   {
     const page = await open(browser, "ipad-portrait", null);
     check((await page.locator("select").count()) === 0, "blank: a case selector is still shown");
-    for (const label of ["年齡", "每月收入", "每月開支", "流動資產"]) {
+    for (const label of [AGE, "每月收入", "每月開支", "流動資產"]) {
       check((await field(page, label).locator("input").inputValue()) === "", `blank: ${label} prefilled`);
     }
     check((await page.locator(".chips li").count()) === 0, "blank: goals prefilled");
@@ -334,10 +358,18 @@ async function regressions(browser) {
     const summary = await page.locator(".content").innerText();
     check(!summary.includes("需求排序") && !summary.includes("補問清單"), "blank: summary shows a drafted analysis");
     await tab(page, "客戶資料");
+    // #5: one age field, no basis selector; its hint says the number is not converted.
+    check((await page.getByRole("radiogroup", { name: "年齡計算方式" }).count()) === 0, "age: a basis selector is shown");
+    check((await field(page, AGE).innerText()).includes("系統不會自動換算足歲"), "age: field hint missing");
+    check((await ageConfirm(page).count()) === 0, "age: confirmation shown on a blank form");
     await fillProfile(page, PROFILES.basic);
+    check((await ageConfirm(page).count()) === 0, "age: a typed age asked for confirmation");
+    await field(page, AGE).locator("input").fill("31");
+    check((await ageConfirm(page).count()) === 0, "age: an edited typed age asked for confirmation");
     check(await page.getByRole("button", { name: "清除全部" }).isVisible(), "blank: 清除全部 not offered after entries");
     await page.getByRole("button", { name: "清除全部" }).click();
     check((await field(page, "每月收入").locator("input").inputValue()) === "", "blank: 清除全部 kept the income");
+    check((await field(page, AGE).locator("input").inputValue()) === "" && (await ageConfirm(page).count()) === 0, "blank: 清除全部 kept the age");
     check((await page.locator(".chips li").count()) === 0, "blank: 清除全部 kept the goals");
     await page.close();
   }
@@ -482,7 +514,7 @@ async function regressions(browser) {
   //    duplicates are safe, structured fields change only when ticked, and every
   //    failure leaves the client as it was. Keyboard-only confirm; iPad and phone layouts.
   for (const viewport of ["ipad-portrait", "phone"]) {
-    const page = await open(browser, viewport, "basic"); // goals 醫療保障; age 29; dependents 0
+    const page = await open(browser, viewport, "basic", url, { catalog: () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } }) }); // goals 醫療保障; age 29; dependents 0
     const replies = [];
     let calls = 0;
     await page.route(`**${AI_PATH}`, async (route) => {
@@ -522,7 +554,7 @@ async function regressions(browser) {
     const goalsField = page.locator(".field", { has: page.locator('label:text-is("目標（按優先次序）")') });
     const goals = async () =>
       (await goalsField.locator(".chips li").allInnerTexts()).map((t) => t.replace(/\s+|×/g, "").replace(/^\d+/, ""));
-    const age = () => field(page, "年齡").locator("input").inputValue();
+    const age = () => field(page, AGE).locator("input").inputValue();
     const focusedLabel = () =>
       page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim());
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -621,8 +653,21 @@ async function regressions(browser) {
     check(same(await goals(), ["醫療保障", "家庭保障"]), `${viewport}/ai: confirmed goals ${await goals()}`);
     check((await age()) === "30", `${viewport}/ai: ticked age change not applied (${await age()})`);
     const notice = await textOf(panel.locator(".analysis-notice"));
-    check(notice.includes("新增 1 個目標、更新 1 項資料"), `${viewport}/ai: applied notice "${notice}"`);
+    check(notice.includes("新增 1 個目標、更新 1 項資料") && notice.includes("未確認為最接近生日投保年齡"), `${viewport}/ai: applied notice "${notice}"`);
     check(await textarea.evaluate((el) => el === document.activeElement), `${viewport}/ai: focus not returned after confirm`);
+    // #5: the applied age is not the age nearest birthday until confirmed; matching waits for it.
+    check(await ageConfirm(page).isVisible(), `${viewport}/ai: applied age not marked unconfirmed`);
+    await tab(page, "候選比較");
+    const compareView = page.locator(".content > div:not([hidden])");
+    check(await eventually(async () => (await compareView.innerText()).includes("投保年齡未確認為最接近生日計算"), 3000), `${viewport}/ai: matching ran on an unconfirmed age`);
+    check((await page.locator(".match-card").count()) === 0, `${viewport}/ai: candidates shown for an unconfirmed age`);
+    await page.getByRole("button", { name: "前往確認投保年齡" }).click();
+    check(await eventually(() => ageConfirm(page).isVisible(), 3000), `${viewport}/ai: 前往確認投保年齡 did not return to the age`);
+    await ageConfirm(page).getByRole("button", { name: CONFIRM_AGE }).click();
+    check((await ageConfirm(page).count()) === 0, `${viewport}/ai: confirmation kept after confirming`);
+    await tab(page, "候選比較");
+    check(await eventually(async () => (await page.locator(".match-card").count()) > 0, 3000), `${viewport}/ai: no matching after the age was confirmed`);
+    await tab(page, "客戶資料");
 
     // Goals already present are never added twice; earlier goals keep their priority.
     ok(aiResult);
@@ -733,16 +778,68 @@ async function regressions(browser) {
     const note = await compare.innerText();
     check(note.includes("機器核驗不是經理批准") && !note.includes("只使用已人工核准"), "match/usable: verification wording does not follow the gate");
     check(note.includes("與已記錄目標無關：合成測試產品 2"), "match/usable: savings product not listed apart for life goals");
+    // #5: the typed age is the age nearest birthday, the same basis as product 1: compared, citing the age-basis fact in
+    // its own block with its machine verification.
+    let requests = page.catalogRequests.length;
+    const entryCheck = card.locator("li.check", { has: page.locator("strong", { hasText: /^投保年齡$/ }) });
+    check((await entryCheck.innerText()).includes("雙方均按最接近生日年齡"), "match/basis: same basis not compared");
+    const basisBlock = entryCheck.getByRole("list", { name: "年齡計算方式 的來源", exact: true }).locator("xpath=..");
+    const basisText = await basisBlock.innerText();
+    for (const text of ["年齡計算方式", "按最接近生日年齡計算", "合成證據：年齡指最接近生日之年齡", "機器核驗（政策 mv-1"]) {
+      check(basisText.includes(text), `match/basis: age-basis block lacks "${text}"`);
+    }
+    check(!basisText.includes("合成證據：投保年齡"), "match/basis: age-basis block includes the entry-age fact");
+    check(cardText.includes("年齡按本次面談記錄；投保年齡仍須由保險公司確認。"), "match/basis: age limitation missing");
+    check((await compare.innerText()).includes("候選產品（初步配對）"), "match: candidates not called a preliminary match");
+    // Products that still need confirmation are grouped apart from ones meeting every checked condition.
+    check((await compare.innerText()).includes("需確認：有條件未能確認，不可視為符合（2）"), "match/groups: needs-confirmation group missing");
+    check(!(await compare.innerText()).includes("初步條件符合：已檢查的條件全部符合"), "match/groups: an eligible group without an eligible product");
+    // A product counted on another basis: not compared, both bases named, kept as 需確認.
+    const other = page.locator(".match-card", { hasText: "合成測試產品 3" });
+    const otherEntry = other.locator("li.check", { has: page.locator("strong", { hasText: /^投保年齡$/ }) });
+    const otherText = await otherEntry.innerText();
+    check(otherText.includes("計算方式不同") && otherText.includes("實際年齡（已滿周歲）") && otherText.includes("最接近生日年齡"), "match/basis: a different basis was compared");
+    check((await other.locator(".badge").innerText()).trim() === "需確認", "match/basis: a different basis is not 需確認");
     await checkLayout(page, "ipad-portrait/match");
     await page.screenshot({ path: `${outDir}ipad-portrait-compare-results.png`, fullPage: true });
 
-    // The same snapshot, an age outside the reviewed range: no candidate, and the catalogue is not read again.
-    const requests = page.catalogRequests.length;
+    // An age outside product 1's range on the same basis: 不符合; product 3 cannot be compared, so it stays 需確認.
     await tab(page, "客戶資料");
-    await field(page, "年齡").locator("input").fill("70");
+    await field(page, AGE).locator("input").fill("70");
     await tab(page, "候選比較");
-    check(await eventually(async () => (await compare.innerText()).includes("沒有符合已記錄目標及已覆核條件的候選產品"), 3000), "match/ineligible: empty result not stated");
+    check(await eventually(async () => (await compare.innerText()).includes("不符合已覆核條件（1）"), 3000), "match/ineligible: product 1 not excluded at 70");
+    check((await other.isVisible()) && (await otherEntry.innerText()).includes("計算方式不同"), "match/ineligible: a product on another basis was excluded");
     check(page.catalogRequests.length === requests, "match: catalogue re-read on an edit");
+
+    // Clearing the age removes the results at once and leads back to the age field.
+    await tab(page, "客戶資料");
+    await field(page, AGE).locator("input").fill("");
+    await tab(page, "候選比較");
+    check(await eventually(async () => (await compare.innerText()).includes("未填寫受保人投保年齡（最接近生日）"), 3000), "match/gate: missing age not stated");
+    check((await page.locator(".match-card").count()) === 0, "match/gate: results kept after the age was cleared");
+    await page.getByRole("button", { name: "前往填寫投保年齡" }).click();
+    check(await eventually(() => page.evaluate(() => document.activeElement?.closest("#age-field") != null), 3000), "match/gate: the age field is not focused");
+    // 0 is an age, not a blank.
+    await field(page, AGE).locator("input").fill("0");
+    await tab(page, "候選比較");
+    check(await eventually(async () => (await page.locator(".match-card").count()) > 0, 3000), "match/gate: age 0 treated as blank");
+    // A rejected entry on a blank field records nothing, so there is still nothing to match.
+    await tab(page, "客戶資料");
+    await field(page, AGE).locator("input").fill("");
+    await field(page, AGE).locator("input").fill("-5");
+    check((await field(page, AGE).innerText()).includes("不可輸入負數"), "match/gate: invalid age not rejected");
+    await tab(page, "候選比較");
+    check(await eventually(async () => (await compare.innerText()).includes("未填寫受保人投保年齡（最接近生日）"), 3000), "match/gate: matched on a rejected age");
+    check((await page.locator(".match-card").count()) === 0, "match/gate: candidates shown for a rejected age");
+
+    // No candidate at all: product 1 alone and an age outside its range. Stated as such; nothing is relaxed.
+    await tab(page, "客戶資料");
+    await field(page, AGE).locator("input").fill("70");
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.single } });
+    await tab(page, "候選比較");
+    await page.getByRole("button", { name: "重新讀取目錄" }).click();
+    check(await eventually(async () => (await compare.innerText()).includes("沒有符合已記錄目標及已覆核條件的候選產品"), 3000), "match/ineligible: empty result not stated");
+    requests = page.catalogRequests.length;
 
     // Logout (#64): back to the login page, and nothing of the catalogue or the interview stays on screen or is read
     // again; a reload stays on the login page.
@@ -760,7 +857,7 @@ async function regressions(browser) {
   // 9. Long-term product, time frame unknown (#5): an unknown liquidity check with the cited product fact, never 初步條件符合.
   {
     const page = await open(browser, "desktop", null, url, { catalog: () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } }) });
-    await fillProfile(page, { numbers: { 年齡: "45" }, goals: ["儲蓄增值"] });
+    await fillProfile(page, { numbers: { [AGE]: "45" }, goals: ["儲蓄增值"] });
     await tab(page, "候選比較");
     const card = page.locator(".match-card", { hasText: "合成測試產品 2" });
     check(await eventually(() => card.isVisible(), 3000), "match/liquidity: no savings card");
@@ -781,6 +878,8 @@ async function regressions(browser) {
     check((await sources.locator("xpath=ancestor::li[contains(@class, 'check')][1]").innerText()).includes("資金流動性"), "match/liquidity: liquidity_risk fact not on the 資金流動性 check");
     check(!text.includes("一般需求分析提示"), "match/liquidity: a sourced check shown as a general prompt");
     check((await card.locator(".badge").innerText()).trim() === "需確認", "match/liquidity: badge is not 需確認");
+    // #5: product 2 records no age basis, so its entry age is not compared either.
+    check(text.includes("沒有已核驗的產品年齡計算方式"), "match/liquidity: a product without an age basis was compared");
     await page.close();
   }
 }
@@ -1015,7 +1114,7 @@ async function devSmoke(browser) {
   try {
     const page = await open(browser, "desktop", null, dev.resolvedUrls.local[0]);
     check(await page.locator(".topbar").isVisible(), "dev: workspace did not render");
-    check((await page.locator("select").count()) === 0 && (await field(page, "年齡").locator("input").inputValue()) === "", "dev: the app did not start blank");
+    check((await page.locator("select").count()) === 0 && (await field(page, AGE).locator("input").inputValue()) === "", "dev: the app did not start blank");
     await page.getByRole("button", { name: "客戶展示" }).click();
     await page.getByRole("button", { name: /明白/ }).click();
     check(await page.locator(".presentation-body").isVisible(), "dev: presentation did not render");

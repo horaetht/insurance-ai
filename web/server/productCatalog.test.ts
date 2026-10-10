@@ -3,7 +3,7 @@ import { AuthError, type AgentAuth } from "./auth.ts";
 import {
   PAGE_SIZE, createCatalogReadFromEnv, handleProductCatalogRequest, loadCatalogSnapshot, supabaseCatalogRead, type CatalogRead,
 } from "./productCatalog.ts";
-import { parseCatalogSnapshot } from "../src/domain/catalog.ts";
+import { isOfficialUrl, parseCatalogSnapshot, recommendationGate } from "../src/domain/catalog.ts";
 import { TEST_ENV, TEST_REF, TEST_SECRET, TEST_URL } from "./testAuth.ts";
 
 // Synthetic Data API rows, shaped like the PostgREST replies for the queries in productCatalog.ts. Invented ids,
@@ -46,22 +46,44 @@ const factRow = (n: number, versionN: number, extra: Record<string, unknown> = {
 /**
  * A fake reader: answers by table, records every query. `approved` holds the facts that have a basis (default
  * human_review; a row may set `basis` / `machine_refuted`); the usability and readiness views are derived from the
- * tables unless a test gives them.
+ * tables unless a test gives them. source_usable / gate_use / usable follow the database rule
+ * (product_fact_has_usable_source, migration 20261015120000), computed here from the same synthetic rows.
  */
 function fakeRead(tables: Record<string, Record<string, unknown>[]>) {
   const typeOf = (row: Record<string, unknown>) => TYPES.find((t) => t.fact_type === row.fact_type && t.category === row.category);
+  const productOf = (versionId: unknown) =>
+    (tables.products ?? []).find((p) => (p.product_versions as { id: string }[]).some((v) => v.id === versionId));
+  const sourceUsable = (row: Record<string, unknown>) => {
+    const product = productOf(row.product_version_id);
+    const website = (product?.insurers as { official_website?: string } | null)?.official_website;
+    const host = website ? new URL(website).hostname : null;
+    return ((row.product_fact_evidence ?? []) as Record<string, unknown>[]).some((e) => {
+      const d = e.product_documents as Record<string, unknown> | null;
+      return !!d && !!host && d.active === true && d.product_id === product?.id && typeof d.source_url === "string" && isOfficialUrl(d.source_url, host) &&
+        typeof d.sha256 === "string" && /^[0-9a-f]{64}$/.test(d.sha256) && Number(e.page_number) >= 1 && String(e.evidence_text ?? "").trim() !== "";
+    });
+  };
   const usability = () => {
-    const withBasis = (tables.approved ?? []).map((row) => ({
-      product_fact_id: row.id, product_version_id: row.product_version_id, fact_type: row.fact_type, category: row.category,
-      review_status: row.review_status, recommendation_use: (row.product_fact_types as { recommendation_use?: unknown } | undefined)?.recommendation_use ?? typeOf(row)?.recommendation_use,
-      basis: row.basis === undefined ? "human_review" : row.basis, machine_refuted: row.machine_refuted ?? false,
-      policy_version: row.basis === "machine_verification" ? "mv-1" : null, verifier_version: row.basis === "machine_verification" ? "mv-1.0" : null,
-    }));
+    const withBasis = (tables.approved ?? []).map((row) => {
+      const type = (row.product_fact_types ?? {}) as Record<string, unknown>;
+      const basis = row.basis === undefined ? "human_review" : row.basis;
+      const gate = recommendationGate("approved", (type.recommendation_use as string) ?? null, (type.requires_human_review as boolean) ?? null,
+        (type.requires_policy_confirmation as boolean) ?? null, (row.source_authority as string) ?? null);
+      const source = sourceUsable(row);
+      return {
+        product_fact_id: row.id, product_version_id: row.product_version_id, fact_type: row.fact_type, category: row.category,
+        review_status: row.review_status, recommendation_use: type.recommendation_use ?? typeOf(row)?.recommendation_use,
+        basis, machine_refuted: row.machine_refuted ?? false,
+        policy_version: row.basis === "machine_verification" ? "mv-1" : null, verifier_version: row.basis === "machine_verification" ? "mv-1.0" : null,
+        source_usable: source, gate_use: gate, usable: basis != null && source && gate !== "blocked",
+      };
+    });
     const known = new Set(withBasis.map((r) => r.product_fact_id));
     const without = (tables.product_facts ?? [])
       .filter((row) => !known.has(row.id) && ["needs_review", "approved"].includes(String(row.review_status)))
       .map((row) => ({ product_fact_id: row.id, product_version_id: row.product_version_id, fact_type: row.fact_type, category: row.category,
-        review_status: row.review_status, recommendation_use: typeOf(row)?.recommendation_use, basis: null, machine_refuted: row.machine_refuted ?? false }));
+        review_status: row.review_status, recommendation_use: typeOf(row)?.recommendation_use, basis: null, machine_refuted: row.machine_refuted ?? false,
+        source_usable: false, gate_use: null, usable: false }));
     return [...withBasis, ...without];
   };
   const readiness = () => (tables.products ?? []).flatMap((p) => (p.product_versions as { id: string }[]).map((v) => ({ product_version_id: v.id, readiness: { blockers: [] } })));
@@ -267,6 +289,29 @@ describe("machine verification basis (#73)", () => {
     // An unpublished-looking row (neither approved nor machine-published) is never a usable version.
     const neither = productRow(1, { product_versions: [version(101, { approved_at: null })] });
     expect((await loadCatalogSnapshot(fakeRead({ products: [neither], product_fact_types: TYPES }), NOW)).products[0].exclusions).toEqual(["no_published_version"]);
+  });
+
+  it("follows the shared usable rule when a human approval's document is retired (#76)", async () => {
+    // A published, human-approved version; the entry age's only evidence document has been retired. The rows below
+    // are what the database returns then (productFactUsableSource.test.ts): basis kept, source_usable and usable false,
+    // and readiness reports entry_age_not_usable.
+    const retired = factRow(1, 101, { product_fact_evidence: [evidence(1, { active: false })] });
+    const usabilityRow = { product_fact_id: id(1), product_version_id: id(101), fact_type: "entry_age", category: "eligibility", review_status: "approved",
+      recommendation_use: "hard_filter", basis: "human_review", machine_refuted: false, policy_version: null, verifier_version: null,
+      source_usable: false, gate_use: "hard_filter_candidate", usable: false };
+    const read = fakeRead({
+      products: [productRow(1)], product_fact_types: TYPES, approved: [retired], product_fact_usability: [usabilityRow],
+      product_version_readiness_status: [{ product_version_id: id(101), readiness: { blockers: ["entry_age_not_usable", "open_hard_conditions"] } }],
+    });
+    const [product] = (await loadCatalogSnapshot(read, NOW)).products;
+    expect(product.exclusions).toEqual(["not_ready", "no_usable_facts"]);
+    expect(product.facts).toEqual([]);
+    // The fact's content is never asked for: only usable facts are read.
+    expect(read.mock.calls.map(([q]) => q).some((q) => q.startsWith("product_facts?") && q.includes("value_jsonb"))).toBe(false);
+    // The derived view in the fake agrees with the database rule for the same rows.
+    const derived = fakeRead({ products: [productRow(1)], product_fact_types: TYPES, approved: [retired] });
+    const [open] = (await loadCatalogSnapshot(derived, NOW)).products;
+    expect(open.facts).toEqual([]);
   });
 });
 

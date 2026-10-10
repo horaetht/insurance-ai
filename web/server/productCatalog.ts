@@ -7,11 +7,12 @@
 //   - A product is recommendable only when products.status is "active" (on sale, confirmed by a person), it has
 //     exactly one version that is "published", approved and in effect, the insurer has an official website on record,
 //     and at least one fact of that version is usable.
-//   - A fact is usable only when it has a basis (product_fact_usability, #73): a valid human approval, or a valid
-//     machine verification under the current policy. It must also pass product_fact_recommendation_gate (anything but
-//     "blocked"), and
-//     has at least one evidence row on an active document of the same product whose https source URL is on the
-//     insurer's official domain and which has a SHA-256. Unusable facts are counted, never sent.
+//   - A fact is usable only when product_fact_usability.usable (#73, #76): a basis (a valid human approval, or a valid
+//     machine verification under the current policy), a gate result other than "blocked", and a usable source: at
+//     least one evidence row on an active document of the same product whose https source URL is on the insurer's
+//     official domain and which has a SHA-256. Readiness and both publish functions use the same view, so a retired
+//     document takes a human approval out of publishing and matching alike. The loader still builds the citations
+//     itself and drops a fact without any. Unusable facts are counted, never sent.
 //   - Facts of products that are not recommendable are never sent; only names, statuses and counts are.
 //   - Hard conditions (fact types with recommendation_use = hard_filter) of a recommendable version that matching
 //     cannot use are reported as open_conditions: type, reason and count only, never value or evidence. That covers a
@@ -77,7 +78,7 @@ const factsQuery = (factIds: string[]) =>
   `&id=in.(${factIds.join(",")})&order=id`;
 // #73: each current fact's basis (human_review | machine_verification | none) and the shared readiness rule.
 const usabilityQuery = (versionIds: string[]) =>
-  "product_fact_usability?select=product_fact_id,product_version_id,fact_type,category,review_status,recommendation_use,basis,machine_refuted,policy_version,verifier_version" +
+  "product_fact_usability?select=product_fact_id,product_version_id,fact_type,category,review_status,recommendation_use,basis,machine_refuted,policy_version,verifier_version,source_usable,gate_use,usable" +
   `&product_version_id=in.(${versionIds.join(",")})&order=product_fact_id`;
 const readinessQuery = (versionIds: string[]) =>
   `product_version_readiness_status?select=product_version_id,publish_basis,readiness&product_version_id=in.(${versionIds.join(",")})&order=product_version_id`;
@@ -209,7 +210,8 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
     ? await Promise.all([read(usabilityQuery(versionIds)), read(readinessQuery(versionIds)), read(relationsQuery(versionIds))])
     : [[], [], []];
   const usability = new Map(usabilityRows.map((row) => [String(row.product_fact_id), row]));
-  const usableIds = usabilityRows.filter((row) => row.basis === "human_review" || row.basis === "machine_verification").map((row) => String(row.product_fact_id));
+  const hasBasis = (row: Record<string, unknown>) => row.basis === "human_review" || row.basis === "machine_verification";
+  const usableIds = usabilityRows.filter((row) => hasBasis(row) && row.usable === true).map((row) => String(row.product_fact_id));
   const factRows: Record<string, unknown>[] = [];
   for (let i = 0; i < usableIds.length; i += FACT_ID_CHUNK) factRows.push(...(await read(factsQuery(usableIds.slice(i, i + FACT_ID_CHUNK)))));
   const readiness = new Map(readinessRows.map((row) => [String(row.product_version_id), row]));
@@ -239,8 +241,11 @@ export async function loadCatalogSnapshot(read: CatalogRead, now: Date = new Dat
     };
     // A hard condition with no basis (neither a valid human approval nor a valid machine verification) is open, unless
     // the machine refuted it against the source (a resolved error, kept out of matching and listed for review).
+    // A decided one that the shared rule does not allow (#76) is open for that reason: the gate, else its source.
     for (const row of usabilityRows) {
-      if (String(row.product_version_id) === versionId && row.basis == null && row.machine_refuted !== true && isHard(row)) addOpen(row, "needs_review");
+      if (String(row.product_version_id) !== versionId || !isHard(row)) continue;
+      if (row.basis == null && row.machine_refuted !== true) addOpen(row, "needs_review");
+      else if (hasBasis(row) && row.usable !== true) addOpen(row, row.gate_use === "blocked" ? "not_usable_for_filtering" : "no_usable_source");
     }
     const ready = readiness.get(versionId)?.readiness as { blockers?: unknown } | undefined;
     const blockers = Array.isArray(ready?.blockers) ? (ready!.blockers as string[]) : ["readiness_unknown"];

@@ -35,7 +35,7 @@ POLICY_YEARS = ("如選擇以5年繳付保費，在踏入第2個保單周年日�
                 "首次申請實施保費假期為免費，其後每次申請保費假期須支付200港元的手續費。\n"
                 "於第10個保單周年日或其後的任何保單周年日，您可行使權益，惟任何連續25個保單年度的終期紅利鎖定總百分比不超過50%。\n")
 MATRIX = ("保費繳付期 整付保費 3年 5年\n投保年齡 0-80 0-80 0-75\n"
-          "最低保費要求 每年 6,500美元／50,000港元（整付保費） 3,500美元／30,000港元 2,500美元／20,000港元 "
+          "保費繳付方式 最低保費要求 每年 6,500美元／50,000港元（整付保費） 3,500美元／30,000港元 2,500美元／20,000港元 "
           "每月 315美元／2,700港元 225美元／1,800港元\n身故賠償\n")
 AUTHORITY = ("本產品小冊子只提供本產品之一般資料，並不構成保單的一部分，及並未載有保單的所有條款。"
              "投保前，您應參閱保單條款以了解本產品之確實條款及細則。")
@@ -127,6 +127,17 @@ class MoneyAndLimitTests(unittest.TestCase):
         # a single premium is paid once: no payment frequency even though it is printed in the 每年 row
         self.assertNotIn("payment_frequency", single[0]["conditions"])
         self.assertIn("frequency not applicable", single[0]["notes"])
+
+    def test_payment_modes_per_term_from_the_matrix(self):
+        facts, _ = run(MATRIX)
+        modes = {f["conditions"]["premium_payment_term"]: f["value"]["options"] for f in by_field(facts, "premium_frequency")}
+        regular = modes.pop("5_years")
+        self.assertEqual(modes.pop("single"), ["single"])  # the merged （整付保費） cell: paid once
+        self.assertEqual(regular[0], "annual")
+        self.assertIn("monthly", regular)
+        self.assertTrue(all(v == regular for v in modes.values()))
+        for item in by_field(facts, "premium_frequency"):
+            self.assertIn("計劃概覽 row 保費繳付方式", item["notes"])
 
     def test_entry_age_without_printed_unit_is_medium(self):
         facts, _ = run(MATRIX)

@@ -12,6 +12,7 @@
 //
 // Products whose category does not match any recorded goal are listed apart as not relevant, not as candidates.
 import type { ClientProfile } from "./client";
+import { factLabel, factText } from "./factText";
 import {
   type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, type OpenCondition, isRecommendable, productName,
 } from "./catalog";
@@ -22,6 +23,8 @@ export type CheckOutcome = "pass" | "fail" | "unknown" | "partial" | "conflict" 
 export interface FactRef {
   fact_id: string;
   label: string;
+  /** The fact restated in words where the raw value is easy to misread (factText.ts), else null. */
+  detail: string | null;
   citations: Citation[];
   basis: CatalogFact["basis"];
   verification: CatalogFact["verification"];
@@ -90,9 +93,8 @@ const ALWAYS_LIMITATIONS = [
   "投保及保障條款以保險公司正式核保及保單條款為準。",
 ];
 
-const factLabel = (fact: CatalogFact) => fact.display_name ?? fact.fact_type;
 const ref = (fact: CatalogFact): FactRef => ({
-  fact_id: fact.fact_id, label: factLabel(fact), citations: fact.citations, basis: fact.basis, verification: fact.verification,
+  fact_id: fact.fact_id, label: factLabel(fact), detail: factText(fact), citations: fact.citations, basis: fact.basis, verification: fact.verification,
 });
 
 const UNIT_YEARS: Record<string, number> = { years: 1, year: 1, months: 1 / 12, month: 1 / 12, days: 1 / 365, day: 1 / 365 };

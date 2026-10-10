@@ -263,3 +263,25 @@ describe("ageWithin", () => {
     expect(ageWithin("18-65", 30)).toBeNull();
   });
 });
+
+describe("payment modes and minimum premiums (#76)", () => {
+  it("shows them as verified product details; the budget is never compared with a minimum premium", () => {
+    const facts = [
+      fact("entry_age", age(0, 80), { conditions: { premium_payment_term: "3_years" } }),
+      fact("entry_age", age(0, 75), { conditions: { premium_payment_term: "5_years" } }),
+      fact("premium_frequency", { options: ["annual", "monthly"] }, { display_name: null, conditions: { premium_payment_term: "3_years" } }),
+      fact("minimum_premium", { options: [{ amount: 315, currency: "USD" }] },
+        { display_name: null, use: "adviser_review_only", hard_condition: false, conditions: { premium_payment_term: "3_years", payment_frequency: "monthly" } }),
+    ];
+    // A budget far below the minimum and one far above: same result, because a budget is not a quotation.
+    const low = matchProduct(product("savings", "savings", facts), client({ goals: ["儲蓄增值"], annual_premium_budget: 1, preferred_currency: "USD" }));
+    const high = matchProduct(product("savings", "savings", facts), client({ goals: ["儲蓄增值"], annual_premium_budget: 10_000_000, preferred_currency: "USD" }));
+    expect(low.status).toBe(high.status);
+    expect(low.checks.map((c) => c.id)).toEqual(high.checks.map((c) => c.id));
+    expect(low.checks.some((c) => /保費|premium/.test(c.id + c.label))).toBe(false);
+    expect(low.limitations).toContain("沒有正式報價：不顯示保費，亦未核對保費是否在預算之內。");
+    const byLabel = Object.fromEntries(low.reference_facts.map((f) => [f.label, f.detail]));
+    expect(byLabel["保費繳付方式"]).toBe("3年繳費：每年／每月");
+    expect(byLabel["最低保費"]).toContain("每期最低保費（每月一期） 315美元");
+  });
+});

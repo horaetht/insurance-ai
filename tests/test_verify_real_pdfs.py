@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = ROOT / "data/staging/machine-verify/hard-filter-facts.json"
+STAGED = ROOT / "data/staging/product-facts"  # importer output (#76), used for facts not yet in the export
 MANIFEST = ROOT / "data/import/manulife/manifest.json"
 IMPORT_DIR = ROOT / "data/import/manulife"
 AVAILABLE = EXPORT.exists() and (IMPORT_DIR / "manu-term.pdf").exists() and importlib.util.find_spec("pdfplumber") is not None
@@ -33,6 +34,22 @@ class RealPdfVerificationTest(unittest.TestCase):
 
     def product(self, slug):
         return copy.deepcopy([f for f in self.facts if f["product_slug"] == slug])
+
+    def genesis(self):
+        """Genesis Centurion with its payment-mode and minimum-premium facts (#76). Taken from the export when it has
+        them; otherwise from the importer's local output, so the test compares the importer's text parse with the
+        verifier's geometry parse either way."""
+        facts = self.product("genesis-centurion")
+        have = {f["fact_type"] for f in facts}
+        staged = json.loads((STAGED / "genesis-centurion.json").read_text(encoding="utf-8"))["facts"]
+        template = next(f for f in facts if f["fact_type"] == "entry_age")
+        for index, item in enumerate(s for s in staged if s["field"] in ("premium_frequency", "minimum_premium") and s["field"] not in have):
+            fact = copy.deepcopy(template)
+            fact.update(fact_id=f"00000000-0000-4000-8000-{index:012d}", fact_type=item["field"], category=item["category"],
+                        value=item["value"], conditions=item["conditions"], conflicts_with=[])
+            fact["evidence"] = [dict(template["evidence"][0], page_number=item["source"]["page"], evidence_text=item["evidence"])]
+            facts.append(fact)
+        return facts
 
     def run_product(self, facts):
         verdicts, checks = self.verify_product(facts, self.library)
@@ -65,9 +82,67 @@ class RealPdfVerificationTest(unittest.TestCase):
         self.assertTrue(wrong)
 
     def test_missed_hard_condition_row_is_reported(self):
-        _, _, checks = self.run_product(self.product("genesis-centurion"))
+        facts = [f for f in self.genesis() if f["fact_type"] != "premium_frequency"]
+        _, _, checks = self.run_product(facts)
         failed = [c["check"] for c in checks if c["result"] == "failed"]
-        self.assertEqual(failed, ["row_without_fact:premium_frequency"])
+        self.assertEqual(failed, ["row_without_fact:premium_frequency", "matrix_without_fact:premium_frequency"])
+
+    # --- the minimum-premium matrix (#76) ----------------------------------------------------------------------
+
+    def test_genesis_matrix_verifies_every_mode_term_and_currency(self):
+        facts = self.genesis()
+        results, verdicts, checks = self.run_product(facts)
+        self.assertEqual(set(results.values()), {"verified"}, {k: v.reasons for k, v in verdicts.items() if v.result != "verified"})
+        self.assertEqual([c["check"] for c in checks if c["result"] == "failed"], [])
+        frequency = {json.dumps(f["conditions"], sort_keys=True): f["value"]["options"] for f in facts if f["fact_type"] == "premium_frequency"}
+        self.assertEqual(frequency, {'{"premium_payment_term": "3_years"}': ["annual", "semi_annual", "quarterly", "monthly"],
+                                     '{"premium_payment_term": "5_years"}': ["annual", "semi_annual", "quarterly", "monthly"],
+                                     '{"premium_payment_term": "single"}': ["single"]})
+        self.assertEqual(sum(f["fact_type"] == "minimum_premium" for f in facts), 9)
+        location = verdicts[self.find(facts, "premium_frequency", premium_payment_term="3_years")["fact_id"]].locations[0]
+        self.assertEqual((location["page"], location["row"], location["header"], location["columns"], location["sub_rows"]),
+                         (21, "保費繳付方式", "最低保費要求", ["整付保費", "3年", "5年"], ["每年", "每半年", "每季", "每月"]))
+        self.assertIn({"column": "整付保費", "sub_row": None,
+                       "text": "6,500美元／50,000港元／43,000人民幣／8,500加元／8,500澳元／4,000英鎊／10,000新加坡元（整付保費）"}, location["cells"])
+
+    def test_matrix_errors_do_not_pass(self):
+        def mutated(fact_type, conditions, change):
+            facts = self.genesis()
+            fact = self.find(facts, fact_type, **conditions)
+            change(fact)
+            return facts, fact
+        cases = [
+            # a monthly minimum stored as the annual one, or multiplied into a yearly figure
+            ("minimum_premium", {"premium_payment_term": "3_years", "payment_frequency": "monthly"}, lambda f: f["conditions"].update(payment_frequency="annual")),
+            ("minimum_premium", {"premium_payment_term": "3_years", "payment_frequency": "monthly"}, lambda f: f["value"]["options"][0].update(amount=315 * 12)),
+            # wrong column, wrong currency, a converted amount, a dropped currency
+            ("minimum_premium", {"premium_payment_term": "5_years", "payment_frequency": "annual"}, lambda f: f["conditions"].update(premium_payment_term="3_years")),
+            ("minimum_premium", {"premium_payment_term": "single"}, lambda f: f["value"]["options"][0].update(currency="HKD")),
+            ("minimum_premium", {"premium_payment_term": "single"}, lambda f: f["value"]["options"][1].update(amount=50700)),
+            ("minimum_premium", {"premium_payment_term": "single"}, lambda f: f["value"]["options"].pop()),
+            # the single-premium cell read as a payment mode, a mode dropped or added, a missing term condition
+            ("minimum_premium", {"premium_payment_term": "single"}, lambda f: f["conditions"].update(payment_frequency="annual")),
+            ("premium_frequency", {"premium_payment_term": "3_years"}, lambda f: f["value"]["options"].remove("monthly")),
+            ("premium_frequency", {"premium_payment_term": "single"}, lambda f: f["value"].update(options=["single", "annual"])),
+            ("premium_frequency", {"premium_payment_term": "5_years"}, lambda f: f.update(conditions={})),
+        ]
+        for fact_type, conditions, change in cases:
+            facts, fact = mutated(fact_type, conditions, change)
+            self.assert_not_verified(facts, fact)
+
+    def test_matrix_completeness_and_currency_consistency(self):
+        facts = self.genesis()
+        facts.remove(self.find(facts, "minimum_premium", premium_payment_term="5_years", payment_frequency="quarterly"))
+        results, verdicts, _ = self.run_product(facts)
+        for fact in facts:
+            if fact["fact_type"] == "minimum_premium":
+                self.assertEqual(results[fact["fact_id"]], "exception")
+        facts = self.genesis()
+        self.find(facts, "policy_currency")["value"]["options"].remove("SGD")
+        results, verdicts, _ = self.run_product(facts)
+        for fact in facts:
+            if fact["fact_type"] in ("minimum_premium", "premium_frequency"):
+                self.assertIn("matrix_currencies_differ_from_policy_currency", verdicts[fact["fact_id"]].reasons)
 
     # --- errors that must not pass ------------------------------------------------------------------------------
 

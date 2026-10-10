@@ -1462,6 +1462,11 @@ button:disabled {
   gap: 10px;
 }
 
+.fact-detail {
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+
 .check-list,
 .citation-list {
   display: grid;

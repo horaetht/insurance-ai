@@ -128,6 +128,66 @@ class RowRulesTest(unittest.TestCase):
         ])
 
 
+def matrix_page(*, label="保費繳付方式", single_mark="（整付保費）", five_monthly=("20美元／", "160港元"), three_monthly_hkd="240港元"):
+    """A minimum-premium matrix like a savings plan summary (#76): modes as sub-rows, a merged single-premium cell."""
+    chars = []
+    put(chars, "保費繳付期", 36, 100)
+    for x, text in ((110, "整付保費"), (200, "3年"), (290, "5年")):
+        put(chars, text, x, 100)
+    put(chars, label, 36, 130)
+    put(chars, "最低保費要求", 110, 130)
+    put(chars, "每年", 36, 150)
+    put(chars, "300美元／", 200, 150), put(chars, "2,400港元", 200, 160)
+    put(chars, "200美元／", 290, 150), put(chars, "1,600港元", 290, 160)
+    put(chars, "每月", 36, 180)
+    put(chars, "30美元／", 200, 180), put(chars, three_monthly_hkd, 200, 190)
+    if five_monthly:
+        put(chars, five_monthly[0], 290, 180), put(chars, five_monthly[1], 290, 190)
+    # The merged single-premium cell, vertically centred across both sub-rows.
+    put(chars, "600美元／", 110, 165), put(chars, "4,800港元", 110, 175)
+    if single_mark:
+        put(chars, single_mark, 106, 185)
+    put(chars, "身故賠償", 36, 210)
+    return FakePage(chars)
+
+
+class MatrixTest(unittest.TestCase):
+    def matrix(self, page):
+        return rules.find_matrix(Layouts(page), "synthetic.pdf", 1)
+
+    def test_modes_terms_and_the_merged_single_premium_cell(self):
+        matrix = self.matrix(matrix_page())
+        usd_hkd = lambda usd, hkd: {"options": [{"amount": usd, "currency": "USD"}, {"amount": hkd, "currency": "HKD"}]}  # noqa: E731
+        self.assertEqual(rules.matrix_entries(matrix, "minimum_premium"), [
+            ({"premium_payment_term": "single"}, usd_hkd(600, 4800)),
+            ({"premium_payment_term": "3_years", "payment_frequency": "annual"}, usd_hkd(300, 2400)),
+            ({"premium_payment_term": "3_years", "payment_frequency": "monthly"}, usd_hkd(30, 240)),
+            ({"premium_payment_term": "5_years", "payment_frequency": "annual"}, usd_hkd(200, 1600)),
+            ({"premium_payment_term": "5_years", "payment_frequency": "monthly"}, usd_hkd(20, 160)),
+        ])
+        self.assertEqual(rules.matrix_entries(matrix, "premium_frequency"), [
+            ({"premium_payment_term": "single"}, {"options": ["single"]}),
+            ({"premium_payment_term": "3_years"}, {"options": ["annual", "monthly"]}),
+            ({"premium_payment_term": "5_years"}, {"options": ["annual", "monthly"]}),
+        ])
+        self.assertEqual(matrix.location["sub_rows"], ["每年", "每月"])
+
+    def test_anything_ambiguous_is_not_parsed(self):
+        self.assertIsNone(self.matrix(matrix_page(five_monthly=None)))  # an empty cell is not "mode not offered"
+        self.assertIsNone(self.matrix(matrix_page(single_mark=None)))  # an unmarked single-premium cell
+        self.assertIsNone(self.matrix(matrix_page(three_monthly_hkd="240人民幣")))  # currencies differ between cells
+        self.assertIsNone(self.matrix(matrix_page(three_monthly_hkd="240港元起")))  # extra words in a money cell
+        self.assertIsNone(self.matrix(matrix_page(label="保費繳付方式*")))  # a footnote marker on the row label
+
+    def test_an_inline_mode_row_is_not_a_matrix(self):
+        chars = []
+        put(chars, "保費繳付方式", 36, 130)
+        put(chars, "每年／每月", 110, 130)
+        page = FakePage(chars)
+        self.assertIsNone(self.matrix(page))
+        self.assertEqual(rules.expected_entries(rules.find_row(Layouts(page), "premium_frequency", "s.pdf", 1)), [({}, {"options": ["annual", "monthly"]})])
+
+
 class ParsersTest(unittest.TestCase):
     def test_parsers_refuse_what_they_do_not_understand(self):
         self.assertEqual(rules.parse_payment_term("整付保費"), "single")

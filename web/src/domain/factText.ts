@@ -22,6 +22,9 @@ export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
   issue_region: "簽發地區",
   payment_currencies: "付款貨幣",
   policy_currency: "保單貨幣",
+  early_surrender_risk: "提早退保風險",
+  liquidity_risk: "流動性風險",
+  surrender_charge: "退保費用",
 };
 
 const FREQUENCY: Readonly<Record<string, string>> = { annual: "每年", semi_annual: "每半年", quarterly: "每季", monthly: "每月", single: "整付（一次過繳付）" };

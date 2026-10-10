@@ -17,7 +17,7 @@ const PRODUCT_STATUS_LABELS: Record<ProductStatus, string> = {
 };
 
 const MATCH_LABELS: Record<MatchStatus, string> = {
-  eligible: "符合已覆核條件",
+  eligible: "初步條件符合",
   needs_confirmation: "需確認",
   ineligible: "不符合",
 };
@@ -79,7 +79,9 @@ export function Comparison({ client, active }: { client: ClientProfile; active: 
           </button>
         </div>
         <p className="card-note">
-          只使用已人工核准、而且有官方文件頁碼及原文的產品事實；未知、未覆核或有衝突的條件不會當作符合。不顯示保費、回報或評分。{""}
+          只使用已發佈產品版本中可用的產品事實：經人工覆核或按機器核驗政策核驗，而且有保險公司官方文件的頁碼及原文；每項來源都標示是人工覆核還是機器核驗。{""}
+          機器核驗不是經理批准，亦不是適合性確認。未知、未核驗或有衝突的條件不會當作符合。{""}
+          「初步條件符合」只表示已檢查的配對條件沒有不符或未知，不代表適合購買或核保通過。未經正式報價，保費及負擔能力尚未評估；不顯示保費、回報或評分。{""}
           需求分析與產品配對分開：需求整理完成，不代表已有合適產品。
         </p>
         <div role="status" aria-live="polite">
@@ -91,8 +93,8 @@ export function Comparison({ client, active }: { client: ClientProfile; active: 
           <div className="empty-state compact-empty">
             <h3>目前沒有可用於配對的產品</h3>
             <p>
-              目錄內的產品全部未符合使用條件（見下方「目錄覆蓋」各產品的原因），所以不會列出任何候選產品。須由產品覆核者核准產品版本、{""}
-              關鍵條件及確認在售狀態後，才會出現配對結果。
+              目錄內的產品全部未符合使用條件（見下方「目錄覆蓋」各產品的原因），所以不會列出任何候選產品。須確認在售狀態、產品版本已發佈（人工覆核或按機器核驗政策），{""}
+              而且投保年齡等關鍵條件經人工覆核或機器核驗並有可用的官方來源後，才會出現配對結果。
             </p>
           </div>
         )}
@@ -200,6 +202,8 @@ function CheckItem({ check }: { check: Check }) {
       <p>{check.detail}</p>
       {check.facts.map((fact) => (
         <div key={fact.fact_id}>
+          {/* A fact cited on a check of another name (e.g. a liquidity fact on 資金流動性) is named; entry age etc. are not repeated. */}
+          {fact.label !== check.label && <p><strong>{fact.label}</strong></p>}
           {fact.detail && <p className="fact-detail">{fact.detail}</p>}
           <Citations fact={fact} />
         </div>
@@ -246,8 +250,8 @@ function CatalogCoverage({ snapshot }: { snapshot: CatalogSnapshot }) {
     <section className="card">
       <h2>目錄覆蓋</h2>
       <p className="card-note">
-        目錄共 {snapshot.products.length} 款產品，可用於配對 {usable} 款。有文件不等於可以推薦：產品須確認在售、版本已核准發佈，{""}
-        而且事實已人工核准並附來源。讀取時間：{new Date(snapshot.generated_at).toLocaleString("zh-HK")}。
+        目錄共 {snapshot.products.length} 款產品，可用於配對 {usable} 款。有文件不等於可以推薦：產品須確認在售、版本已發佈，{""}
+        而且事實經人工覆核或機器核驗，並有可用的官方來源。讀取時間：{new Date(snapshot.generated_at).toLocaleString("zh-HK")}。
       </p>
       <div className="table-scroll">
         <table className="coverage-table">

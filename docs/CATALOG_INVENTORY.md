@@ -2,6 +2,22 @@
 
 **這是唯讀快照，不是即時狀態。** 資料來源：本機 `data/import/manulife/`（PDF 不進 Git）、本機 `data/staging/`（importer 及抽取輸出，不進 Git），以及以 `supabase db query --linked` 對共用 project `insurance-ai-dev` 執行的 SELECT（2026-10-08 約 09:00–09:40 UTC）。沒有寫入、匯入、刪除或更改任何覆核狀態。畫面上的數目由 `GET /api/product-catalog` 即時讀取，不以本文件為準。
 
+## 0a. 2026-10-10 宏摯家傳承發佈及共用有效來源規則（#76）
+
+7 款產品全部已發佈、可配對（以唯讀查詢及真實目錄載入核對）。宏摯家傳承補回漏抽的繳費模式，以核驗程式 mv-1.1（政策仍是 mv-1）完整重新核驗：12 項硬性條件及 9 項最低保費全部 verified，產品層面檢查通過，再依機器政策發佈。
+
+| 寫入（2026-10-10） | 記錄 | 先行檢查 |
+| --- | --- | --- |
+| Migration `20261015120000` | `product_official_url`、`product_fact_has_usable_source`；`product_fact_usability` 加 `source_usable`／`gate_use`／`usable`；readiness 改用 `usable` | 遠端 `begin … rollback` 試行，然後 `db push --dry-run`（只列此檔）。套用前後 7 個版本的 readiness 相同；已有決定的事實沒有一項失去可用性 |
+| 3 項事實（宏摯家傳承 `premium_frequency`） | `product_facts`，needs_review，p.21，SHA-256 `1a31be02…`：3年／5年 = 每年／每半年／每季／每月；整付 = single | `product_facts_plan_import`：create 3、exists 54，沒有 blocker；在 transaction 內 apply 再 rollback；然後 apply（重複事實由 fingerprint 唯一索引擋住） |
+| 21 項機器核驗 | `product_fact_machine_verifications` seq 196–216：21 verified（mv-1.1） | 在 transaction 內執行再 rollback，22 個呼叫全部被接受；然後在一個 transaction 套用 |
+| 1 項產品層面檢查 | `product_version_machine_checks` seq 16：passed（較早的 seq 8 failed 保留） | 同上 |
+| 發佈 1 個版本 | MKTPP204C_HK (08/2026)：`publish_basis = machine_verification`；`product_catalog_review_events` seq 15（`machine_verification_policy`、`recorded_via = machine`、沒有覆核者） | readiness `eligible`，沒有 blocker；先以 transaction 試行（rollback，用掉 seq 14） |
+
+序號有缺口是因為 rollback 的試行用掉了 sequence 值，並沒有寫入。其他產品的 mv-1.0 記錄不變：以 mv-1.1 重跑，87 項判定全部相同。GoldenStart 有一項 `minimum_premium`（「保費要求最低：30,000美元」），沒有核驗規則；它不是硬性條件，所以沒有記錄，也不影響配對。
+
+撤回方法同下文；另外，人工核准的證據文件停用後，該事實會自動不再可用（§26 of [PRODUCT_FACTS_SCHEMA.md](PRODUCT_FACTS_SCHEMA.md)）。
+
 ## 0. 2026-10-09 機器核驗及發佈後的狀態（#73）
 
 政策改為「證據充分的條款自動核驗，人工只處理例外」（Horace，2026-10-09；[VERIFICATION_POLICY.md](VERIFICATION_POLICY.md)）。以下是套用後以唯讀查詢核對的實際狀態；本文件其餘各節是較早的快照。

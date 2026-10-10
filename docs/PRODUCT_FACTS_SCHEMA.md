@@ -852,7 +852,7 @@ Migration：`20261014120000_product_fact_machine_verification.sql`。政策、�
 | `minimum_premium` | `premium_payment_term: single` | 同上 | 整付保費的最低金額 |
 
 - 金額**不換算**：各幣種是原文分別列出的門檻，不是匯率換算。每月的最低保費不是年保費，也不會乘以 12。
-- 最低保費只供顧問參考（`recommendation_use = human_review_required`），不是硬性篩選，也不會與客戶預算比較。配對結果仍然寫明「沒有正式報價」。畫面以 `web/src/domain/factText.ts` 重述（例如「3年繳費，每月繳付：每期最低保費（每月一期） 315美元／…」）。
+- 最低保費只供顧問參考（`recommendation_use = human_review_required`），不是硬性篩選，也不會與客戶預算比較。配對結果仍然寫明「未經正式報價，保費及負擔能力尚未評估。」畫面以 `web/src/domain/factText.ts` 重述（例如「3年繳費，每月繳付：每期最低保費（每月一期） 315美元／…」）。
 - 匯入：`category_rules.minimum_premium_matrix` 由同一行產生兩種事實。證據原文必須是該頁的原文：3年／5年欄引「保費繳付方式最低保費要求每年」，整付欄引合併儲存格全文；欄及子行記在 notes 及機器核驗的位置內。重複匯入由 `(product_version_id, semantic_fingerprint)` 唯一索引擋住。
 
 ### 可用來源（migration `20261015120000_product_fact_usable_source.sql`）

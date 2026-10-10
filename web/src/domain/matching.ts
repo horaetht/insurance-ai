@@ -2,7 +2,8 @@
 // matching. It reads only the catalogue snapshot (catalog.ts), so every reason points at a stored, approved fact with
 // its document and page. It never computes premiums, returns or a suitability score, and an unknown is never a pass:
 //
-//   eligible            every check passed on approved facts (still subject to underwriting and a formal quotation)
+//   eligible            every preliminary check that was run passed on usable facts. It is not a suitability, purchase
+//                       or underwriting decision, and premium and affordability are not assessed (no formal quotation)
 //   needs_confirmation  nothing failed, but something is unknown, unreviewed, missing, in conflict or needs a person
 //   ineligible          an approved hard condition is not met
 //
@@ -88,10 +89,22 @@ export const PRODUCT_ATTRIBUTE_TYPES: ReadonlySet<string> = new Set([
   "issue_region", "payment_currencies",
 ]);
 
+// Product facts about early surrender and liquidity (#5). Explanation only: they are cited on the liquidity check,
+// never read for a lock-in period, a surrender loss or an amount, and never a reason to exclude a product. Only uses
+// the gate allows as product information qualify; an adviser_review_only fact stays a reference fact.
+export const LIQUIDITY_RISK_TYPES: ReadonlySet<string> = new Set(["early_surrender_risk", "liquidity_risk", "surrender_charge"]);
+const LIQUIDITY_RISK_USES: ReadonlySet<CatalogFact["use"]> = new Set(["explanation", "comparison"]);
+
+export const NO_QUOTATION = "未經正式報價，保費及負擔能力尚未評估。";
+
 const ALWAYS_LIMITATIONS = [
-  "沒有正式報價：不顯示保費，亦未核對保費是否在預算之內。",
+  NO_QUOTATION,
+  "「初步條件符合」只表示已檢查的配對條件沒有不符或未知，並非適合購買、核保通過或所有重要條件已確認。",
   "投保及保障條款以保險公司正式核保及保單條款為準。",
 ];
+
+const LIQUIDITY_SOURCED = "下列產品文件原文與提早退保或流動性有關，只供說明，不作篩選；年期、費用及金額以原文及保單條款為準。";
+const LIQUIDITY_GENERAL = "（一般需求分析提示：目前沒有可用的產品來源說明此產品的提早退保或流動性風險，此提示並非產品條款。）";
 
 const ref = (fact: CatalogFact): FactRef => ({
   fact_id: fact.fact_id, label: factLabel(fact), detail: factText(fact), citations: fact.citations, basis: fact.basis, verification: fact.verification,
@@ -272,20 +285,29 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
     });
   }
 
-  // Liquidity, from the client's own figures and the product category only.
+  // Liquidity, from the client's own figures and the product category. An unknown time frame is an unknown check, not
+  // a silent pass. Usable early-surrender / liquidity facts are cited for explanation; without any, the text says it is
+  // a general needs-analysis prompt and names no product term.
+  const liquidityFacts = product.facts.filter((f) => LIQUIDITY_RISK_TYPES.has(f.fact_type) && !f.hard_condition && LIQUIDITY_RISK_USES.has(f.use));
+  let liquidityCited = false;
   if (product.subcategory && LONG_TERM_SUBCATEGORIES.has(product.subcategory)) {
-    if (client.years_until_funds_needed === null) {
+    const years = client.years_until_funds_needed;
+    const source = liquidityFacts.length > 0 ? LIQUIDITY_SOURCED : LIQUIDITY_GENERAL;
+    const liquidity = { id: "liquidity", label: "資金流動性", facts: liquidityFacts.map(ref) };
+    if (years === null) {
       followUps.add("客戶幾年後需要動用資金");
-    } else if (client.years_until_funds_needed <= SHORT_TERM_YEARS) {
+      checks.push({ ...liquidity, outcome: "unknown", detail: `客戶幾年後需要動用資金未知；長期儲蓄類產品需先確認客戶的資金安排。${source}` });
+      liquidityCited = true;
+    } else if (years <= SHORT_TERM_YEARS) {
       checks.push({
-        id: "liquidity",
-        label: "資金流動性",
+        ...liquidity,
         outcome: "partial",
-        detail: `客戶 ${client.years_until_funds_needed} 年內需要用錢；長期儲蓄類產品提早退保可能有損失，需按產品文件確認。`,
-        facts: [],
+        detail: `客戶 ${years} 年內需要用錢；一般而言長期儲蓄類產品提早退保可能有損失，需與客戶確認資金安排。${source}`,
       });
+      liquidityCited = true;
     }
   }
+  // No quotation: a known budget is never checked against anything, an unknown one is asked for.
   if (client.annual_premium_budget === null) followUps.add("客戶每年可長期負擔的保費預算");
   if (client.health_summary === null && client.smoking_status === null) followUps.add("健康及吸煙狀況（只供核保參考）");
 
@@ -295,7 +317,13 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   if (status === "needs_confirmation") limitations.unshift("有條件未能確認：不可視為符合資格。");
 
   // Usable product attributes are reference details (with their sources), never silent passes of a client check.
-  const used = new Set([...hardFacts.filter((f) => !(PRODUCT_ATTRIBUTE_TYPES.has(f.fact_type) && f.use === "hard_filter_candidate")), ...currencyFacts].map((f) => f.fact_id));
+  const used = new Set(
+    [
+      ...hardFacts.filter((f) => !(PRODUCT_ATTRIBUTE_TYPES.has(f.fact_type) && f.use === "hard_filter_candidate")),
+      ...currencyFacts,
+      ...(liquidityCited ? liquidityFacts : []),
+    ].map((f) => f.fact_id),
+  );
   return {
     product,
     name: productName(product),

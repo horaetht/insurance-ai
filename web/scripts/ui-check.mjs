@@ -115,7 +115,19 @@ const CATALOG = {
         // A hard condition still under review: reported by type and count only, so the card can be at most 需確認.
         open_conditions: [{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 1 }],
       }),
-      synProduct(2, { subcategory: "savings" }),
+      // A long-term product published by a person, with a cited liquidity fact (explanation only, never a filter).
+      synProduct(2, {
+        subcategory: "savings", status: "active", exclusions: [], fact_counts: { total: 6, approved: 2, needs_review: 4, machine_verified: 0, usable: 2 },
+        version: { version_id: "00000000-0000-4000-8000-0000000000f2", version_label: "SYN-SAVE (01/2026)", status: "published", approved_at: "2026-10-08T08:00:00Z", publish_basis: "human_review" },
+        facts: [
+          { fact_id: "00000000-0000-4000-8000-000000000201", fact_type: "entry_age", display_name: "投保年齡", fact_aspect: null,
+            value: { min: { value: 0, unit: "years" }, max: { value: 70, unit: "years" } }, conditions: {}, use: "hard_filter_candidate",
+            hard_condition: true, basis: "human_review", verification: null, conflicts_with: [], citations: [synCitation(2, "合成證據：投保年齡 0 至 70 歲")] },
+          { fact_id: "00000000-0000-4000-8000-000000000202", fact_type: "liquidity_risk", display_name: null, fact_aspect: null,
+            value: { stated: true }, conditions: {}, use: "explanation", hard_condition: false, basis: "human_review", verification: null, conflicts_with: [],
+            citations: [synCitation(7, "合成證據：提早退保可能取回少於已繳保費")] },
+        ],
+      }),
     ],
   },
 };
@@ -673,7 +685,7 @@ async function regressions(browser) {
     await page.getByRole("button", { name: /明白/ }).click();
     const text = await page.locator(".presentation").innerText();
     check(text.includes("內容未經經理覆核"), `${profile}: presentation lacks the unreviewed mark`);
-    const internal = ["客戶已確認", "不能視為", "不能推斷", "保費預算高於每月盈餘", "合成測試產品", "合成證據", "符合已覆核條件"];
+    const internal = ["客戶已確認", "不能視為", "不能推斷", "保費預算高於每月盈餘", "合成測試產品", "合成證據", "初步條件符合", "資金流動性"];
     const leaked = internal.filter((line) => text.includes(line));
     check(leaked.length === 0, `${profile}: presentation shows adviser-only text: ${leaked.join(" / ")}`);
     await page.close();
@@ -712,11 +724,15 @@ async function regressions(browser) {
     const card = page.locator(".match-card").first();
     check(await eventually(() => card.isVisible(), 3000), "match/usable: no product card");
     const cardText = await card.innerText();
-    for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "沒有正式報價", "居住要求", "待核驗", "尚未經人工覆核或機器核驗",
-      "依機器核驗政策發佈", "機器核驗（政策 mv-1", "人工覆核"]) {
+    for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "未經正式報價，保費及負擔能力尚未評估", "居住要求", "待核驗", "尚未經人工覆核或機器核驗",
+      "依機器核驗政策發佈", "機器核驗（政策 mv-1", "人工覆核", "並非適合購買、核保通過"]) {
       check(cardText.includes(text), `match/usable: card lacks "${text}"`);
     }
     check(!/HKD \d|USD \d|[%％]/.test(cardText), "match/usable: a premium, amount or percentage shown");
+    // #5: the verification wording follows the real gate (human review or machine verification, never "manager approved").
+    const note = await compare.innerText();
+    check(note.includes("機器核驗不是經理批准") && !note.includes("只使用已人工核准"), "match/usable: verification wording does not follow the gate");
+    check(note.includes("與已記錄目標無關：合成測試產品 2"), "match/usable: savings product not listed apart for life goals");
     await checkLayout(page, "ipad-portrait/match");
     await page.screenshot({ path: `${outDir}ipad-portrait-compare-results.png`, fullPage: true });
 
@@ -738,6 +754,33 @@ async function regressions(browser) {
     await page.reload({ waitUntil: "networkidle" });
     check(await page.locator(".auth-card form").isVisible(), "match/logout: reload left the login page");
     check(page.catalogRequests.length === requests, "match/logout: catalogue read after logout");
+    await page.close();
+  }
+
+  // 9. Long-term product, time frame unknown (#5): an unknown liquidity check with the cited product fact, never 初步條件符合.
+  {
+    const page = await open(browser, "desktop", null, url, { catalog: () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } }) });
+    await fillProfile(page, { numbers: { 年齡: "45" }, goals: ["儲蓄增值"] });
+    await tab(page, "候選比較");
+    const card = page.locator(".match-card", { hasText: "合成測試產品 2" });
+    check(await eventually(() => card.isVisible(), 3000), "match/liquidity: no savings card");
+    const text = await card.innerText();
+    for (const expected of ["資金流動性", "資料不足", "客戶幾年後需要動用資金未知", "只供說明，不作篩選", "需確認", "未經正式報價，保費及負擔能力尚未評估"]) {
+      check(text.includes(expected), `match/liquidity: card lacks "${expected}"`);
+    }
+    // The liquidity_risk fact's own block (its source list, labelled by the fact, and the wrapper with its name), inside
+    // the 資金流動性 check: name, evidence, page and basis must all be there, so the entry-age fact cannot satisfy it.
+    const sources = card.getByRole("list", { name: "流動性風險 的來源", exact: true });
+    check((await sources.count()) === 1, "match/liquidity: no source list of its own for the liquidity_risk fact");
+    const block = sources.locator("xpath=..");
+    const blockText = await block.innerText();
+    for (const expected of ["流動性風險", "核驗：人工覆核", "合成證據：提早退保可能取回少於已繳保費", "第 7 頁"]) {
+      check(blockText.includes(expected), `match/liquidity: liquidity_risk block lacks "${expected}"`);
+    }
+    check(!blockText.includes("投保年齡"), "match/liquidity: liquidity_risk block includes the entry-age fact");
+    check((await sources.locator("xpath=ancestor::li[contains(@class, 'check')][1]").innerText()).includes("資金流動性"), "match/liquidity: liquidity_risk fact not on the 資金流動性 check");
+    check(!text.includes("一般需求分析提示"), "match/liquidity: a sourced check shown as a general prompt");
+    check((await card.locator(".badge").innerText()).trim() === "需確認", "match/liquidity: badge is not 需確認");
     await page.close();
   }
 }

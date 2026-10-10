@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankClient, type ClientProfile } from "./client";
 import type { CatalogFact, CatalogProduct, CatalogSnapshot, Citation } from "./catalog";
-import { ageWithin, matchCatalog, matchProduct } from "./matching";
+import { NO_QUOTATION, ageWithin, matchCatalog, matchProduct } from "./matching";
 
 // Synthetic catalogue for tests only: invented products, ids, URLs and evidence. Nothing here is a real product fact.
 const citation = (page: number, text: string): Citation => ({
@@ -92,7 +92,7 @@ describe("matching: one product", () => {
     const entry = match.checks.find((c) => c.id === "entry_age")!;
     expect(entry.outcome).toBe("pass");
     expect(entry.facts[0].citations[0]).toMatchObject({ page_number: 3, evidence_text: "合成證據：entry_age" });
-    expect(match.limitations.join()).toContain("沒有正式報價");
+    expect(match.limitations).toContain(NO_QUOTATION);
   });
 
   it("is ineligible when an approved hard condition fails", () => {
@@ -279,9 +279,133 @@ describe("payment modes and minimum premiums (#76)", () => {
     expect(low.status).toBe(high.status);
     expect(low.checks.map((c) => c.id)).toEqual(high.checks.map((c) => c.id));
     expect(low.checks.some((c) => /保費|premium/.test(c.id + c.label))).toBe(false);
-    expect(low.limitations).toContain("沒有正式報價：不顯示保費，亦未核對保費是否在預算之內。");
+    expect(low.limitations).toContain(NO_QUOTATION);
     const byLabel = Object.fromEntries(low.reference_facts.map((f) => [f.label, f.detail]));
     expect(byLabel["保費繳付方式"]).toBe("3年繳費：每年／每月");
     expect(byLabel["最低保費"]).toContain("每期最低保費（每月一期） 315美元");
+  });
+});
+
+describe("liquidity of long-term products (#5)", () => {
+  // A long-term product whose other checks all pass, so the liquidity check alone decides the status.
+  const savings = (extra: CatalogFact[] = [], subcategory = "savings") =>
+    product("save", subcategory, [fact("entry_age", age(0, 80)), fact("policy_currency", { currency: "USD" }, { use: "comparison" }), ...extra]);
+  const saver = (patch: Partial<ClientProfile> = {}) => client({ goals: ["儲蓄增值", "退休規劃"], years_until_funds_needed: 15, ...patch });
+  const liquidity = (match: ReturnType<typeof matchProduct>) => match.checks.find((c) => c.id === "liquidity");
+  const risk = (fact_type: string, use: CatalogFact["use"]) =>
+    fact(fact_type, { stated: true }, { display_name: null, use, hard_condition: false, basis: "human_review", verification: null, citations: [citation(9, `合成證據：${fact_type}`)] });
+
+  it("is an unknown check, and needs confirmation, when the time frame is unknown", () => {
+    for (const subcategory of ["savings", "retirement"]) {
+      const match = matchProduct(savings([], subcategory), saver({ years_until_funds_needed: null }));
+      expect(liquidity(match)).toMatchObject({ outcome: "unknown", label: "資金流動性" });
+      expect(match.status).toBe("needs_confirmation");
+      expect(match.follow_ups).toContain("客戶幾年後需要動用資金");
+    }
+  });
+
+  it("keeps an entry-age failure ineligible when the time frame is also unknown", () => {
+    const match = matchProduct(savings(), saver({ age: 90, years_until_funds_needed: null }));
+    expect(liquidity(match)!.outcome).toBe("unknown");
+    expect(match.status).toBe("ineligible");
+  });
+
+  it("keeps the rules for a known time frame: short is partial, longer adds no check", () => {
+    expect(liquidity(matchProduct(savings(), saver({ years_until_funds_needed: 3 })))!.outcome).toBe("partial");
+    const longer = matchProduct(savings(), saver({ years_until_funds_needed: 4 }));
+    expect(liquidity(longer)).toBeUndefined();
+    expect(longer.status).toBe("eligible");
+  });
+
+  it("treats 0 years as known (needed now), not as unknown", () => {
+    const match = matchProduct(savings(), saver({ years_until_funds_needed: 0 }));
+    expect(liquidity(match)).toMatchObject({ outcome: "partial" });
+    expect(liquidity(match)!.detail).toContain("0 年內");
+    expect(match.follow_ups).not.toContain("客戶幾年後需要動用資金");
+  });
+
+  it("does not add the check to products that are not long-term", () => {
+    for (const subcategory of ["life_protection", "vhis", "critical_illness"]) {
+      const match = matchProduct(product("p", subcategory, [fact("entry_age", age(0, 80))]), client({ goals: [], years_until_funds_needed: null }));
+      expect(liquidity(match)).toBeUndefined();
+    }
+  });
+
+  it("cites usable early-surrender and liquidity facts with their own ids, sources and basis, and never excludes on them", () => {
+    const facts = [risk("early_surrender_risk", "explanation"), risk("liquidity_risk", "explanation"), risk("surrender_charge", "comparison")];
+    const match = matchProduct(savings(facts), saver({ years_until_funds_needed: null }));
+    const check = liquidity(match)!;
+    expect(check.facts.map((f) => f.fact_id)).toEqual(facts.map((f) => f.fact_id));
+    expect(check.facts.map((f) => f.label)).toEqual(["提早退保風險", "流動性風險", "退保費用"]);
+    expect(check.facts.every((f) => f.basis === "human_review" && f.citations[0].page_number === 9 && f.citations[0].sha256 === "a".repeat(64))).toBe(true);
+    expect(check.detail).toContain("只供說明，不作篩選");
+    expect(check.detail).not.toContain("一般需求分析提示");
+    // Cited on the check, so not listed again as reference facts.
+    expect(match.reference_facts.map((f) => f.fact_id)).not.toContain(facts[0].fact_id);
+    // The facts alone never make a product ineligible or hold back a client with a long time frame.
+    expect(matchProduct(savings(facts), saver()).status).toBe("eligible");
+    expect(matchProduct(savings(facts), saver()).reference_facts.map((f) => f.fact_id)).toEqual(expect.arrayContaining(facts.map((f) => f.fact_id)));
+  });
+
+  it("gives the same outcome and status with or without usable risk facts: they explain, never filter", () => {
+    const facts = [risk("early_surrender_risk", "explanation"), risk("liquidity_risk", "explanation"), risk("surrender_charge", "comparison")];
+    for (const years of [null, 3]) {
+      const withFacts = matchProduct(savings(facts), saver({ years_until_funds_needed: years }));
+      const without = matchProduct(savings(), saver({ years_until_funds_needed: years }));
+      expect(withFacts.status).toBe("needs_confirmation");
+      expect(without.status).toBe("needs_confirmation");
+      expect(liquidity(withFacts)!.outcome).toBe(liquidity(without)!.outcome);
+      expect(withFacts.checks.map((c) => [c.id, c.outcome])).toEqual(without.checks.map((c) => [c.id, c.outcome]));
+      // Only the explanation differs: cited facts and the sourced wording versus none and the general prompt.
+      expect(liquidity(withFacts)!.facts).toHaveLength(3);
+      expect(liquidity(without)!.facts).toEqual([]);
+      expect(liquidity(without)!.detail).toContain("一般需求分析提示");
+    }
+  });
+
+  // Defensive: with the current vocabulary these three types never come out of the gate as adviser_review_only
+  // (requires_human_review is false for all of them). This guards a vocabulary change, not a state seen today.
+  it("does not cite a fact kept for adviser review, and invents no source without a usable one", () => {
+    const adviserOnly = risk("surrender_charge", "adviser_review_only");
+    const match = matchProduct(savings([adviserOnly]), saver({ years_until_funds_needed: 2 }));
+    const check = liquidity(match)!;
+    expect(check.facts).toEqual([]);
+    expect(check.detail).toContain("一般需求分析提示");
+    expect(check.detail).toContain("並非產品條款");
+    expect(check.detail).not.toMatch(/鎖定期|\d+\s*年後|%|％|HKD|USD/);
+    expect(match.reference_facts.map((f) => f.fact_id)).toContain(adviserOnly.fact_id);
+  });
+});
+
+describe("premium and affordability wording (#5)", () => {
+  const term = product("term", "life_protection", [
+    fact("entry_age", age(18, 60)),
+    fact("minimum_nominal_amount", { options: [{ amount: 100_000, currency: "USD" }] }, { display_name: null }),
+  ]);
+
+  it("never claims affordability is checked, with or without a budget", () => {
+    for (const budget of [null, 0, 24_000]) {
+      const match = matchProduct(term, client({ annual_premium_budget: budget, preferred_currency: null }));
+      expect(match.limitations).toContain(NO_QUOTATION);
+      expect(match.checks.some((c) => /預算|負擔|保費/.test(c.label + c.detail))).toBe(false);
+      const text = [...match.checks.map((c) => c.detail), ...match.limitations].join();
+      expect(text).not.toMatch(/負擔能力已|可以負擔|預算之內|預算足夠/);
+      expect(match.follow_ups.includes("客戶每年可長期負擔的保費預算")).toBe(budget === null);
+    }
+  });
+
+  it("does not treat a minimum sum assured as a premium", () => {
+    const low = matchProduct(term, client({ annual_premium_budget: 1 }));
+    const high = matchProduct(term, client({ annual_premium_budget: 10_000_000 }));
+    expect(low.status).toBe("eligible");
+    expect(high.status).toBe("eligible");
+    expect(low.reference_facts.map((f) => f.label)).toContain("最低名義金額");
+    expect(low.checks.map((c) => c.id)).toEqual(high.checks.map((c) => c.id));
+  });
+
+  it("says what an eligible result does not mean", () => {
+    const match = matchProduct(term, client());
+    expect(match.status).toBe("eligible");
+    expect(match.limitations.join()).toContain("並非適合購買、核保通過或所有重要條件已確認");
   });
 });

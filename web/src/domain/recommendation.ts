@@ -17,12 +17,12 @@
 // details and SHA-256 stay in the adviser view.
 import {
   type ClientProfile, type Level, LEVEL_LABELS, ageReadiness, emergencyMonths, formatMoney, monthlyBudget, monthlySurplus,
-} from "./client";
-import { type CatalogFact, type CatalogSnapshot, isRecommendable } from "./catalog";
+} from "./client.ts";
+import { type CatalogFact, type CatalogSnapshot, isRecommendable } from "./catalog.ts";
 import {
   type Check, type FactRef, type MatchStatus, type MatchingResult, type ProductMatch, LIQUIDITY_RISK_TYPES, NO_QUOTATION, factRef,
   matchCatalog,
-} from "./matching";
+} from "./matching.ts";
 
 export const RECOMMENDATION_RULES_VERSION = "rec-1";
 

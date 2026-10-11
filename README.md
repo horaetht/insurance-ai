@@ -52,6 +52,7 @@ npm ci
 npm run dev        # 本地開發
 npm test           # 單元測試
 npm run build      # 型別檢查及建置
+npm run api:check  # 以 Vercel 用的根目錄 tsconfig 編譯 api/，並以 Node ESM 載入每個 Function（不需任何 secret）
 npm run ui:check   # 自行以合成登入設定建置一份：檢查電腦／iPad 版面、44×44px 點擊區、登入及回歸流程，並更新 docs/screenshots/
 ```
 

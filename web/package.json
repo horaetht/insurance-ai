@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "preview": "vite preview",
-    "ui:check": "node scripts/ui-check.mjs"
+    "ui:check": "node scripts/ui-check.mjs",
+    "api:check": "node scripts/api-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",

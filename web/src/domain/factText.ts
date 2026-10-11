@@ -1,7 +1,7 @@
 // Plain-language text for verified product facts (#76). Display only: it restates a fact's own value and conditions,
 // never derives a premium, converts a currency, or compares anything with the client's budget.
-import type { CatalogFact } from "./catalog";
-import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis } from "./client";
+import type { CatalogFact } from "./catalog.ts";
+import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis } from "./client.ts";
 
 // Used when the vocabulary has no Chinese display name (product_fact_types.display_name_zh_hk is null).
 export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {

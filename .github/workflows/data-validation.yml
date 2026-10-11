@@ -32,5 +32,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # Vercel compiles api/*.ts with the root tsconfig (NodeNext); the bundler-based tests cannot see that build.
+      - run: npm run api:check
       - run: npx playwright install --with-deps chromium
       - run: npm run ui:check

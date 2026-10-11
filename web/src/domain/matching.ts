@@ -16,11 +16,11 @@
 // is converted between bases and no day or month bound is rounded.
 //
 // Products whose category does not match any recorded goal are listed apart as not relevant, not as candidates.
-import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis, type ClientProfile, ageBasisOf } from "./client";
-import { factLabel, factText } from "./factText";
+import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis, type ClientProfile, ageBasisOf } from "./client.ts";
+import { factLabel, factText } from "./factText.ts";
 import {
   type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, type OpenCondition, isRecommendable, productName,
-} from "./catalog";
+} from "./catalog.ts";
 
 export type MatchStatus = "eligible" | "needs_confirmation" | "ineligible";
 export type CheckOutcome = "pass" | "fail" | "unknown" | "partial" | "conflict" | "missing" | "manual" | "pending";

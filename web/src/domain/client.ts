@@ -1,6 +1,35 @@
 // Mirrors the client contract in docs/DATA_CONTRACTS.md. null always means unknown.
 export type Level = "low" | "medium" | "high" | null;
 
+// How the recorded age number is counted (#5). The same codes as the product fact age_basis (product-fact-vocabulary).
+// It records how the number was entered; nothing converts the number between bases. null: not confirmed.
+export const AGE_BASES = ["actual_age", "age_nearest_birthday", "age_next_birthday"] as const;
+export type AgeBasis = (typeof AGE_BASES)[number];
+export const AGE_BASIS_LABELS: Record<AgeBasis, string> = {
+  actual_age: "實際年齡（已滿周歲）",
+  age_nearest_birthday: "最接近生日年齡",
+  age_next_birthday: "下次生日年齡",
+};
+
+// The interview asks for one basis only: the insured's age nearest birthday, typed by the adviser into a field labelled
+// so. A typed age records this basis; an age from the AI analysis, older input or a blank field records none.
+export const INTERVIEW_AGE_BASIS: AgeBasis = "age_nearest_birthday";
+
+/** The recorded basis, or null when it is unconfirmed, missing (older input without the field) or not a known code. */
+export const ageBasisOf = (client: Pick<ClientProfile, "age_basis">): AgeBasis | null =>
+  (AGE_BASES as readonly unknown[]).includes(client.age_basis) ? client.age_basis : null;
+
+export type AgeReadiness = "ready" | "age_missing" | "age_unconfirmed";
+
+/**
+ * Whether product matching may run: it needs an age (0 is an age) confirmed as the interview's basis. Matching never
+ * runs on an age whose basis is unconfirmed, e.g. one applied from the AI analysis and not yet confirmed.
+ */
+export function ageReadiness(client: Pick<ClientProfile, "age" | "age_basis">): AgeReadiness {
+  if (client.age == null) return "age_missing";
+  return ageBasisOf(client) === INTERVIEW_AGE_BASIS ? "ready" : "age_unconfirmed";
+}
+
 export interface Coverage {
   coverage_type: string;
   source: "personal" | "employer";
@@ -28,6 +57,9 @@ export interface DraftAnalysis {
 // What the adviser records in the interview. The working app starts from blankClient() and keeps it in memory only.
 export interface ClientProfile {
   age: number | null;
+  // Set only from the age field: a typed age records INTERVIEW_AGE_BASIS, a blank one null, and the adviser confirms an
+  // age applied from the AI analysis (which never sets it). Nothing converts the number.
+  age_basis: AgeBasis | null;
   sex: "male" | "female" | null;
   residence: string | null;
   occupation_summary: string | null;
@@ -62,6 +94,7 @@ export interface Client extends ClientProfile {
 export function blankClient(): ClientProfile {
   return {
     age: null,
+    age_basis: null,
     sex: null,
     residence: null,
     occupation_summary: null,
@@ -129,7 +162,9 @@ export const SOURCE_LABELS: Record<Coverage["source"], string> = { personal: "�
 
 // Fields that must be known before a needs summary is meaningful; label is the follow-up wording.
 export const REQUIRED_FIELDS: { key: keyof ClientProfile; label: string }[] = [
-  { key: "age", label: "年齡" },
+  { key: "age", label: "投保年齡（最接近生日）" },
+  // Asked only once an age is entered: confirming that number, not choosing a way of counting.
+  { key: "age_basis", label: "確認投保年齡（最接近生日）" },
   { key: "sex", label: "性別" },
   { key: "occupation_summary", label: "職業概況" },
   { key: "dependents", label: "受養人數目" },
@@ -144,8 +179,12 @@ export const REQUIRED_FIELDS: { key: keyof ClientProfile; label: string }[] = [
   { key: "health_summary", label: "健康狀況摘要" },
 ];
 
+// == null: a field missing from older input counts as unknown, never as recorded.
+const isMissing = (client: ClientProfile, key: keyof ClientProfile) =>
+  key === "age_basis" ? ageReadiness(client) === "age_unconfirmed" : client[key] == null;
+
 export function missingFields(client: ClientProfile): string[] {
-  const missing = REQUIRED_FIELDS.filter(({ key }) => client[key] === null).map(({ label }) => label);
+  const missing = REQUIRED_FIELDS.filter(({ key }) => isMissing(client, key)).map(({ label }) => label);
   if (client.existing_coverage_status === "some" && client.existing_coverage?.length === 0) missing.push("現有保障詳情");
   if (client.goals.length === 0) missing.push("保障或財務目標");
   return missing;
@@ -261,7 +300,8 @@ export function needsFlags(client: ClientProfile): Flag[] {
 
 // Plain-language topics for missing fields, used only on the client presentation screen.
 const CLIENT_TOPICS: Partial<Record<keyof ClientProfile, string>> = {
-  age: "您的年齡",
+  age: "您的投保年齡（按最接近生日計算）",
+  age_basis: "確認您的投保年齡（按最接近生日計算）",
   sex: "您的性別（按投保文件所需資料確認）",
   occupation_summary: "您的工作情況",
   dependents: "有沒有需要您照顧或供養的家人",
@@ -276,7 +316,7 @@ const CLIENT_TOPICS: Partial<Record<keyof ClientProfile, string>> = {
 };
 
 export function clientTopics(client: ClientProfile): string[] {
-  const topics = REQUIRED_FIELDS.filter(({ key }) => client[key] === null && CLIENT_TOPICS[key]).map(
+  const topics = REQUIRED_FIELDS.filter(({ key }) => isMissing(client, key) && CLIENT_TOPICS[key]).map(
     ({ key }) => CLIENT_TOPICS[key]!,
   );
   if (client.existing_coverage_status === "some" && !client.existing_coverage?.length) topics.push("您已有保障的類型及來源");

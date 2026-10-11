@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankClient, type ClientProfile } from "./client";
 import type { CatalogFact, CatalogProduct, CatalogSnapshot, Citation } from "./catalog";
-import { NO_QUOTATION, ageWithin, matchCatalog, matchProduct } from "./matching";
+import { NO_QUOTATION, ageRangeShape, ageWithin, matchCatalog, matchProduct } from "./matching";
 
 // Synthetic catalogue for tests only: invented products, ids, URLs and evidence. Nothing here is a real product fact.
 const citation = (page: number, text: string): Citation => ({
@@ -65,6 +65,12 @@ const client = (patch: Partial<ClientProfile> = {}): ClientProfile => ({
   ...patch,
 });
 
+// Age basis (#5): a reliable entry-age pass or fail needs the client's and the product's basis recorded and equal.
+// Tests that assert one add both explicitly with these helpers; elsewhere the basis stays unknown, as in a new interview.
+const ageBasisFact = (code = "actual_age", extra: Partial<CatalogFact> = {}) =>
+  fact("age_basis", { value: code, label_zh: `合成：${code}` }, { display_name: null, citations: [citation(5, `合成證據：年齡計算方式 ${code}`)], ...extra });
+const counted = (patch: Partial<ClientProfile> = {}) => client({ age_basis: "actual_age", ...patch });
+
 describe("matching: catalogue states", () => {
   it("reports an empty catalogue", () => {
     expect(matchCatalog(snapshot(), client())).toEqual({ kind: "empty_catalog" });
@@ -77,16 +83,16 @@ describe("matching: catalogue states", () => {
   });
 
   it("allows an empty candidate list instead of relaxing conditions", () => {
-    const result = matchCatalog(snapshot(product("term", "life_protection", [fact("entry_age", age(18, 30))])), client({ age: 45 }));
+    const result = matchCatalog(snapshot(product("term", "life_protection", [fact("entry_age", age(18, 30)), ageBasisFact()])), counted({ age: 45 }));
     expect(result).toMatchObject({ kind: "results", candidates: [], ineligible: [{ status: "ineligible" }] });
   });
 });
 
 describe("matching: one product", () => {
-  const term = product("term", "life_protection", [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison" })]);
+  const term = product("term", "life_protection", [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison" }), ageBasisFact()]);
 
   it("is eligible only when every check passes on approved, cited facts", () => {
-    const match = matchProduct(term, client());
+    const match = matchProduct(term, counted());
     expect(match.status).toBe("eligible");
     expect(match.matched_goals).toEqual(["人壽保障"]);
     const entry = match.checks.find((c) => c.id === "entry_age")!;
@@ -96,7 +102,7 @@ describe("matching: one product", () => {
   });
 
   it("is ineligible when an approved hard condition fails", () => {
-    const match = matchProduct(term, client({ age: 70 }));
+    const match = matchProduct(term, counted({ age: 70 }));
     expect(match.status).toBe("ineligible");
     expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("fail");
   });
@@ -122,28 +128,32 @@ describe("matching: one product", () => {
   });
 
   it("sends a hard condition without a rule to a person instead of passing it", () => {
-    const match = matchProduct(product("rule", "life_protection", [fact("entry_age", age(18, 60)), fact("residency_requirement", { stated: true })]), client());
+    // Same age basis and a valid range, so the entry age passes and the rule-less condition alone holds the product back.
+    const residency = fact("residency_requirement", { stated: true });
+    const match = matchProduct(product("rule", "life_protection", [fact("entry_age", age(18, 60)), residency, ageBasisFact()]), counted());
+    expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    expect(match.checks.find((c) => c.id === residency.fact_id)).toMatchObject({ label: "residency_requirement", outcome: "manual" });
     expect(match.status).toBe("needs_confirmation");
-    expect(match.checks.find((c) => c.label === "residency_requirement")!.outcome).toBe("manual");
   });
 
   describe("entry age with conditions (#64 review)", () => {
     const conditional = product("cond", "life_protection", [
       fact("entry_age", age(16, 65), { conditions: { level_premium_period_years: 10 } }),
       fact("entry_age", age(16, 55), { conditions: { level_premium_period_years: 20 } }),
+      ageBasisFact(),
     ]);
-    const entry = (age: number) => matchProduct(conditional, client({ age })).checks.find((c) => c.id === "entry_age")!;
+    const entry = (age: number) => matchProduct(conditional, counted({ age })).checks.find((c) => c.id === "entry_age")!;
 
     it("passes an unconditional range normally", () => {
-      const plain = product("plain", "life_protection", [fact("entry_age", age(16, 65))]);
-      expect(matchProduct(plain, client({ age: 30 })).status).toBe("eligible");
-      expect(matchProduct(plain, client({ age: 30 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+      const plain = product("plain", "life_protection", [fact("entry_age", age(16, 65)), ageBasisFact()]);
+      expect(matchProduct(plain, counted({ age: 30 })).status).toBe("eligible");
+      expect(matchProduct(plain, counted({ age: 30 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
     });
 
     it("does not pass when the age fits every option but the option itself is unconfirmed", () => {
       expect(entry(30).outcome).toBe("partial");
       expect(entry(30).detail).toContain("附帶條件未經確認");
-      expect(matchProduct(conditional, client({ age: 30 })).status).toBe("needs_confirmation");
+      expect(matchProduct(conditional, counted({ age: 30 })).status).toBe("needs_confirmation");
     });
 
     it("says which option fits when only some do", () => {
@@ -155,36 +165,39 @@ describe("matching: one product", () => {
 
     it("does not assume the listed options are all there are", () => {
       expect(entry(70).outcome).toBe("manual");
-      expect(matchProduct(conditional, client({ age: 70 })).status).toBe("needs_confirmation");
+      expect(matchProduct(conditional, counted({ age: 70 })).status).toBe("needs_confirmation");
     });
 
     it("still fails on an unconditional range, and a conditional one cannot override it", () => {
-      const mixed = product("mixed", "life_protection", [fact("entry_age", age(18, 60)), fact("entry_age", age(18, 70), { conditions: { plan: "x" } })]);
-      expect(matchProduct(mixed, client({ age: 65 })).status).toBe("ineligible");
-      expect(matchProduct(mixed, client({ age: 40 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("partial");
+      const mixed = product("mixed", "life_protection", [fact("entry_age", age(18, 60)), fact("entry_age", age(18, 70), { conditions: { plan: "x" } }), ageBasisFact()]);
+      expect(matchProduct(mixed, counted({ age: 65 })).status).toBe("ineligible");
+      expect(matchProduct(mixed, counted({ age: 40 })).checks.find((c) => c.id === "entry_age")!.outcome).toBe("partial");
     });
   });
 
   describe("hard conditions the server could not send (#64 review)", () => {
-    const base = [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison" })];
+    const base = [fact("entry_age", age(18, 60)), fact("policy_currency", { currency: "USD" }, { use: "comparison" }), ageBasisFact()];
 
     it("is never eligible while another current hard condition is still needs_review", () => {
       const pending = product("pending", "life_protection", base, {
         open_conditions: [{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 2 }],
       });
-      const match = matchProduct(pending, client());
+      const match = matchProduct(pending, counted());
       expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
       expect(match.status).toBe("needs_confirmation");
       const open = match.checks.find((c) => c.outcome === "pending")!;
       expect(open).toMatchObject({ label: "居住要求", facts: [] });
       expect(open.detail).toContain("2 項");
       // The same product without the open condition is eligible: the open condition alone holds it back.
-      expect(matchProduct({ ...pending, open_conditions: [] }, client()).status).toBe("eligible");
+      expect(matchProduct({ ...pending, open_conditions: [] }, counted()).status).toBe("eligible");
     });
 
     it("treats approved conditions without a usable source or not usable as a filter the same way", () => {
       for (const reason of ["no_usable_source", "not_usable_for_filtering"] as const) {
-        const match = matchProduct(product("r", "life_protection", base, { open_conditions: [{ fact_type: "entry_age", display_name: "投保年齡", reason, count: 1 }] }), client());
+        const match = matchProduct(product("r", "life_protection", base, { open_conditions: [{ fact_type: "entry_age", display_name: "投保年齡", reason, count: 1 }] }), counted());
+        // An open entry-age condition: the usable range cannot confirm the age on its own (#5, option b).
+        expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("manual");
+        expect(match.checks.find((c) => c.id === `open:entry_age:${reason}`)).toMatchObject({ outcome: "pending", facts: [] });
         expect(match.status).toBe("needs_confirmation");
       }
     });
@@ -204,9 +217,15 @@ describe("matching: one product", () => {
   });
 
   it("flags a currency difference and short-term liquidity needs for confirmation", () => {
-    expect(matchProduct(term, client({ preferred_currency: "HKD" })).status).toBe("needs_confirmation");
-    const savings = product("save", "savings", [fact("entry_age", age(0, 80))]);
-    const match = matchProduct(savings, client({ goals: ["儲蓄增值"], years_until_funds_needed: 2 }));
+    // Same age basis and valid ranges, so the entry age passes and only the currency or liquidity check is open.
+    const hkd = matchProduct(term, counted({ preferred_currency: "HKD" }));
+    expect(hkd.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    expect(hkd.checks.find((c) => c.id === "policy_currency")!.outcome).toBe("partial");
+    expect(hkd.status).toBe("needs_confirmation");
+    const savings = product("save", "savings", [fact("entry_age", age(0, 80)), ageBasisFact()]);
+    const match = matchProduct(savings, counted({ goals: ["儲蓄增值"], years_until_funds_needed: 2 }));
+    expect(match.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    expect(match.checks.find((c) => c.id === "liquidity")).toMatchObject({ outcome: "partial" });
     expect(match.status).toBe("needs_confirmation");
     expect(match.checks.find((c) => c.id === "liquidity")!.detail).toContain("2 年內");
   });
@@ -230,21 +249,32 @@ describe("verified product attributes (#73)", () => {
       fact("savings_component", { value: true }),
       fact("issue_region", { options: ["HK", "MO"] }),
       fact("policy_currency", { currency: "USD" }, { use: "comparison" }),
+      ageBasisFact(),
       ...extra,
     ]);
 
   it("shows verified product attributes as details with sources, so a fully verified product can be eligible", () => {
-    const match = matchProduct(withAttributes(), client());
+    const match = matchProduct(withAttributes(), counted());
     expect(match.status).toBe("eligible");
     expect(match.checks.map((c) => c.id)).toEqual(["goals", "entry_age", "policy_currency"]);
+    // The age basis is cited on the entry-age check, not listed again as a product detail.
     expect(match.reference_facts.map((f) => f.label).sort()).toEqual(["coverage_term", "issue_region", "savings_component"]);
+    expect(match.checks.find((c) => c.id === "entry_age")!.facts.map((f) => f.label)).toEqual(["投保年齡", "年齡計算方式"]);
     expect(match.reference_facts.every((f) => f.citations.length > 0 && f.basis === "machine_verification")).toBe(true);
   });
 
   it("still blocks on an attribute that is not verified, or a type with no rule", () => {
     const open = { ...withAttributes(), open_conditions: [{ fact_type: "coverage_term", display_name: "保障年期", reason: "needs_review" as const, count: 1 }] };
-    expect(matchProduct(open, client()).status).toBe("needs_confirmation");
-    expect(matchProduct(withAttributes([fact("residency_requirement", { stated: true })]), client()).status).toBe("needs_confirmation");
+    // Same age basis and a valid range: the entry age passes, so each open item alone holds the product back.
+    const unverified = matchProduct(open, counted());
+    expect(unverified.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    expect(unverified.checks.find((c) => c.id === "open:coverage_term:needs_review")).toMatchObject({ outcome: "pending" });
+    expect(unverified.status).toBe("needs_confirmation");
+    const residency = fact("residency_requirement", { stated: true });
+    const noRule = matchProduct(withAttributes([residency]), counted());
+    expect(noRule.checks.find((c) => c.id === "entry_age")!.outcome).toBe("pass");
+    expect(noRule.checks.find((c) => c.id === residency.fact_id)).toMatchObject({ outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。" });
+    expect(noRule.status).toBe("needs_confirmation");
   });
 
   it("keeps the basis of every cited fact", () => {
@@ -289,8 +319,9 @@ describe("payment modes and minimum premiums (#76)", () => {
 describe("liquidity of long-term products (#5)", () => {
   // A long-term product whose other checks all pass, so the liquidity check alone decides the status.
   const savings = (extra: CatalogFact[] = [], subcategory = "savings") =>
-    product("save", subcategory, [fact("entry_age", age(0, 80)), fact("policy_currency", { currency: "USD" }, { use: "comparison" }), ...extra]);
-  const saver = (patch: Partial<ClientProfile> = {}) => client({ goals: ["儲蓄增值", "退休規劃"], years_until_funds_needed: 15, ...patch });
+    product("save", subcategory, [fact("entry_age", age(0, 80)), fact("policy_currency", { currency: "USD" }, { use: "comparison" }), ageBasisFact(), ...extra]);
+  // Same recorded age basis as the product, so the age check is reliable and liquidity alone decides the status.
+  const saver = (patch: Partial<ClientProfile> = {}) => counted({ goals: ["儲蓄增值", "退休規劃"], years_until_funds_needed: 15, ...patch });
   const liquidity = (match: ReturnType<typeof matchProduct>) => match.checks.find((c) => c.id === "liquidity");
   const risk = (fact_type: string, use: CatalogFact["use"]) =>
     fact(fact_type, { stated: true }, { display_name: null, use, hard_condition: false, basis: "human_review", verification: null, citations: [citation(9, `合成證據：${fact_type}`)] });
@@ -381,6 +412,7 @@ describe("premium and affordability wording (#5)", () => {
   const term = product("term", "life_protection", [
     fact("entry_age", age(18, 60)),
     fact("minimum_nominal_amount", { options: [{ amount: 100_000, currency: "USD" }] }, { display_name: null }),
+    ageBasisFact(),
   ]);
 
   it("never claims affordability is checked, with or without a budget", () => {
@@ -395,8 +427,8 @@ describe("premium and affordability wording (#5)", () => {
   });
 
   it("does not treat a minimum sum assured as a premium", () => {
-    const low = matchProduct(term, client({ annual_premium_budget: 1 }));
-    const high = matchProduct(term, client({ annual_premium_budget: 10_000_000 }));
+    const low = matchProduct(term, counted({ annual_premium_budget: 1 }));
+    const high = matchProduct(term, counted({ annual_premium_budget: 10_000_000 }));
     expect(low.status).toBe("eligible");
     expect(high.status).toBe("eligible");
     expect(low.reference_facts.map((f) => f.label)).toContain("最低名義金額");
@@ -404,8 +436,225 @@ describe("premium and affordability wording (#5)", () => {
   });
 
   it("says what an eligible result does not mean", () => {
-    const match = matchProduct(term, client());
+    const match = matchProduct(term, counted());
     expect(match.status).toBe("eligible");
     expect(match.limitations.join()).toContain("並非適合購買、核保通過或所有重要條件已確認");
+  });
+});
+
+describe("entry age and age basis (#5)", () => {
+  const entry = (match: ReturnType<typeof matchProduct>) => match.checks.find((c) => c.id === "entry_age")!;
+  const life = (facts: CatalogFact[], extra: Partial<CatalogProduct> = {}) => product("life", "life_protection", [fact("entry_age", age(18, 65)), ...facts], extra);
+
+  it("compares the numbers only on the same basis, for each supported basis, including both bounds", () => {
+    for (const code of ["actual_age", "age_nearest_birthday", "age_next_birthday"] as const) {
+      const same = life([ageBasisFact(code)]);
+      const at = (n: number) => matchProduct(same, client({ age: n, age_basis: code }));
+      for (const n of [18, 40, 65]) {
+        expect(entry(at(n)).outcome).toBe("pass");
+        expect(at(n).status).toBe("eligible");
+      }
+      for (const n of [17, 66]) {
+        expect(entry(at(n)).outcome).toBe("fail");
+        expect(at(n).status).toBe("ineligible");
+      }
+      expect(entry(at(40)).detail).toContain("雙方均按");
+    }
+  });
+
+  it("treats an unconfirmed client basis, or input without the field, as unknown and asks for it, never as a fail", () => {
+    const legacy: Partial<ClientProfile> = client({ age: 90 });
+    delete legacy.age_basis;
+    for (const who of [client({ age: 90, age_basis: null }), legacy as ClientProfile]) {
+      const match = matchProduct(life([ageBasisFact()]), who);
+      expect(entry(match).outcome).toBe("unknown");
+      expect(match.status).toBe("needs_confirmation");
+      expect(match.follow_ups).toContain("確認投保年齡（最接近生日）");
+    }
+  });
+
+  it("sends a missing, pending, review-only, unsupported, conflicting, conditional or ambiguous product basis to a person", () => {
+    const cases: [string, CatalogProduct][] = [
+      ["沒有已核驗", life([])],
+      ["待核驗", life([], { open_conditions: [{ fact_type: "age_basis", display_name: "年齡計算方式", reason: "needs_review", count: 1 }] })],
+      ["未可用作篩選", life([ageBasisFact("actual_age", { use: "adviser_review_only", hard_condition: true })])],
+      ["不是可識別", life([ageBasisFact("age_last_birthday")])],
+      ["多於一種", life([ageBasisFact("actual_age"), ageBasisFact("age_nearest_birthday")])],
+      ["附帶條件", life([ageBasisFact("actual_age", { conditions: { issue_region: "HK" } })])],
+      ["資料衝突", life([ageBasisFact("actual_age", { conflicts_with: ["00000000-0000-4000-8000-000000000999"] })])],
+    ];
+    for (const [reason, p] of cases) {
+      for (const n of [40, 90]) {
+        const match = matchProduct(p, counted({ age: n }));
+        expect(entry(match)).toMatchObject({ outcome: "manual" });
+        expect(entry(match).detail).toContain(reason);
+        expect(match.status).toBe("needs_confirmation");
+      }
+    }
+    // The pending condition and the conflict are still shown as their own checks.
+    expect(matchProduct(cases[1][1], counted()).checks.some((c) => c.id === "open:age_basis:needs_review")).toBe(true);
+    expect(matchProduct(cases[6][1], counted()).checks.some((c) => c.id === "conflicts")).toBe(true);
+  });
+
+  it("keeps duplicate facts with the same basis usable", () => {
+    expect(entry(matchProduct(life([ageBasisFact(), ageBasisFact()]), counted())).outcome).toBe("pass");
+  });
+
+  it("never converts between bases: in or out of range, a different basis is manual with both bases named", () => {
+    const nearest = life([ageBasisFact("age_nearest_birthday")]);
+    for (const n of [40, 65, 66, 90]) {
+      const match = matchProduct(nearest, counted({ age: n }));
+      expect(entry(match).outcome).toBe("manual");
+      expect(entry(match).detail).toContain("實際年齡（已滿周歲）");
+      expect(entry(match).detail).toContain("最接近生日年齡");
+      expect(match.status).toBe("needs_confirmation");
+    }
+  });
+
+  it("does not compare whole-year ages with day or month bounds, on any bound or option", () => {
+    const products = [
+      product("days", "life_protection", [fact("entry_age", { min: { value: 15, unit: "days" }, max: { value: 65, unit: "years" } }), ageBasisFact()]),
+      product("months", "life_protection", [fact("entry_age", { min: { value: 18, unit: "years" }, max: { value: 780, unit: "months" } }), ageBasisFact()]),
+      product("half", "life_protection", [fact("entry_age", { min: { value: 18.5, unit: "years" }, max: { value: 65, unit: "years" } }), ageBasisFact()]),
+      product("option", "life_protection", [
+        fact("entry_age", age(18, 65), { conditions: { premium_payment_term: "5_years" } }),
+        fact("entry_age", { min: { value: 30, unit: "days" }, max: { value: 60, unit: "years" } }, { conditions: { premium_payment_term: "single" } }),
+        ageBasisFact(),
+      ]),
+    ];
+    for (const p of products) {
+      for (const n of [0, 40, 99]) {
+        const match = matchProduct(p, counted({ age: n }));
+        expect(entry(match).outcome).toBe("manual");
+        expect(match.status).toBe("needs_confirmation");
+      }
+    }
+  });
+
+  describe("entry-age ranges that cannot be read are never compared", () => {
+    const years = (value: unknown) => ({ value, unit: "years" });
+    const ranged = (...entries: CatalogFact[]) => product("range", "life_protection", [...entries, ageBasisFact()]);
+    const invalid: [string, CatalogProduct][] = [
+      ["min > max", ranged(fact("entry_age", { min: years(70), max: years(18) }))],
+      ["negative min", ranged(fact("entry_age", { min: years(-1), max: years(65) }))],
+      ["negative max", ranged(fact("entry_age", { min: years(0), max: years(-5) }))],
+      ["a valid option and an invalid one", ranged(
+        fact("entry_age", age(18, 65), { conditions: { premium_payment_term: "5_years" } }),
+        fact("entry_age", { min: years(70), max: years(18) }, { conditions: { premium_payment_term: "single" } }),
+      )],
+      ["a valid range and an invalid one", ranged(fact("entry_age", age(18, 65)), fact("entry_age", { min: years(70), max: years(18) }))],
+    ];
+
+    it("sends min > max, negative bounds and any invalid range or option to a person, with no age pass or fail", () => {
+      for (const [, p] of invalid) {
+        for (const n of [10, 40, 90]) {
+          const match = matchProduct(p, counted({ age: n }));
+          expect(entry(match).outcome).toBe("manual");
+          expect(entry(match).detail).toContain("無法辨識或範圍無效");
+          expect(match.status).toBe("needs_confirmation");
+        }
+      }
+      // The sources are still cited: every entry-age fact and the age basis.
+      const mixed = invalid[4][1];
+      expect(entry(matchProduct(mixed, counted())).facts.map((f) => f.fact_id)).toEqual(mixed.facts.map((f) => f.fact_id));
+    });
+
+    // Defensive: JSON cannot carry Infinity or NaN, and the loader passes value_jsonb through as stored, so these guard
+    // the function boundary rather than a state the database is known to hold.
+    it("treats non-finite numbers and unreadable shapes as invalid, never as a bound", () => {
+      const shapes: unknown[] = [
+        { min: years(Number.POSITIVE_INFINITY), max: years(65) }, { min: years(18), max: years(Number.NaN) },
+        "18-65", [18, 65], {}, null, { min: null }, { min: { value: 18 } }, { min: { value: 18, unit: "decades" } }, { min: years("18") },
+      ];
+      for (const value of shapes) {
+        expect(ageRangeShape(value)).toBe("invalid");
+        const match = matchProduct(ranged(fact("entry_age", value)), counted());
+        expect(entry(match).outcome).toBe("manual");
+        expect(match.status).toBe("needs_confirmation");
+      }
+      expect(ageRangeShape({ min: { value: 15, unit: "days" }, max: years(65) })).toBe("precision");
+      expect(ageRangeShape({ min: years(18) })).toBe("ok");
+      expect(ageRangeShape({ max: years(65) })).toBe("ok");
+    });
+
+    it("keeps min == max as a valid range with a reliable pass or fail", () => {
+      const single = ranged(fact("entry_age", { min: years(40), max: years(40) }));
+      expect(ageRangeShape(single.facts[0].value)).toBe("ok");
+      expect(entry(matchProduct(single, counted({ age: 40 }))).outcome).toBe("pass");
+      expect(matchProduct(single, counted({ age: 40 })).status).toBe("eligible");
+      for (const n of [39, 41]) {
+        expect(entry(matchProduct(single, counted({ age: n }))).outcome).toBe("fail");
+        expect(matchProduct(single, counted({ age: n })).status).toBe("ineligible");
+      }
+    });
+  });
+
+  describe("an entry-age condition still open (#5, option b)", () => {
+    // Every reason the catalogue loader can report for an entry_age open condition (productCatalog.ts addOpen).
+    const REASONS = ["needs_review", "no_usable_source", "not_usable_for_filtering"] as const;
+    const basis = ageBasisFact();
+    const valid = (open: CatalogProduct["open_conditions"]) => life([basis], { open_conditions: open });
+    const openEntry = (reason: (typeof REASONS)[number]) => [{ fact_type: "entry_age", display_name: "投保年齡", reason, count: 1 }];
+
+    it("never confirms or excludes on the usable range, inside or outside it, for every reason", () => {
+      for (const reason of REASONS) {
+        const p = valid(openEntry(reason));
+        for (const n of [40, 17, 66, 90]) {
+          const match = matchProduct(p, counted({ age: n }));
+          expect(entry(match)).toMatchObject({ outcome: "manual", detail: "仍有投保年齡條件待確認，現有範圍不足以確認符合或排除，請按原文人工確認。" });
+          expect(match.status).toBe("needs_confirmation");
+          // The pending check stays, without content; the usable sources stay cited once, age_basis included.
+          expect(match.checks.find((c) => c.id === `open:entry_age:${reason}`)).toMatchObject({ outcome: "pending", facts: [] });
+          expect(entry(match).facts.map((f) => f.fact_id)).toEqual([p.facts.find((f) => f.fact_type === "entry_age")!.fact_id, basis.fact_id]);
+          expect(match.checks.filter((c) => c.facts.some((f) => f.fact_id === basis.fact_id))).toHaveLength(1);
+          expect(match.reference_facts.map((f) => f.fact_id)).not.toContain(basis.fact_id);
+        }
+      }
+    });
+
+    it("keeps an unknown client age or basis unknown, never a fail", () => {
+      for (const who of [counted({ age: null }), client({ age: 90, age_basis: null })]) {
+        const match = matchProduct(valid(openEntry("needs_review")), who);
+        expect(entry(match).outcome).toBe("unknown");
+        expect(match.status).toBe("needs_confirmation");
+      }
+    });
+
+    it("keeps the reliable pass and fail without it, and other open conditions do not cancel a reliable fail", () => {
+      expect(entry(matchProduct(valid([]), counted({ age: 40 }))).outcome).toBe("pass");
+      expect(matchProduct(valid([]), counted({ age: 40 })).status).toBe("eligible");
+      expect(entry(matchProduct(valid([]), counted({ age: 66 }))).outcome).toBe("fail");
+      const residency = valid([{ fact_type: "residency_requirement", display_name: "居住要求", reason: "needs_review", count: 1 }]);
+      const out = matchProduct(residency, counted({ age: 66 }));
+      expect(entry(out).outcome).toBe("fail");
+      expect(out.checks.find((c) => c.id === "open:residency_requirement:needs_review")).toMatchObject({ outcome: "pending" });
+      expect(out.status).toBe("ineligible");
+    });
+  });
+
+  it("cites the entry-age and age-basis facts with their own ids, sources and verification, once each", () => {
+    const basis = ageBasisFact("actual_age", { basis: "human_review", verification: null });
+    const p = life([basis]);
+    for (const who of [counted(), client({ age_basis: null }), counted({ age_basis: "age_next_birthday" })]) {
+      const match = matchProduct(p, who);
+      const cited = entry(match).facts;
+      expect(cited.map((f) => f.fact_id)).toEqual([p.facts[0].fact_id, basis.fact_id]);
+      expect(cited[0]).toMatchObject({ basis: "machine_verification", verification: { policy_version: "mv-1" } });
+      expect(cited[1]).toMatchObject({ label: "年齡計算方式", basis: "human_review", verification: null });
+      expect(cited[1].citations[0]).toMatchObject({ page_number: 5, sha256: "a".repeat(64), evidence_text: "合成證據：年齡計算方式 actual_age" });
+      expect(match.product.version?.version_label).toBe("SYN-1 (01/2026)");
+      // Ruled by the age check: never an extra "no rule" check, never repeated as a product detail.
+      expect(match.checks.filter((c) => c.facts.some((f) => f.fact_id === basis.fact_id))).toHaveLength(1);
+      expect(match.reference_facts.map((f) => f.fact_id)).not.toContain(basis.fact_id);
+    }
+  });
+
+  it("keeps a reliable goal mismatch apart, whatever the age basis", () => {
+    const result = matchCatalog(snapshot(product("ci", "critical_illness", [fact("entry_age", age(18, 65)), ageBasisFact("age_nearest_birthday")])), counted());
+    expect(result).toMatchObject({ kind: "results", candidates: [], not_relevant: [{ product: { slug: "ci" } }] });
+  });
+
+  it("states that the insurer confirms the age", () => {
+    expect(matchProduct(life([ageBasisFact()]), counted()).limitations).toContain("年齡按本次面談記錄；投保年齡仍須由保險公司確認。");
   });
 });

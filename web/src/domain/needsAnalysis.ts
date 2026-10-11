@@ -259,5 +259,8 @@ export function confirmedPatch(
   for (const suggestion of fieldSuggestions(client, result.extracted_context)) {
     if (selectedFields.has(suggestion.field)) Object.assign(patch, { [suggestion.field]: suggestion.value });
   }
+  // The analysis never states an age basis. Applying its age, even an equal number, leaves the basis unconfirmed until
+  // the adviser chooses it again; not applying it keeps the adviser's choice.
+  if (selectedFields.has("age") && result.extracted_context.age !== null) patch.age_basis = null;
   return patch;
 }

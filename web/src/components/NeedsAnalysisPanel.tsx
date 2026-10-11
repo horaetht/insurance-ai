@@ -94,14 +94,16 @@ export function NeedsAnalysisPanel({ client, onChange }: Props) {
   const stale = review !== null && review.analyzedText.trim() !== text.trim();
   const patch = review ? confirmedPatch(client, review.result, review.goals, review.fields) : {};
   const addedGoals = patch.goals ? patch.goals.length - client.goals.length : 0;
-  const changedFields = Object.keys(patch).filter((key) => key !== "goals").length;
+  // Fields the adviser ticked; age_basis is only ever cleared alongside an applied age (#5), not an AI value.
+  const changedFields = Object.keys(patch).filter((key) => key !== "goals" && key !== "age_basis").length;
   const canConfirm = !stale && (addedGoals > 0 || changedFields > 0);
 
   const confirm = () => {
     if (!canConfirm) return;
     onChange(patch);
     const parts = [addedGoals > 0 && `新增 ${addedGoals} 個目標`, changedFields > 0 && `更新 ${changedFields} 項資料`];
-    close(`已套用：${parts.filter(Boolean).join("、")}。`);
+    const basis = "age_basis" in patch ? "年齡已按描述更新，但未確認為最接近生日投保年齡；請在年齡欄確認後才會進行產品配對。" : "";
+    close(`已套用：${parts.filter(Boolean).join("、")}。${basis}`);
   };
 
   const loading = phase.kind === "loading";

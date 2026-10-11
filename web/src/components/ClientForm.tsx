@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClientProfile, Coverage } from "../domain/client";
-import { GOAL_OPTIONS, SEX_LABELS, SMOKING_LABELS, SOURCE_LABELS, addGoal, formatMoney } from "../domain/client";
+import { GOAL_OPTIONS, INTERVIEW_AGE_BASIS, SEX_LABELS, SMOKING_LABELS, SOURCE_LABELS, addGoal, ageReadiness, formatMoney } from "../domain/client";
 import { Choice, NumberInput, TextInput, levelOptions } from "./fields";
 import { NeedsAnalysisPanel } from "./NeedsAnalysisPanel";
 
@@ -18,7 +18,7 @@ export function ClientForm({ client, onChange }: Props) {
       <section className="card">
         <h2>基本情況</h2>
         <div className="grid">
-          <NumberInput label="年齡" unit="歲" value={client.age} onChange={(age) => onChange({ age })} />
+          <AgeField client={client} onChange={onChange} />
           <Choice
             label="性別"
             value={client.sex}
@@ -110,6 +110,33 @@ export function ClientForm({ client, onChange }: Props) {
           />
         </div>
       </section>
+    </div>
+  );
+}
+
+// The insured's age nearest birthday (#5). Typing it here records that basis; a blank field records neither. An age
+// applied from the AI analysis keeps no basis until the adviser confirms the number, and matching waits for that.
+export const AGE_LABEL = "受保人投保年齡（最接近生日）";
+
+function AgeField({ client, onChange }: Props) {
+  const unconfirmed = ageReadiness(client) === "age_unconfirmed";
+  return (
+    <div className="age-field" id="age-field">
+      <NumberInput
+        label={AGE_LABEL}
+        unit="歲"
+        value={client.age}
+        hint="請填寫按最接近生日方式確認的投保年齡；系統不會自動換算足歲。"
+        onChange={(age) => onChange({ age, age_basis: age === null ? null : INTERVIEW_AGE_BASIS })}
+      />
+      {unconfirmed && (
+        <div className="age-confirm" role="status">
+          <p className="field-hint">此年齡不是在此欄輸入（例如由 AI 描述套用），未確認為最接近生日投保年齡，確認前不會用作產品配對。</p>
+          <button type="button" className="btn-secondary" onClick={() => onChange({ age_basis: INTERVIEW_AGE_BASIS })}>
+            已確認此數字為最接近生日投保年齡
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -159,7 +159,8 @@ describe("confirmedPatch", () => {
     const client = byId("synthetic-005"); // goals ["置業首期", "醫療保障"], age 29
     const patch = confirmedPatch(client, result, new Set(["家庭保障", "醫療保障"]), new Set());
     expect(patch).toEqual({ goals: ["置業首期", "醫療保障", "家庭保障"] });
-    expect(confirmedPatch(client, result, new Set(), new Set(["age"]))).toEqual({ age: 30 });
+    // Applying the analysis's age leaves the age basis unconfirmed (#5).
+    expect(confirmedPatch(client, result, new Set(), new Set(["age"]))).toEqual({ age: 30, age_basis: null });
   });
 
   it("returns an empty patch when nothing new is selected", () => {
@@ -174,3 +175,24 @@ describe("confirmedPatch", () => {
     expect(client).toEqual(before);
   });
 });
+
+describe("age basis stays with the adviser (#5)", () => {
+  it("refuses an age_basis in the analysis, at the top level or in the context", () => {
+    expect(parseNeedsAnalysis({ ...sample(), age_basis: "actual_age" })).toMatchObject({ ok: false, error: "malformed" });
+    expect(parseNeedsAnalysis({ ...sample(), extracted_context: { ...emptyContext, age: 30, age_basis: "actual_age" } })).toMatchObject({ ok: false, error: "malformed" });
+  });
+
+  it("clears the basis when the analysis's age is applied, even an equal number, and keeps it otherwise", () => {
+    const client = { ...byId("synthetic-005"), age_basis: "actual_age" as const };
+    expect(confirmedPatch(client, result30(), new Set(), new Set(["age"]))).toEqual({ age: 30, age_basis: null });
+    // An equal age is never offered as a change, but applying it still leaves the basis to be chosen again.
+    expect(confirmedPatch({ ...client, age: 30 }, result30(), new Set(), new Set(["age"]))).toEqual({ age_basis: null });
+    // Not applying the age (only a goal, or another field) keeps the adviser's choice.
+    const kept = confirmedPatch(client, result30(), new Set(["家庭保障"]), new Set(["dependents"]));
+    expect("age_basis" in kept).toBe(false);
+  });
+});
+
+function result30() {
+  return parsed({ ...sample(), extracted_context: { ...emptyContext, age: 30, dependents: 2 } });
+}

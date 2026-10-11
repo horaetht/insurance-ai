@@ -175,6 +175,9 @@ def validate_client(client):
             amount = item["sum_assured"]
             if amount is not None and (type(amount) not in {int, float} or amount < 0):
                 raise ValueError("sum_assured must be a nonnegative number or null")
+    # Optional for older cases: missing means unconfirmed, never a default basis (#5).
+    if client.get("age_basis") not in {None, "actual_age", "age_nearest_birthday", "age_next_birthday"}:
+        raise ValueError("age_basis must be actual_age, age_nearest_birthday, age_next_birthday or null")
     if client["sex"] not in {None, "male", "female"}:
         raise ValueError("sex must be male, female or null")
     status = client["existing_coverage_status"]

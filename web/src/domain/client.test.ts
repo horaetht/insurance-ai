@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { cases } from "./syntheticCases";
-import type { Client } from "./client";
+import type { Client, ClientProfile } from "./client";
 import {
+  AGE_BASES,
+  AGE_BASIS_LABELS,
   GOAL_OPTIONS,
+  INTERVIEW_AGE_BASIS,
+  ageBasisOf,
+  ageReadiness,
   addGoal,
   clientTopics,
   coverageLabel,
@@ -89,9 +94,43 @@ describe("blank interview", () => {
     expect(blank.existing_coverage_status).toBe("unknown");
     expect(blank.goals).toEqual([]);
     expect(Object.entries(blank).filter(([key, value]) => value !== null && !["currency", "existing_coverage_status", "goals"].includes(key))).toEqual([]);
-    expect(missingFields(blank)).toContain("年齡");
+    expect(missingFields(blank)).toContain("投保年齡（最接近生日）");
     expect(missingFields(blank)).toContain("保障或財務目標");
     expect("case_id" in blank || "draft_analysis" in blank || "synthetic" in blank).toBe(false);
+  });
+
+  it("asks for the age nearest birthday, then for confirming an age not typed as one (#5)", () => {
+    const blank = blankClient();
+    expect(blank.age_basis).toBeNull();
+    expect(INTERVIEW_AGE_BASIS).toBe("age_nearest_birthday");
+    // Blank: the age itself is asked for, not a separate basis.
+    expect(missingFields(blank)).toContain("投保年齡（最接近生日）");
+    expect(missingFields(blank)).not.toContain("確認投保年齡（最接近生日）");
+    // An age with no basis (from the AI analysis, or older input without the field) needs confirming.
+    const legacy: Partial<ClientProfile> = { ...blank, age: 40 };
+    delete legacy.age_basis;
+    for (const unconfirmed of [{ ...blank, age: 40 }, legacy as ClientProfile]) {
+      expect(missingFields(unconfirmed)).toContain("確認投保年齡（最接近生日）");
+      expect(missingFields(unconfirmed)).not.toContain("投保年齡（最接近生日）");
+    }
+    expect(missingFields({ ...blank, age: 40, age_basis: INTERVIEW_AGE_BASIS })).not.toContain("確認投保年齡（最接近生日）");
+    expect(ageBasisOf(legacy as ClientProfile)).toBeNull();
+    expect(ageBasisOf({ age_basis: "age_last_birthday" as never })).toBeNull();
+    expect(AGE_BASES.map((b) => AGE_BASIS_LABELS[b])).toEqual(["實際年齡（已滿周歲）", "最接近生日年齡", "下次生日年齡"]);
+  });
+
+  it("lets matching run only on an age confirmed as the age nearest birthday; 0 is an age (#5)", () => {
+    const blank = blankClient();
+    expect(ageReadiness(blank)).toBe("age_missing");
+    expect(ageReadiness({ age: null, age_basis: INTERVIEW_AGE_BASIS })).toBe("age_missing");
+    expect(ageReadiness({ age: 0, age_basis: INTERVIEW_AGE_BASIS })).toBe("ready");
+    expect(ageReadiness({ age: 0, age_basis: null })).toBe("age_unconfirmed");
+    expect(ageReadiness({ age: 45, age_basis: null })).toBe("age_unconfirmed");
+    // The interview records one basis; any other recorded one is not what the age field says.
+    expect(ageReadiness({ age: 45, age_basis: "actual_age" })).toBe("age_unconfirmed");
+    const legacy: Partial<ClientProfile> = { ...blank, age: 45 };
+    delete legacy.age_basis;
+    expect(ageReadiness(legacy as ClientProfile)).toBe("age_unconfirmed");
   });
 
   it("detects entries and clears once values are back to blank", () => {
@@ -129,7 +168,8 @@ describe("client-facing wording", () => {
     const topics = clientTopics(byId("synthetic-009"));
     expect(topics).toContain("您現有的保險，包括公司提供的保障");
     expect(topics).toContain("您每月大約的收入");
-    expect(clientTopics(byId("synthetic-010"))).toEqual(["您的性別（按投保文件所需資料確認）"]);
+    // The fixtures predate age_basis: a missing field is asked about, never taken as a recorded basis.
+    expect(clientTopics(byId("synthetic-010"))).toEqual(["確認您的投保年齡（按最接近生日計算）", "您的性別（按投保文件所需資料確認）"]);
   });
 });
 

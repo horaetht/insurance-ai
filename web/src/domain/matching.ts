@@ -11,8 +11,12 @@
 // "pending" check: the product can be at most needs_confirmation. Conditions attached to a fact (conditions_jsonb) are
 // never treated as confirmed: the client's option is not recorded in the interview, and their meaning is not guessed.
 //
+// Entry age is compared only when the client's age and the product's age are counted the same way (age_basis) and every
+// bound is in whole years. Otherwise the check is unknown or manual with the reason, never a pass or a fail: no number
+// is converted between bases and no day or month bound is rounded.
+//
 // Products whose category does not match any recorded goal are listed apart as not relevant, not as candidates.
-import type { ClientProfile } from "./client";
+import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis, type ClientProfile, ageBasisOf } from "./client";
 import { factLabel, factText } from "./factText";
 import {
   type CatalogFact, type CatalogProduct, type CatalogSnapshot, type Citation, type OpenCondition, isRecommendable, productName,
@@ -84,7 +88,7 @@ const REQUIRED_HARD_FILTERS = ["entry_age"] as const;
 // against, so once verified they are product details shown with their source, not checks that can never pass.
 // Unverified ones stay open conditions; a type not listed here or ruled below still needs a person.
 export const PRODUCT_ATTRIBUTE_TYPES: ReadonlySet<string> = new Set([
-  "coverage_term", "premium_payment_term", "whole_life_or_term", "savings_component", "product_type", "age_basis",
+  "coverage_term", "premium_payment_term", "whole_life_or_term", "savings_component", "product_type",
   "premium_frequency", "plan_options", "deductible_options", "annuity_type", "vhis_certification", "minimum_nominal_amount",
   "issue_region", "payment_currencies",
 ]);
@@ -99,6 +103,7 @@ export const NO_QUOTATION = "未經正式報價，保費及負擔能力尚未評
 
 const ALWAYS_LIMITATIONS = [
   NO_QUOTATION,
+  "年齡按本次面談記錄；投保年齡仍須由保險公司確認。",
   "「初步條件符合」只表示已檢查的配對條件沒有不符或未知，並非適合購買、核保通過或所有重要條件已確認。",
   "投保及保障條款以保險公司正式核保及保單條款為準。",
 ];
@@ -168,6 +173,99 @@ export function entryAgeCheck(facts: CatalogFact[], age: number | null): Check {
     outcome: "partial",
     detail: `客戶 ${age} 歲${which}的投保年齡（${fits.join("；")}），但這些附帶條件未經確認，需確認客戶所選選項。`,
   };
+}
+
+/** The product's age basis, ruled by the age check rather than shown as a product attribute. */
+export const AGE_BASIS_TYPE = "age_basis";
+
+type ProductAgeBasis = { ok: true; basis: AgeBasis; facts: CatalogFact[] } | { ok: false; reason: string; facts: CatalogFact[] };
+
+/**
+ * The single age basis a product's entry ages can be compared on: from usable age_basis facts the gate allows as a
+ * filter, one supported code, no conditions, no conflicts, and no other age_basis fact still open or kept for review.
+ * Anything else is a reason for a person to confirm; one of several values is never picked.
+ */
+export function productAgeBasis(product: CatalogProduct): ProductAgeBasis {
+  const all = product.facts.filter((f) => f.fact_type === AGE_BASIS_TYPE);
+  const usable = all.filter((f) => f.hard_condition && f.use === "hard_filter_candidate");
+  const fail = (reason: string): ProductAgeBasis => ({ ok: false, reason, facts: usable });
+  if (product.open_conditions.some((c) => c.fact_type === AGE_BASIS_TYPE)) return fail("產品的年齡計算方式仍待核驗或沒有可用來源");
+  if (usable.length < all.length) return fail("產品的年齡計算方式未可用作篩選");
+  if (usable.length === 0) return fail("沒有已核驗的產品年齡計算方式");
+  if (usable.some(hasConditions)) return fail("產品的年齡計算方式附帶條件，未能確定適用哪一項");
+  if (usable.some((f) => f.conflicts_with.length > 0)) return fail("產品的年齡計算方式有未解決的資料衝突");
+  const codes = usable.map((f) => (f.value as { value?: unknown } | null)?.value);
+  if (!codes.every((c) => (AGE_BASES as readonly unknown[]).includes(c))) return fail("產品的年齡計算方式不是可識別的方式");
+  const distinct = [...new Set(codes as AgeBasis[])];
+  if (distinct.length > 1) return fail("產品記錄了多於一種年齡計算方式");
+  return { ok: true, basis: distinct[0], facts: usable };
+}
+
+/**
+ * Whether an entry_age value can be compared with a whole-year age, before any number is compared:
+ *   "ok"        every present bound is a finite, nonnegative whole number of years, at least one bound is present
+ *               (as ageWithin has always required), and min <= max when both are present
+ *   "precision" readable, but a bound is in days or months, or not a whole number of years
+ *   "invalid"   not a readable range: no bound, an unreadable bound or unit, a non-finite or negative number, or min > max
+ * Nothing is repaired: no bound is swapped, rounded or made positive.
+ */
+export function ageRangeShape(value: unknown): "ok" | "precision" | "invalid" {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "invalid";
+  const { min, max } = value as { min?: unknown; max?: unknown };
+  const read = (bound: unknown): { n: number; years: boolean } | null | undefined => {
+    if (bound === undefined) return undefined;
+    if (typeof bound !== "object" || bound === null || Array.isArray(bound)) return null;
+    const { value: n, unit } = bound as { value?: unknown; unit?: unknown };
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || typeof unit !== "string" || !(unit in UNIT_YEARS)) return null;
+    return { n, years: unit === "years" || unit === "year" };
+  };
+  const low = read(min);
+  const high = read(max);
+  if (low === null || high === null || (low === undefined && high === undefined)) return "invalid";
+  // Only compared when both are in years: an order across units would need a conversion.
+  if (low && high && low.years && high.years && low.n > high.n) return "invalid";
+  return [low, high].every((b) => b === undefined || (b.years && Number.isInteger(b.n))) ? "ok" : "precision";
+}
+
+/**
+ * Entry age with the age basis checked first. Only when the client's basis is recorded, the product's basis is usable
+ * and the same, and every bound of every option is in whole years, does entryAgeCheck compare the numbers (keeping its
+ * caution about conditional options). The check cites the entry-age and age-basis facts either way.
+ */
+export function ageCheck(entryFacts: CatalogFact[], product: CatalogProduct, client: Pick<ClientProfile, "age" | "age_basis">): Check {
+  const productBasis = productAgeBasis(product);
+  const base = { id: "entry_age", label: "投保年齡", facts: [...entryFacts, ...productBasis.facts].map(ref) };
+  const clientBasis = ageBasisOf(client);
+  if (client.age === null) return { ...base, outcome: "unknown", detail: "客戶年齡未知，未能核對投保年齡。" };
+  if (clientBasis === null) {
+    return { ...base, outcome: "unknown", detail: `客戶年齡的計算方式未確認，未能核對投保年齡（不會按任何方式換算）。` };
+  }
+  // Another entry-age condition of this version is still open (needs review, no usable source, or not a filter): its
+  // content is withheld and may widen or narrow the ages, so the usable ranges can neither confirm nor exclude (#5).
+  // The open condition keeps its own pending check; nothing about it is read or assumed here.
+  if (product.open_conditions.some((c) => c.fact_type === "entry_age")) {
+    return { ...base, outcome: "manual", detail: "仍有投保年齡條件待確認，現有範圍不足以確認符合或排除，請按原文人工確認。" };
+  }
+  if (!productBasis.ok) {
+    return { ...base, outcome: "manual", detail: `${productBasis.reason}，未能核對投保年齡，請按原文人工確認。` };
+  }
+  if (clientBasis !== productBasis.basis) {
+    return {
+      ...base,
+      outcome: "manual",
+      detail: `客戶年齡按${AGE_BASIS_LABELS[clientBasis]}記錄，產品按${AGE_BASIS_LABELS[productBasis.basis]}計算；計算方式不同，不作換算，請人工確認。`,
+    };
+  }
+  // Every entry-age fact and option is checked, not just the first one that reads well.
+  const shapes = entryFacts.map((f) => ageRangeShape(f.value));
+  if (shapes.includes("invalid")) {
+    return { ...base, outcome: "manual", detail: "產品的投保年齡資料無法辨識或範圍無效（例如下限大於上限或為負數），需按原文確認，未能核對投保年齡。" };
+  }
+  if (shapes.includes("precision")) {
+    return { ...base, outcome: "manual", detail: "投保年齡有以日或月計算、或並非整年的上下限，記錄的整數年齡不足以判斷，請人工確認。" };
+  }
+  const check = entryAgeCheck(entryFacts, client.age);
+  return { ...check, facts: base.facts, detail: `（雙方均按${AGE_BASIS_LABELS[clientBasis]}）${check.detail}` };
 }
 
 /** Currencies named by a policy_currency value ({currency} or {currencies}/{options}), or null when unreadable. */
@@ -245,16 +343,18 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   for (const type of REQUIRED_HARD_FILTERS) {
     const facts = byType(type);
     if (facts.length === 0) {
-      checks.push({ id: type, label: "投保年齡", outcome: "missing", detail: "沒有已核准的投保年齡事實，未能確認是否符合。", facts: [] });
+      // A usable age basis is still cited here, so it neither disappears nor shows twice.
+      checks.push({ id: type, label: "投保年齡", outcome: "missing", detail: "沒有已核准的投保年齡事實，未能確認是否符合。", facts: productAgeBasis(product).facts.map(ref) });
     } else {
-      const check = entryAgeCheck(facts, client.age);
-      if (check.outcome === "unknown") followUps.add("客戶年齡");
+      const check = ageCheck(facts, product, client);
+      if (client.age === null) followUps.add("客戶年齡");
+      else if (ageBasisOf(client) === null) followUps.add("確認投保年齡（最接近生日）");
       checks.push(check);
     }
   }
 
   // Any other approved hard condition has no automatic rule yet: it needs a person, never a silent pass.
-  const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, "policy_currency", ...PRODUCT_ATTRIBUTE_TYPES]);
+  const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, AGE_BASIS_TYPE, "policy_currency", ...PRODUCT_ATTRIBUTE_TYPES]);
   for (const fact of hard.filter((f) => !ruled.has(f.fact_type))) {
     checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [ref(fact)] });
   }

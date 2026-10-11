@@ -10,6 +10,7 @@ import { createProviderFromEnv } from "./providers.ts";
 import type { AgentAuth } from "./auth.ts";
 import { ME_PATH, handleMeRequest } from "./me.ts";
 import { PRODUCT_CATALOG_PATH, handleProductCatalogRequest, type CatalogRead } from "./productCatalog.ts";
+import { MAX_RECOMMENDATION_BODY_BYTES, RECOMMENDATION_PATH, handleRecommendationRequest, recommendationError } from "./recommendation.ts";
 
 export const NEEDS_ANALYSIS_PATH = "/api/needs-analysis";
 
@@ -130,6 +131,37 @@ export function productCatalogApi(read: CatalogRead | null, auth: AgentAuth): Pl
   const middleware = createProductCatalogMiddleware(read, auth);
   return {
     name: "product-catalog-api",
+    configureServer: (server) => void server.middlewares.use(middleware),
+    configurePreviewServer: (server) => void server.middlewares.use(middleware),
+  };
+}
+
+// POST /api/recommendation (#81): the same agent auth and catalogue reader as /api/product-catalog, with a bounded body.
+export function createRecommendationMiddleware(read: CatalogRead | null, auth: AgentAuth): Connect.NextHandleFunction {
+  return (req, res, next) => {
+    if (req.url?.split("?")[0] !== RECOMMENDATION_PATH) return next();
+    const handle = async () => {
+      const method = req.method ?? "GET";
+      const body = method === "GET" || method === "HEAD" ? undefined : await readNodeBody(req, MAX_RECOMMENDATION_BODY_BYTES);
+      if (body === null) {
+        res.setHeader("connection", "close");
+        return send(recommendationError("payload_too_large"), res);
+      }
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === "string") headers.set(key, value);
+      }
+      const request = new Request(`http://localhost${req.url}`, { method, headers, body: body && new Uint8Array(body) });
+      await send(await handleRecommendationRequest(request, read, auth), res);
+    };
+    handle().catch(next);
+  };
+}
+
+export function recommendationApi(read: CatalogRead | null, auth: AgentAuth): Plugin {
+  const middleware = createRecommendationMiddleware(read, auth);
+  return {
+    name: "recommendation-api",
     configureServer: (server) => void server.middlewares.use(middleware),
     configurePreviewServer: (server) => void server.middlewares.use(middleware),
   };

@@ -139,7 +139,8 @@ UPDATE、DELETE 及 TRUNCATE 均被拒絕：service_role 沒有這些權限，ta
 
 - `GET /api/me`（`web/server/me.ts`，Vercel `api/me.ts`）：任何 active agent；回傳 `{ user_id, display_name, role, status }`，不含 email、auth metadata 或時間戳；`cache-control: no-store`。錯誤回應為 `{ "error": "<code>" }`。
 - `POST /api/needs-analysis`：任何 active agent／manager／admin。驗證在讀取 body **之前**、在呼叫 AI provider 之前進行；未登入、無 profile、停用或未設定時，provider 呼叫次數為 0（有測試證明）。錯誤沿用該 API 的格式 `{ "status": "error", "error": "<code>" }`。
-- `GET /api/product-catalog`（#64，`web/server/productCatalog.ts`，Vercel `api/product-catalog.ts`）：任何 active agent；先驗證身份，才以伺服器 secret key 唯讀查詢產品目錄（同一個由部署環境決定的 project）。請求不帶任何客戶資料；配對在瀏覽器進行。錯誤格式 `{ "status": "error", "error": "<code>" }`。
+- `GET /api/product-catalog`（#64，`web/server/productCatalog.ts`，Vercel `api/product-catalog.ts`）：任何 active agent；先驗證身份，才以伺服器 secret key 唯讀查詢產品目錄（同一個由部署環境決定的 project）。請求不帶任何客戶資料。自 #81 起 app 不再直接呼叫此路由（「候選比較」改用下一項），路由保留作唯讀目錄查詢。錯誤格式 `{ "status": "error", "error": "<code>" }`。
+- `POST /api/recommendation`（#81，`web/server/recommendation.ts`，Vercel `api/recommendation.ts`）：任何 active agent／manager／admin；身份在讀取 body 及讀取目錄**之前**驗證（未登入、無 profile、停用或其他角色時目錄讀取次數為 0，有測試證明）。Body 只可以是 `{ "client": ClientProfile }`；伺服器自行讀取目錄並配對，不儲存客戶資料，log 只記錄錯誤代碼。錯誤格式同上。
 - 本機覆核 API（#33）**不變**：仍然只限本機 loopback、不部署到 Vercel，reviewer 仍來自 `PRODUCT_FACT_REVIEWER_ID`。`requireAgent(request, { roles: ["manager", "admin"] })` 可供日後的 review role gate 使用，但這次沒有接上。
 
 **環境變數**（全部只在伺服器讀取，不可加 `VITE_` 前綴）：`SUPABASE_URL`（必須正是 `https://<ref>.supabase.co`）、`SUPABASE_SECRET_KEY`、`SUPABASE_PROJECT_REF`、`EXPECTED_SUPABASE_PROJECT_REF`。三個 ref（兩個變數及 URL 的 host）都必須是這個部署的 committed ref，見下文「環境隔離」。任何一項缺少或不符，受保護的路由都回應 503 `auth_not_configured`，Function log 只記錄 `agent auth config_error=<代碼>`。

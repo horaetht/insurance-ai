@@ -2,10 +2,12 @@
 // errors, then builds its own copy of the app (synthetic browser auth settings) and serves it in
 // Chromium, checking on desktop and iPad sizes: no horizontal overflow, a real 44×44px hit area for
 // every visible control, regression flows for the blank start (#64), number input, blocked presentation,
-// goals, AI needs review, client wording, product matching states (#64) and agent login (#54); then saves screenshots
-// for PR review. AI responses, GET /api/me, GET /api/product-catalog and Supabase Auth are stubbed with page.route, so
-// no model, provider or Supabase project is ever called. The app starts blank; tests type synthetic values into the
-// form, and the stubbed catalogue holds invented products only. Exits non-zero on any failure.
+// goals, AI needs review, client wording, product matching states (#64), the needs-based recommendation, its adviser
+// confirmation and client presentation (#81) and agent login (#54); then saves screenshots for PR review. AI responses,
+// GET /api/me, POST /api/recommendation and Supabase Auth are stubbed with page.route, so no model, provider or Supabase
+// project is ever called. The recommendation stub answers with the app's own domain code (loaded through Vite) run on a
+// stubbed catalogue, as the server would. The app starts blank; tests type synthetic values into the form, and the
+// stubbed catalogue holds invented products only. Exits non-zero on any failure.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
@@ -74,7 +76,7 @@ const outDir = fileURLToPath(new URL("../../docs/screenshots/interview-prototype
 
 const MIN_HIT = 44;
 const AI_PATH = "/api/needs-analysis";
-const CATALOG_PATH = "/api/product-catalog";
+const CATALOG_PATH = "/api/recommendation";
 
 // #5: the one age field. Typing into it records the age nearest birthday; an age applied from the AI needs confirming.
 const AGE = "受保人投保年齡（最接近生日）";
@@ -84,6 +86,8 @@ const PROFILES = {
   basic: { numbers: { [AGE]: "29", 受養人數目: "0", 每月收入: "35,000", 每月開支: "25,000" }, goals: ["醫療保障"] },
   family: { numbers: { [AGE]: "38", 受養人數目: "2", 每月收入: "60,000", 每月開支: "42,000", 流動資產: "150,000", 可持續保費預算: "24,000" }, goals: ["人壽保障", "家庭保障"] },
   short: { numbers: { [AGE]: "45", 每月收入: "20,000", 每月開支: "21,000", 幾年後需要用錢: "2" }, goals: ["儲蓄增值"] },
+  // #81: three goals in a recorded order, two dependents, cover status left unconfirmed.
+  rec: { numbers: { [AGE]: "40", 受養人數目: "2", 每月收入: "60,000", 每月開支: "42,000", 流動資產: "150,000", 可持續保費預算: "24,000" }, goals: ["危疾保障", "人壽保障", "儲蓄增值"] },
 };
 
 // Synthetic catalogue replies for GET /api/product-catalog. Invented products, URLs and evidence only.
@@ -152,6 +156,21 @@ const CATALOG = {
 };
 // Product 1 alone: with an age outside its range there is no candidate at all.
 CATALOG.single = { ...CATALOG.usable, products: [CATALOG.usable.products[0]] };
+// #81: the usable products plus a critical illness product whose every checked condition is met for a 40-year-old.
+const ciProduct = (versionLabel) => synProduct(4, {
+  subcategory: "critical_illness", status: "active", exclusions: [], fact_counts: { total: 2, approved: 0, needs_review: 0, machine_verified: 2, usable: 2 },
+  version: { version_id: "00000000-0000-4000-8000-0000000000f4", version_label: versionLabel, status: "published", approved_at: null, publish_basis: "machine_verification" },
+  facts: [
+    { fact_id: "00000000-0000-4000-8000-000000000401", fact_type: "entry_age", display_name: "投保年齡", fact_aspect: null,
+      value: { min: { value: 18, unit: "years" }, max: { value: 55, unit: "years" } }, conditions: {}, use: "hard_filter_candidate", hard_condition: true,
+      basis: "machine_verification", verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [], citations: [synCitation(2, "合成證據：投保年齡 18 至 55 歲")] },
+    { fact_id: "00000000-0000-4000-8000-000000000402", fact_type: "age_basis", display_name: null, fact_aspect: null,
+      value: { value: "age_nearest_birthday", label_zh: "最接近生日之年齡" }, conditions: {}, use: "hard_filter_candidate", hard_condition: true, basis: "machine_verification",
+      verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [], citations: [synCitation(2, "合成證據：年齡指最接近生日之年齡")] },
+  ],
+});
+CATALOG.rich = { ...CATALOG.usable, products: [...CATALOG.usable.products, ciProduct("SYN-CI (01/2026)")] };
+CATALOG.richNewVersion = { ...CATALOG.usable, products: [...CATALOG.usable.products, ciProduct("SYN-CI (02/2026)")] };
 
 const viewports = {
   desktop: { width: 1440, height: 900, hasTouch: false },
@@ -189,14 +208,25 @@ async function open(browser, viewport, profile, base = url, { signedIn = true, s
   page.on("request", (r) => r.url().includes(ACCESS_TOKEN) && failures.push(`${viewport}: access token in a URL`));
   page.on("response", (r) => r.status() >= 400 && !expected(r.url()) && failures.push(`${viewport}: HTTP ${r.status()} ${r.url()}`));
   page.auth = await stubAuth(page, auth);
-  // GET /api/product-catalog (#64): replace page.catalog to change the answer; requests are recorded.
+  // POST /api/recommendation (#81): page.catalog gives the catalogue the stubbed server reads (or its error), and the
+  // reply is built from it and the posted profile by the app's own rules, as the server does. page.tamper(result) may
+  // alter a reply before it is sent. Requests are recorded.
   page.catalog = catalog;
+  page.tamper = null;
   page.catalogRequests = [];
   await page.route(`**${CATALOG_PATH}`, async (route) => {
     page.catalogRequests.push(route.request());
     const reply = await page.catalog();
     if (reply === "abort") return route.abort();
-    return route.fulfill({ status: reply.status, json: reply.json });
+    if (reply.status !== 200 || reply.json.status !== "ok") return route.fulfill({ status: reply.status, json: reply.json });
+    let result;
+    try {
+      result = await domain.buildRecommendationReply(reply.json.result, JSON.parse(route.request().postData()).client);
+    } catch {
+      result = { rules_version: "unknown", snapshot: reply.json.result, outcome: null, fingerprint: "" }; // a malformed catalogue
+    }
+    if (page.tamper) page.tamper(result);
+    return route.fulfill({ status: 200, json: { status: "ok", result } });
   });
   if (signedIn) {
     await page.addInitScript(([key, value]) => {
@@ -736,8 +766,8 @@ async function regressions(browser) {
     await page.close();
   }
 
-  // 8. Product matching (#64): the real catalogue state, never a demo result. Matching runs in the browser; the
-  //    request carries the Bearer token and nothing about the client.
+  // 8. Product matching (#64, #81): the real catalogue state, never a demo result. The profile goes to the server, which
+  //    matches it on its own catalogue; the request carries the Bearer token and the profile only.
   {
     const page = await open(browser, "ipad-portrait", "family");
     await tab(page, "候選比較");
@@ -747,9 +777,11 @@ async function regressions(browser) {
     check((await page.locator(".coverage-table tbody tr").count()) === CATALOG.none.products.length, "match/none: coverage rows do not follow the catalogue");
     check((await compare.innerText()).includes("目錄共 2 款產品，可用於配對 0 款"), "match/none: coverage counts not from the reply");
     const request = page.catalogRequests[0];
-    check(request?.method() === "GET" && !request.postData(), "match: catalogue request is not a body-less GET");
-    check(request?.headers().authorization === `Bearer ${ACCESS_TOKEN}`, "match: catalogue request without the Bearer token");
-    check(new URL(request.url()).search === "", "match: catalogue request carries a query string");
+    const sent = request ? JSON.parse(request.postData() ?? "null") : null;
+    check(request?.method() === "POST" && Object.keys(sent ?? {}).join() === "client", "match: request is not a POST of the profile alone");
+    check(sent?.client?.age === 38 && sent.client.age_basis === "age_nearest_birthday" && sent.client.goals.join() === "人壽保障,家庭保障", "match: request does not carry the profile on screen");
+    check(request?.headers().authorization === `Bearer ${ACCESS_TOKEN}`, "match: request without the Bearer token");
+    check(new URL(request.url()).search === "", "match: request carries a query string");
     await page.screenshot({ path: `${outDir}ipad-portrait-compare-none.png`, fullPage: true });
 
     for (const [reply, message, label] of [
@@ -759,15 +791,16 @@ async function regressions(browser) {
       [{ status: 200, json: { status: "ok", result: { products: [{ slug: "x" }] } } }, "格式不符合要求", "malformed"],
     ]) {
       page.catalog = () => reply;
-      await page.getByRole("button", { name: "重新讀取目錄" }).click();
+      await page.getByRole("button", { name: "重新產生推薦" }).click();
       check(await eventually(async () => (await compare.innerText()).includes(message), 3000), `match/${label}: message not shown`);
-      check((await page.locator(".match-card, .coverage-table").count()) === 0, `match/${label}: stale or demo content shown`);
+      check((await page.locator(".match-card, .coverage-table, .confirm-card").count()) === 0, `match/${label}: stale or demo content shown`);
     }
 
     page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.usable } });
-    await page.getByRole("button", { name: "重新讀取目錄" }).click();
+    await page.getByRole("button", { name: "重新產生推薦" }).click();
     const card = page.locator(".match-card").first();
     check(await eventually(() => card.isVisible(), 3000), "match/usable: no product card");
+    await card.locator("summary", { hasText: "配對核對詳情" }).click(); // the full check list, with every source
     const cardText = await card.innerText();
     for (const text of ["合成測試產品 1", "SYN-TERM (01/2026)", "合成證據：投保年齡 18 至 60 歲", "第 3 頁", "需確認", "未經正式報價，保費及負擔能力尚未評估", "居住要求", "待核驗", "尚未經人工覆核或機器核驗",
       "依機器核驗政策發佈", "機器核驗（政策 mv-1", "人工覆核", "並非適合購買、核保通過"]) {
@@ -792,10 +825,13 @@ async function regressions(browser) {
     check(cardText.includes("年齡按本次面談記錄；投保年齡仍須由保險公司確認。"), "match/basis: age limitation missing");
     check((await compare.innerText()).includes("候選產品（初步配對）"), "match: candidates not called a preliminary match");
     // Products that still need confirmation are grouped apart from ones meeting every checked condition.
-    check((await compare.innerText()).includes("需確認：有條件未能確認，不可視為符合（2）"), "match/groups: needs-confirmation group missing");
-    check(!(await compare.innerText()).includes("初步條件符合：已檢查的條件全部符合"), "match/groups: an eligible group without an eligible product");
+    check((await compare.innerText()).includes("需確認：先補資料或確認後再討論，不可視為符合（2）"), "match/groups: needs-confirmation group missing");
+    check(!(await compare.innerText()).includes("可優先討論：已檢查的配對條件全部符合"), "match/groups: an eligible group without an eligible product");
+    // Both life products serve the first goal and nothing tells them apart: one tied group, said so.
+    check((await compare.innerText()).includes("沒有證據區分優劣，並列"), "match/groups: tied products not stated as tied");
     // A product counted on another basis: not compared, both bases named, kept as 需確認.
     const other = page.locator(".match-card", { hasText: "合成測試產品 3" });
+    await other.locator("summary", { hasText: "配對核對詳情" }).click();
     const otherEntry = other.locator("li.check", { has: page.locator("strong", { hasText: /^投保年齡$/ }) });
     const otherText = await otherEntry.innerText();
     check(otherText.includes("計算方式不同") && otherText.includes("實際年齡（已滿周歲）") && otherText.includes("最接近生日年齡"), "match/basis: a different basis was compared");
@@ -808,8 +844,10 @@ async function regressions(browser) {
     await field(page, AGE).locator("input").fill("70");
     await tab(page, "候選比較");
     check(await eventually(async () => (await compare.innerText()).includes("不符合已覆核條件（1）"), 3000), "match/ineligible: product 1 not excluded at 70");
-    check((await other.isVisible()) && (await otherEntry.innerText()).includes("計算方式不同"), "match/ineligible: a product on another basis was excluded");
-    check(page.catalogRequests.length === requests, "match: catalogue re-read on an edit");
+    check(await eventually(async () => (await other.isVisible()) && (await textOf(otherEntry)).includes("計算方式不同"), 3000),
+      `match/ineligible: a product on another basis was excluded (cards ${await other.count()}, visible ${await other.isVisible()}, entry "${(await textOf(otherEntry)).slice(0, 120)}")`);
+    // One new request for the edited profile, sent when the tab is shown again (none while typing on the form).
+    check(page.catalogRequests.length === requests + 1, `match: ${page.catalogRequests.length - requests} requests after one edit`);
 
     // Clearing the age removes the results at once and leads back to the age field.
     await tab(page, "客戶資料");
@@ -837,7 +875,7 @@ async function regressions(browser) {
     await field(page, AGE).locator("input").fill("70");
     page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.single } });
     await tab(page, "候選比較");
-    await page.getByRole("button", { name: "重新讀取目錄" }).click();
+    await page.getByRole("button", { name: "重新產生推薦" }).click();
     check(await eventually(async () => (await compare.innerText()).includes("沒有符合已記錄目標及已覆核條件的候選產品"), 3000), "match/ineligible: empty result not stated");
     requests = page.catalogRequests.length;
 
@@ -862,7 +900,7 @@ async function regressions(browser) {
     const card = page.locator(".match-card", { hasText: "合成測試產品 2" });
     check(await eventually(() => card.isVisible(), 3000), "match/liquidity: no savings card");
     const text = await card.innerText();
-    for (const expected of ["資金流動性", "資料不足", "客戶幾年後需要動用資金未知", "只供說明，不作篩選", "需確認", "未經正式報價，保費及負擔能力尚未評估"]) {
+    for (const expected of ["資金流動性", "客戶幾年後需要動用資金未知", "只供說明，不作篩選", "需確認", "未經正式報價，保費及負擔能力尚未評估"]) {
       check(text.includes(expected), `match/liquidity: card lacks "${expected}"`);
     }
     // The liquidity_risk fact's own block (its source list, labelled by the fact, and the wrapper with its name), inside
@@ -875,12 +913,128 @@ async function regressions(browser) {
       check(blockText.includes(expected), `match/liquidity: liquidity_risk block lacks "${expected}"`);
     }
     check(!blockText.includes("投保年齡"), "match/liquidity: liquidity_risk block includes the entry-age fact");
-    check((await sources.locator("xpath=ancestor::li[contains(@class, 'check')][1]").innerText()).includes("資金流動性"), "match/liquidity: liquidity_risk fact not on the 資金流動性 check");
+    check((await sources.locator("xpath=ancestor::li[contains(@class, 'reason')][1]").innerText()).includes("資金流動性"), "match/liquidity: liquidity_risk fact not on the 資金流動性 item");
     check(!text.includes("一般需求分析提示"), "match/liquidity: a sourced check shown as a general prompt");
     check((await card.locator(".badge").innerText()).trim() === "需確認", "match/liquidity: badge is not 需確認");
     // #5: product 2 records no age basis, so its entry age is not compared either.
     check(text.includes("沒有已核驗的產品年齡計算方式"), "match/liquidity: a product without an age basis was compared");
+    // The full check list names the unknown time frame as 資料不足.
+    await card.locator("summary", { hasText: "配對核對詳情" }).click();
+    check((await card.locator("li.check", { hasText: "資金流動性" }).innerText()).includes("資料不足"), "match/liquidity: check not 資料不足");
     await page.close();
+  }
+  // 10. Needs-based recommendation (#81), on desktop and both iPad orientations: the needs, the order and why, and
+  //     every reason in the adviser preview; products reach the client screen only after the adviser confirms that exact
+  //     result, by keyboard; the client screen shows plain reasons and no internal detail. On desktop also: any change
+  //     of profile or catalogue drops the confirmation, and a reply that does not follow from its catalogue is refused.
+  for (const viewport of ["desktop", "ipad-landscape", "ipad-portrait"]) {
+    const page = await open(browser, viewport, "rec", url, { catalog: () => ({ status: 200, json: { status: "ok", result: CATALOG.rich } }) });
+    const label = `${viewport}/recommend`;
+    const compare = page.locator(".content > div:not([hidden])");
+    const confirmButton = page.getByRole("button", { name: "我已檢查以上內容，確認可展示給客戶" });
+    const confirmedBadge = page.locator(".confirm-card .badge", { hasText: "顧問已確認展示" });
+    const openPresentation = async () => {
+      await page.getByRole("button", { name: "客戶展示", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await page.locator(".presentation-gate").waitFor();
+      const gate = await page.locator(".presentation-gate").innerText();
+      await page.keyboard.press("Tab"); // from 返回工作台 (focused on open) to the gate's first action
+      await page.keyboard.press("Enter");
+      await page.locator(".presentation-body").waitFor();
+      return { gate, body: await page.locator(".presentation").innerText() };
+    };
+    const closePresentation = async () => {
+      await page.keyboard.press("Escape");
+      check(await eventually(async () => (await page.locator(".presentation").count()) === 0), `${label}: Escape did not close the presentation`);
+    };
+
+    await tab(page, "候選比較");
+    check(await eventually(() => page.locator(".confirm-card").isVisible(), 3000), `${label}: no confirmation card`);
+    const text = await compare.innerText();
+    for (const expected of [
+      "需求重點", "客戶目標（按記錄次序）", "家庭責任", "財務安排", "現有保障未確認：不能視為沒有保障", "每月結餘 HKD 18,000／月", "不是購買門檻",
+      "可優先討論：已檢查的配對條件全部符合（1）", "對應客戶排第 1 位的目標「危疾保障」", "需確認：先補資料或確認後再討論，不可視為符合（3）",
+      "對應客戶排第 2 位的目標「人壽保障」", "沒有證據區分優劣，並列", "類別層面的相關", "規則：", "依據：受養人數目＝2 人", "未經正式報價",
+      "這是顧問確認展示，不是經理覆核", "SYN-CI (01/2026)",
+    ]) check(text.includes(expected), `${label}: preview lacks "${expected}"`);
+    check((await page.locator(".match-card").first().getAttribute("aria-label")) === "合成測試產品 4", `${label}: the product meeting every check is not first`);
+    check(!/保費為|回報率|保證回報|保本|保障缺口為|應買保額為/.test(text), `${label}: preview states a premium, return, guarantee or gap`);
+    await checkLayout(page, `${label}/preview`);
+    await page.screenshot({ path: `${outDir}${viewport}-compare-recommendation.png`, fullPage: true });
+
+    // Not confirmed yet: the client screen shows no product.
+    let shown = await openPresentation();
+    check(!shown.gate.includes("顧問已確認展示的產品方向"), `${label}: gate mentions products before confirmation`);
+    check((await page.locator(".client-candidate").count()) === 0 && shown.body.includes("現階段不會展示產品"), `${label}: products shown before confirmation`);
+    await closePresentation();
+
+    // Confirm by keyboard, then present.
+    await confirmButton.focus();
+    await page.keyboard.press("Enter");
+    check(await eventually(() => confirmedBadge.isVisible()), `${label}: confirmation not shown`);
+    shown = await openPresentation();
+    check(shown.gate.includes("顧問已確認展示的產品方向") && shown.gate.includes("未經經理覆核"), `${label}: gate does not say what is shown`);
+    for (const expected of [
+      "團隊試用原型・內容未經經理覆核・產品方向經顧問確認展示", "我們了解您的需要", "您每月大約有 HKD 18,000／月 結餘", "2 位需要照顧的家人",
+      "建議先討論的方向", "第 1 位：危疾保障", "第 2 位：人壽保障", "可以一起了解的產品", "合成測試產品 4", "與您排第 1 位的目標「危疾保障」相關",
+      "已核對的基本投保條件（例如投保年齡）沒有發現不符；這不代表已適合購買", "排列不分先後", "仍有事項需要確認，現階段不代表適合您",
+      "我們會先了解您現有的保障，避免重複投保", "資料來源：合成測試產品 4（產品版本 SYN-CI (01/2026)）・產品冊子第 2 頁",
+      "還有哪些事項需確認", "並非最終建議", "保費要以保險公司的正式報價為準",
+    ]) check(shown.body.includes(expected), `${label}: client screen lacks "${expected}"`);
+    const leaked = [SYN_SHA.slice(0, 12), "SHA", "機器核驗", "人工覆核", "mv-1", "合成證據", "初步條件符合", "needs_confirmation", "規則", "類別層面",
+      "goal_category", "check_open", "經理已批准", "經理批准", "不當作 0", "依據："].filter((word) => shown.body.includes(word));
+    check(leaked.length === 0, `${label}: client screen shows internal content: ${leaked.join(" / ")}`);
+    check(!/保費為|回報率|保證回報|保本|核保通過|最適合/.test(shown.body), `${label}: client screen states a premium, return, guarantee or suitability`);
+    const order = await page.locator(".client-candidate h3").allInnerTexts();
+    check(order[0] === "合成測試產品 4" && order.length === 4, `${label}: client order ${order.join(", ")}`);
+    await checkLayout(page, `${label}/presentation`);
+    // The presentation is a fixed overlay with its own scroll: viewport shots, at the top and at the products.
+    await page.screenshot({ path: `${outDir}${viewport}-presentation-recommendation.png` });
+    await page.locator(".client-candidate").first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${outDir}${viewport}-presentation-recommendation-products.png` });
+    await closePresentation();
+
+    if (viewport === "desktop") {
+      // A profile edit drops the confirmation at once: the client screen loses the products before any new request.
+      const requests = page.catalogRequests.length;
+      await tab(page, "客戶資料");
+      await field(page, "每月開支").locator("input").fill("43,000");
+      shown = await openPresentation();
+      check((await page.locator(".client-candidate").count()) === 0, "recommend/edit: products still shown after a profile edit");
+      await closePresentation();
+      check(page.catalogRequests.length === requests, "recommend/edit: a request was sent while editing");
+      await tab(page, "候選比較");
+      check(await eventually(async () => page.catalogRequests.length === requests + 1 && (await confirmButton.isVisible()), 3000), "recommend/edit: not regenerated, or still confirmed");
+      check((await confirmedBadge.count()) === 0, "recommend/edit: confirmation survived a profile edit");
+
+      // A new catalogue version drops it too.
+      await confirmButton.click();
+      check(await eventually(() => confirmedBadge.isVisible()), "recommend/version: could not confirm");
+      page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.richNewVersion } });
+      await page.getByRole("button", { name: "重新產生推薦" }).click();
+      check(await eventually(async () => (await compare.innerText()).includes("SYN-CI (02/2026)"), 3000), "recommend/version: new version not shown");
+      check((await confirmedBadge.count()) === 0 && (await confirmButton.isVisible()), "recommend/version: confirmation survived a catalogue change");
+      shown = await openPresentation();
+      check((await page.locator(".client-candidate").count()) === 0, "recommend/version: products shown for an unconfirmed result");
+      await closePresentation();
+
+      // A reply that does not follow from its own catalogue (a candidate moved up) is refused as a whole.
+      page.tamper = (result) => {
+        const moved = result.outcome?.recommendation?.candidates.find((c) => c.group === "confirm_first");
+        if (moved) moved.group = "discuss";
+      };
+      await page.getByRole("button", { name: "重新產生推薦" }).click();
+      check(await eventually(async () => (await compare.innerText()).includes("推薦結果與伺服器提供的目錄不一致"), 3000), "recommend/tamper: inconsistent reply accepted");
+      check((await page.locator(".match-card, .confirm-card").count()) === 0, "recommend/tamper: content shown from a refused reply");
+      page.tamper = null;
+
+      // The server refusing the profile is stated, with nothing shown.
+      page.catalog = () => ({ status: 400, json: { status: "error", error: "bad_request" } });
+      await page.getByRole("button", { name: "重新產生推薦" }).click();
+      check(await eventually(async () => (await compare.innerText()).includes("伺服器未接受本次客戶資料格式"), 3000), "recommend/bad_request: message not shown");
+    }
+    await page.close();
+    console.log(`checked ${label}`);
   }
 }
 
@@ -1130,6 +1284,9 @@ await build({ build: { outDir: builtDir, emptyOutDir: true }, logLevel: "warn" }
 const server = await preview({ build: { outDir: builtDir }, preview: { port: 4173, strictPort: true } });
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch();
+// The app's own recommendation rules (#81) for the stubbed server, loaded through Vite like the app itself.
+const loader = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "warn" });
+const domain = await loader.ssrLoadModule("/src/domain/recommendation.ts");
 
 try {
   await devSmoke(browser);
@@ -1157,6 +1314,7 @@ try {
   failures.push(`aborted: ${error.message.split("\n")[0]}`);
 } finally {
   await browser.close();
+  await loader.close();
   await new Promise((resolve) => server.httpServer.close(resolve));
 }
 

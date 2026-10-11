@@ -111,7 +111,7 @@ const ALWAYS_LIMITATIONS = [
 const LIQUIDITY_SOURCED = "下列產品文件原文與提早退保或流動性有關，只供說明，不作篩選；年期、費用及金額以原文及保單條款為準。";
 const LIQUIDITY_GENERAL = "（一般需求分析提示：目前沒有可用的產品來源說明此產品的提早退保或流動性風險，此提示並非產品條款。）";
 
-const ref = (fact: CatalogFact): FactRef => ({
+export const factRef = (fact: CatalogFact): FactRef => ({
   fact_id: fact.fact_id, label: factLabel(fact), detail: factText(fact), citations: fact.citations, basis: fact.basis, verification: fact.verification,
 });
 
@@ -149,7 +149,7 @@ const hasConditions = (fact: CatalogFact) => Object.keys(fact.conditions).length
  * fitting none of the listed options is "manual", because nothing says the listed options are all there are.
  */
 export function entryAgeCheck(facts: CatalogFact[], age: number | null): Check {
-  const base = { id: "entry_age", label: "投保年齡", facts: facts.map(ref) };
+  const base = { id: "entry_age", label: "投保年齡", facts: facts.map(factRef) };
   if (age === null) return { ...base, outcome: "unknown", detail: "客戶年齡未知，未能核對投保年齡。" };
   const results = facts.map((fact) => ({ fact, within: ageWithin(fact.value, age) }));
   if (results.some((r) => r.within === null)) {
@@ -234,7 +234,7 @@ export function ageRangeShape(value: unknown): "ok" | "precision" | "invalid" {
  */
 export function ageCheck(entryFacts: CatalogFact[], product: CatalogProduct, client: Pick<ClientProfile, "age" | "age_basis">): Check {
   const productBasis = productAgeBasis(product);
-  const base = { id: "entry_age", label: "投保年齡", facts: [...entryFacts, ...productBasis.facts].map(ref) };
+  const base = { id: "entry_age", label: "投保年齡", facts: [...entryFacts, ...productBasis.facts].map(factRef) };
   const clientBasis = ageBasisOf(client);
   if (client.age === null) return { ...base, outcome: "unknown", detail: "客戶年齡未知，未能核對投保年齡。" };
   if (clientBasis === null) {
@@ -278,7 +278,7 @@ function currencies(value: unknown): string[] | null {
 }
 
 function currencyCheck(facts: CatalogFact[], preferred: string | null): Check {
-  const base = { id: "policy_currency", label: "保單貨幣", facts: facts.map(ref) };
+  const base = { id: "policy_currency", label: "保單貨幣", facts: facts.map(factRef) };
   const offered = facts.map((f) => currencies(f.value));
   if (offered.some((c) => c === null)) return { ...base, outcome: "manual", detail: "保單貨幣的記錄格式未能自動核對，請按原文確認。" };
   const all = [...new Set(offered.flat() as string[])];
@@ -344,7 +344,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
     const facts = byType(type);
     if (facts.length === 0) {
       // A usable age basis is still cited here, so it neither disappears nor shows twice.
-      checks.push({ id: type, label: "投保年齡", outcome: "missing", detail: "沒有已核准的投保年齡事實，未能確認是否符合。", facts: productAgeBasis(product).facts.map(ref) });
+      checks.push({ id: type, label: "投保年齡", outcome: "missing", detail: "沒有已核准的投保年齡事實，未能確認是否符合。", facts: productAgeBasis(product).facts.map(factRef) });
     } else {
       const check = ageCheck(facts, product, client);
       if (client.age === null) followUps.add("客戶年齡");
@@ -356,11 +356,11 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   // Any other approved hard condition has no automatic rule yet: it needs a person, never a silent pass.
   const ruled = new Set<string>([...REQUIRED_HARD_FILTERS, AGE_BASIS_TYPE, "policy_currency", ...PRODUCT_ATTRIBUTE_TYPES]);
   for (const fact of hard.filter((f) => !ruled.has(f.fact_type))) {
-    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [ref(fact)] });
+    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此條件未有自動核對規則，請按原文人工確認。", facts: [factRef(fact)] });
   }
   // An approved hard condition the gate keeps for adviser review only: shown with its source, never a pass.
   for (const fact of hardFacts.filter((f) => f.use !== "hard_filter_candidate")) {
-    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此硬性條件只供顧問參考，未可自動篩選，請按原文人工確認。", facts: [ref(fact)] });
+    checks.push({ id: fact.fact_id, label: factLabel(fact), outcome: "manual", detail: "此硬性條件只供顧問參考，未可自動篩選，請按原文人工確認。", facts: [factRef(fact)] });
   }
   // Hard conditions of this version that are not usable yet (content withheld by the server).
   for (const condition of product.open_conditions) checks.push(openCheck(condition));
@@ -381,7 +381,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
       label: "資料衝突",
       outcome: "conflict",
       detail: "以下事實與另一項事實有未解決的衝突，須由覆核者處理後才可作準。",
-      facts: conflicted.map(ref),
+      facts: conflicted.map(factRef),
     });
   }
 
@@ -393,7 +393,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
   if (product.subcategory && LONG_TERM_SUBCATEGORIES.has(product.subcategory)) {
     const years = client.years_until_funds_needed;
     const source = liquidityFacts.length > 0 ? LIQUIDITY_SOURCED : LIQUIDITY_GENERAL;
-    const liquidity = { id: "liquidity", label: "資金流動性", facts: liquidityFacts.map(ref) };
+    const liquidity = { id: "liquidity", label: "資金流動性", facts: liquidityFacts.map(factRef) };
     if (years === null) {
       followUps.add("客戶幾年後需要動用資金");
       checks.push({ ...liquidity, outcome: "unknown", detail: `客戶幾年後需要動用資金未知；長期儲蓄類產品需先確認客戶的資金安排。${source}` });
@@ -432,7 +432,7 @@ export function matchProduct(product: CatalogProduct, client: ClientProfile): Pr
     checks,
     follow_ups: [...followUps],
     limitations,
-    reference_facts: product.facts.filter((f) => !used.has(f.fact_id)).map(ref),
+    reference_facts: product.facts.filter((f) => !used.has(f.fact_id)).map(factRef),
   };
 }
 

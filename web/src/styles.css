@@ -1587,3 +1587,133 @@ button:disabled {
   color: var(--text-muted);
   font-weight: 600;
 }
+
+/* Needs-based recommendation (#81): adviser preview and client presentation */
+
+.tier {
+  display: grid;
+  gap: 10px;
+}
+
+.tier-head {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tier-position {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.reason p {
+  margin: 0 0 4px;
+}
+
+.reason-meta {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.needs-grid {
+  display: grid;
+  gap: 16px;
+}
+
+@media (min-width: 1024px) {
+  .needs-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.needs-area h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.needs-area .badge {
+  margin-right: 4px;
+}
+
+.confirm-card {
+  border-color: var(--accent);
+}
+
+.confirm-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.confirm-state p {
+  margin: 0;
+}
+
+.confirm-card .btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.stale-result {
+  margin: 8px 0 0;
+}
+
+.pcard-wide {
+  grid-column: 1 / -1;
+}
+
+.client-tier {
+  display: grid;
+  gap: 14px;
+}
+
+.client-tier + .client-tier {
+  margin-top: 18px;
+}
+
+.client-candidate {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.client-candidate h3,
+.client-candidate h4,
+.client-candidate p {
+  margin: 0;
+}
+
+.client-candidate h4 {
+  margin-top: 8px;
+}
+
+.client-relation {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.client-status {
+  color: var(--text-muted);
+}
+
+.client-source {
+  margin-top: 8px !important;
+  font-size: 0.95rem;
+}
+
+.direction-derived {
+  color: var(--text-muted);
+}
+
+.client-candidate h3 {
+  font-size: 1.25rem;
+  color: var(--text);
+}

@@ -19,6 +19,7 @@ import {
   monthlyBudget,
   monthlySurplus,
   needsFlags,
+  parseClientProfile,
 } from "./client";
 
 const byId = (id: string): Client => {
@@ -222,5 +223,47 @@ describe("coverage state and sex", () => {
     const edited = { ...client, sex: "female" as const };
     expect(missingFields(edited)).not.toContain("性別");
     expect(monthlyBudget(edited)).toBe(monthlyBudget(client));
+  });
+});
+
+describe("parseClientProfile (#81: the only thing POST /api/recommendation accepts)", () => {
+  const filled = (): ClientProfile => ({
+    ...blankClient(),
+    age: 38, age_basis: "age_nearest_birthday", sex: "female", dependents: 0, monthly_income: 0, monthly_expenses: 42000, total_debt: 0,
+    liquid_assets: 150000, annual_premium_budget: 24000, existing_coverage_status: "some",
+    existing_coverage: [{ coverage_type: "合成團體醫療", source: "employer", sum_assured: null, currency: "HKD" }],
+    goals: ["人壽保障", "家庭保障"], years_until_funds_needed: 0, preferred_currency: "usd", risk_tolerance: "low", loss_capacity: "medium",
+    smoking_status: "non_smoker", health_summary: "合成：無已知病歷",
+  });
+
+  it("accepts a blank and a filled profile unchanged (0 stays 0, null stays unknown)", () => {
+    expect(parseClientProfile(blankClient())).toEqual({ ok: true, value: blankClient() });
+    expect(parseClientProfile(filled())).toEqual({ ok: true, value: filled() });
+  });
+
+  it.each([
+    ["an extra key (e.g. a forged verification status)", { verification: "machine_verification" }],
+    ["a forged facts list", { facts: [] }],
+    ["a negative amount", { monthly_income: -1 }],
+    ["a fraction", { liquid_assets: 1.5 }],
+    ["a number as text", { age: "38" }],
+    ["an unsafe integer", { total_debt: 2 ** 60 }],
+    ["an unknown age basis", { age_basis: "age_last_birthday" }],
+    ["an unknown coverage status", { existing_coverage_status: "maybe" }],
+    ["an unknown level", { risk_tolerance: "very_low" }],
+    ["a currency that is not a code", { currency: "港元" }],
+    ["duplicate goals", { goals: ["人壽保障", "人壽保障"] }],
+    ["an empty goal", { goals: [" "] }],
+    ["too many goals", { goals: Array.from({ length: 21 }, (_, i) => `目標${i}`) }],
+    ["over-long text", { health_summary: "合".repeat(1001) }],
+    ["a coverage item with an extra key", { existing_coverage: [{ coverage_type: "x", source: "personal", sum_assured: null, currency: "HKD", verified: true }] }],
+    ["a coverage item with an unknown source", { existing_coverage: [{ coverage_type: "x", source: "family", sum_assured: null, currency: "HKD" }] }],
+  ])("refuses %s", (_, patch) => {
+    expect(parseClientProfile({ ...filled(), ...patch })).toEqual({ ok: false });
+  });
+
+  it("refuses a missing key and anything that is not an object", () => {
+    const { goals: _goals, ...missing } = filled();
+    for (const value of [missing, null, [], "profile", 1]) expect(parseClientProfile(value)).toEqual({ ok: false });
   });
 });

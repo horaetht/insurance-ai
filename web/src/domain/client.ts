@@ -324,6 +324,65 @@ export function clientTopics(client: ClientProfile): string[] {
   return topics;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Strict check of a profile sent to the server (#81, POST /api/recommendation). Exactly the ClientProfile keys, with the
+// types the form produces; anything else is refused as a whole, never repaired. Numbers are whole and nonnegative (as
+// parseWholeNumber accepts), null is unknown, and text is bounded so the request stays small.
+
+export const MAX_PROFILE_TEXT = 1000;
+const MAX_GOALS = 20;
+const MAX_GOAL_TEXT = 50;
+const MAX_COVERAGE_ITEMS = 30;
+const PROFILE_KEYS = Object.keys(blankClient()) as (keyof ClientProfile)[];
+const NUMBER_FIELDS: NumberField[] = [
+  "age", "dependents", "monthly_income", "monthly_expenses", "total_debt", "liquid_assets", "annual_premium_budget", "years_until_funds_needed",
+];
+const TEXT_FIELDS = ["residence", "occupation_summary", "preferred_currency", "smoking_status", "health_summary"] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasExactly = (value: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const isWhole = (value: unknown) => value === null || (Number.isSafeInteger(value) && (value as number) >= 0);
+const isText = (value: unknown, max = MAX_PROFILE_TEXT) => value === null || (typeof value === "string" && value.length <= max);
+const isLevel = (value: unknown) => value === null || value === "low" || value === "medium" || value === "high";
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+
+function validCoverage(value: unknown): value is Coverage {
+  return (
+    isRecord(value) &&
+    hasExactly(value, ["coverage_type", "source", "sum_assured", "currency"]) &&
+    typeof value.coverage_type === "string" &&
+    value.coverage_type.trim().length > 0 &&
+    value.coverage_type.length <= MAX_GOAL_TEXT * 2 &&
+    (value.source === "personal" || value.source === "employer") &&
+    isWhole(value.sum_assured) &&
+    typeof value.currency === "string" &&
+    CURRENCY_CODE.test(value.currency)
+  );
+}
+
+export function parseClientProfile(value: unknown): { ok: true; value: ClientProfile } | { ok: false } {
+  if (!isRecord(value) || !hasExactly(value, PROFILE_KEYS)) return { ok: false };
+  const goals = value.goals;
+  const coverage = value.existing_coverage;
+  const valid =
+    NUMBER_FIELDS.every((key) => isWhole(value[key])) &&
+    TEXT_FIELDS.every((key) => isText(value[key])) &&
+    (value.age_basis === null || (AGE_BASES as readonly unknown[]).includes(value.age_basis)) &&
+    (value.sex === null || value.sex === "male" || value.sex === "female") &&
+    typeof value.currency === "string" &&
+    CURRENCY_CODE.test(value.currency) &&
+    ["unknown", "none", "some"].includes(value.existing_coverage_status as string) &&
+    (coverage === null || (Array.isArray(coverage) && coverage.length <= MAX_COVERAGE_ITEMS && coverage.every(validCoverage))) &&
+    Array.isArray(goals) &&
+    goals.length <= MAX_GOALS &&
+    goals.every((g) => typeof g === "string" && g.trim().length > 0 && g.length <= MAX_GOAL_TEXT) &&
+    new Set(goals).size === goals.length &&
+    isLevel(value.risk_tolerance) &&
+    isLevel(value.loss_capacity);
+  return valid ? { ok: true, value: value as unknown as ClientProfile } : { ok: false };
+}
+
 // True when anything has been recorded since the interview started from blankClient().
 export function hasEntries(profile: ClientProfile): boolean {
   return JSON.stringify(profile) !== JSON.stringify(blankClient());

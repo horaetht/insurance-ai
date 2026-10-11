@@ -7,6 +7,7 @@ import { Comparison } from "./components/Comparison";
 import { NeedsSummary } from "./components/NeedsSummary";
 import { PresentationMode } from "./components/PresentationMode";
 import { AccountBar } from "./auth/AuthGate";
+import { useRecommendation } from "./components/useRecommendation";
 
 type View = "form" | "summary" | "compare";
 
@@ -25,6 +26,9 @@ export function App() {
   const [invalidFields, setInvalidFields] = useState<string[]>([]);
   const [presentBlocked, setPresentBlocked] = useState(false);
 
+  // POST /api/recommendation (#81): requested when 候選比較 opens; the adviser's confirmation is kept here so the client
+  // screen can show products only for the confirmed, current result.
+  const recommendation = useRecommendation(client, view === "compare");
   const entered = hasEntries(client);
   const reportInvalid = useCallback((label: string, invalid: boolean) => {
     setInvalidFields((all) => {
@@ -147,12 +151,18 @@ export function App() {
             <NeedsSummary client={client} invalidFields={invalidFields} />
           </div>
           <div hidden={view !== "compare"}>
-            <Comparison client={client} active={view === "compare"} onEditAge={editAge} />
+            <Comparison client={client} recommendation={recommendation} onEditAge={editAge} />
           </div>
         </main>
       </div>
 
-      {presenting && <PresentationMode client={client} onExit={exitPresentation} />}
+      {presenting && (
+        <PresentationMode
+          client={client}
+          recommendation={recommendation.confirmed && recommendation.state.kind === "ready" ? recommendation.state.reply : null}
+          onExit={exitPresentation}
+        />
+      )}
     </div>
   );
 }

@@ -72,14 +72,14 @@ const json = (body: NeedsAnalysisResponse, status: number) =>
 
 export const errorResponse = (error: ApiErrorCode) => json({ status: "error", error }, STATUS[error]);
 
-// Reads at most MAX_BODY_BYTES. A larger declared length is refused unread; otherwise reading stops
+// Reads at most `limit` bytes (default MAX_BODY_BYTES). A larger declared length is refused unread; otherwise reading stops
 // as soon as the stream passes the limit, so an oversized body is never held in full here.
 // The stream is released, not cancelled: Vercel's runtime closes the request stream itself when the
 // upload ends, and closing an already-cancelled stream throws an uncaught error that kills the
 // function instance (seen on the PR #19 Preview). The platform's own body limit bounds what remains.
-async function readLimitedBody(request: Request): Promise<string | null> {
+export async function readLimitedBody(request: Request, limit = MAX_BODY_BYTES): Promise<string | null> {
   const declared = Number(request.headers.get("content-length"));
-  if (declared > MAX_BODY_BYTES) return null;
+  if (declared > limit) return null;
   if (!request.body) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -88,7 +88,7 @@ async function readLimitedBody(request: Request): Promise<string | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       reader.releaseLock();
       return null;
     }

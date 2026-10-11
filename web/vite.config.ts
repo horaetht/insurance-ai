@@ -4,7 +4,7 @@ import { createAgentAuthFromEnv } from "./server/auth.ts";
 import { authPreflight, formatPreflight } from "./server/authPreflight.ts";
 import { developmentProjectRef, productionProjectRef } from "./server/supabaseEnv.ts";
 import { createCatalogReadFromEnv } from "./server/productCatalog.ts";
-import { meApi, needsAnalysisApi, productCatalogApi, productFactReviewApi } from "./server/vitePlugin.ts";
+import { meApi, needsAnalysisApi, productCatalogApi, productFactReviewApi, recommendationApi } from "./server/vitePlugin.ts";
 
 // Agent auth preflight (#56): `vite build` stops before bundling when the auth configuration is wrong for the
 // deployment (see server/authPreflight.ts). It checks every variable Vite and the server would see: the .env files
@@ -33,13 +33,15 @@ export default defineConfig(({ mode }) => {
   // VERCEL / VERCEL_ENV too: the review API refuses to run in any Vercel environment (#60).
   const supabaseEnv = loadEnv(mode, process.cwd(), ["SUPABASE_", "EXPECTED_SUPABASE_", "PRODUCT_FACT_REVIEWER_", "VERCEL"]);
   const agentAuth = createAgentAuthFromEnv(supabaseEnv, { platform: "local" });
+  const catalogRead = createCatalogReadFromEnv(supabaseEnv, { platform: "local" });
   return {
     plugins: [
       agentAuthPreflight(mode),
       react(),
       needsAnalysisApi(loadEnv(mode, process.cwd(), ["AI_", "ANTHROPIC_", "OPENAI_", "AZURE_OPENAI_"]), agentAuth.auth),
       meApi(agentAuth),
-      productCatalogApi(createCatalogReadFromEnv(supabaseEnv, { platform: "local" }), agentAuth.auth),
+      productCatalogApi(catalogRead, agentAuth.auth),
+      recommendationApi(catalogRead, agentAuth.auth),
       productFactReviewApi(supabaseEnv),
     ],
     server: { fs: { allow: [".."] } },

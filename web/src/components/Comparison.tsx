@@ -82,7 +82,7 @@ interface Props {
 // source with its version and verification, the trade-offs and what is still to confirm, and holds the one action that
 // lets products reach the client screen. Errors are shown as they are: there is no demo or fallback result.
 export function Comparison({ client, recommendation, onEditAge }: Props) {
-  const { state, stale, refresh, confirmed, confirm, revoke } = recommendation;
+  const { state, stale, refresh, confirmed, confirm, revoke, checking } = recommendation;
   const reply = state.kind === "ready" ? state.reply : null;
   const outcome = reply?.outcome ?? null;
   // A missing age is shown from the screen's own profile as soon as it is cleared, before any new reply.
@@ -141,7 +141,9 @@ export function Comparison({ client, recommendation, onEditAge }: Props) {
           hasCandidates={outcome.recommendation.candidates.some((c) => c.lead_goal !== null)}
           stale={stale}
           confirmed={confirmed}
-          onConfirm={confirm}
+          onConfirm={() => void confirm()}
+          checking={checking === "confirm"}
+          busy={checking !== null}
           onRevoke={revoke}
         />
       )}
@@ -294,15 +296,27 @@ function NeedsCard({ outcome }: { outcome: RecommendationOutcome }) {
   );
 }
 
-function ConfirmCard(props: { fingerprint: string; hasCandidates: boolean; stale: boolean; confirmed: boolean; onConfirm: () => void; onRevoke: () => void }) {
-  const { fingerprint, hasCandidates, stale, confirmed, onConfirm, onRevoke } = props;
+interface ConfirmProps {
+  fingerprint: string;
+  hasCandidates: boolean;
+  stale: boolean;
+  confirmed: boolean;
+  checking: boolean;
+  busy: boolean;
+  onConfirm: () => void;
+  onRevoke: () => void;
+}
+
+function ConfirmCard(props: ConfirmProps) {
+  const { fingerprint, hasCandidates, stale, confirmed, checking, busy, onConfirm, onRevoke } = props;
   return (
     <section className="card confirm-card" aria-label="確認客戶展示">
       <h2>確認客戶展示</h2>
       <p className="card-note">
         確認後，「客戶展示」會以淺白文字顯示上述需求、討論方向、候選產品的理由、取捨及待確認事項（不顯示核驗細節、SHA-256 或規則識別）。{""}
-        這是顧問確認展示，不是經理覆核，亦不是最終建議。確認綁定整份結果（客戶資料、目錄快照的產品版本及來源、推薦內容；結果指紋 {fingerprint.slice(0, 12)}…），{""}
-        任何一項改變或重新產生推薦，確認即失效。
+        這是顧問確認展示，不是經理覆核，亦不是最終建議。確認綁定整份結果（客戶資料、目錄快照的產品版本及來源、推薦內容；結果指紋 {fingerprint.slice(0, 12)}…）。{""}
+        按確認時會先重新讀取目錄核對：結果相同才會確認；結果已改變時會顯示新結果，需要重新檢查。開啟客戶展示前會再核對一次。{""}
+        兩次核對之間不會自動偵測目錄變更；修改客戶資料或重新產生推薦，確認即時失效。已開啟的客戶展示是開啟時核對過的結果。
       </p>
       {!hasCandidates ? (
         <p className="muted">沒有與客戶目標相關的候選產品，客戶展示不會顯示產品。</p>
@@ -311,13 +325,13 @@ function ConfirmCard(props: { fingerprint: string; hasCandidates: boolean; stale
           <p>
             <span className="badge badge-ok">顧問已確認展示</span> 客戶展示會包括產品方向（未經經理覆核）。
           </p>
-          <button type="button" className="btn-secondary" onClick={onRevoke}>
+          <button type="button" className="btn-secondary" onClick={onRevoke} disabled={busy}>
             撤回確認
           </button>
         </div>
       ) : (
-        <button type="button" className="btn-primary" onClick={onConfirm} disabled={stale}>
-          我已檢查以上內容，確認可展示給客戶
+        <button type="button" className="btn-primary" onClick={onConfirm} disabled={stale || busy} aria-busy={checking}>
+          {checking ? "正在重新核對…" : "我已檢查以上內容，確認可展示給客戶"}
         </button>
       )}
     </section>

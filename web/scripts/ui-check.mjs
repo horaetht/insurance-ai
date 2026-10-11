@@ -210,15 +210,18 @@ async function open(browser, viewport, profile, base = url, { signedIn = true, s
   page.auth = await stubAuth(page, auth);
   // POST /api/recommendation (#81): page.catalog gives the catalogue the stubbed server reads (or its error), and the
   // reply is built from it and the posted profile by the app's own rules, as the server does. page.tamper(result) may
-  // alter a reply before it is sent. Requests are recorded.
+  // alter a reply before it is sent; page.delay (ms) holds every reply back. Requests are recorded.
   page.catalog = catalog;
   page.tamper = null;
+  page.delay = 0;
   page.catalogRequests = [];
   await page.route(`**${CATALOG_PATH}`, async (route) => {
     page.catalogRequests.push(route.request());
     const reply = await page.catalog();
-    if (reply === "abort") return route.abort();
-    if (reply.status !== 200 || reply.json.status !== "ok") return route.fulfill({ status: reply.status, json: reply.json });
+    if (page.delay) await new Promise((r) => setTimeout(r, page.delay));
+    // The app may have cancelled the request meanwhile: answering it then fails, which is expected.
+    if (reply === "abort") return route.abort().catch(() => {});
+    if (reply.status !== 200 || reply.json.status !== "ok") return route.fulfill({ status: reply.status, json: reply.json }).catch(() => {});
     let result;
     try {
       result = await domain.buildRecommendationReply(reply.json.result, JSON.parse(route.request().postData()).client);
@@ -226,7 +229,7 @@ async function open(browser, viewport, profile, base = url, { signedIn = true, s
       result = { rules_version: "unknown", snapshot: reply.json.result, outcome: null, fingerprint: "" }; // a malformed catalogue
     }
     if (page.tamper) page.tamper(result);
-    return route.fulfill({ status: 200, json: { status: "ok", result } });
+    return route.fulfill({ status: 200, json: { status: "ok", result } }).catch(() => {});
   });
   if (signedIn) {
     await page.addInitScript(([key, value]) => {
@@ -985,6 +988,8 @@ async function regressions(browser) {
       "goal_category", "check_open", "經理已批准", "經理批准", "不當作 0", "依據："].filter((word) => shown.body.includes(word));
     check(leaked.length === 0, `${label}: client screen shows internal content: ${leaked.join(" / ")}`);
     check(!/保費為|回報率|保證回報|保本|核保通過|最適合/.test(shown.body), `${label}: client screen states a premium, return, guarantee or suitability`);
+    // Risk wording stays within the sources: product 2 cites a liquidity fact, so the documents are named, nothing more.
+    check(shown.body.includes("產品文件載有提早退保或流動性相關的說明") && !/少於已繳保費|有損失|實際可取回/.test(shown.body), `${label}: client liquidity wording goes beyond the source`);
     const order = await page.locator(".client-candidate h3").allInnerTexts();
     check(order[0] === "合成測試產品 4" && order.length === 4, `${label}: client order ${order.join(", ")}`);
     await checkLayout(page, `${label}/presentation`);
@@ -1032,6 +1037,155 @@ async function regressions(browser) {
       page.catalog = () => ({ status: 400, json: { status: "error", error: "bad_request" } });
       await page.getByRole("button", { name: "重新產生推薦" }).click();
       check(await eventually(async () => (await compare.innerText()).includes("伺服器未接受本次客戶資料格式"), 3000), "recommend/bad_request: message not shown");
+    }
+    await page.close();
+    console.log(`checked ${label}`);
+  }
+
+  // 11. Re-checks before confirming and before presenting (#81 review). The catalogue is read again through
+  //     POST /api/recommendation at both moments, and only then: the same result stands, a changed one (version or
+  //     source SHA-256) revokes the confirmation and must be checked and confirmed again, a failure revokes it, and an
+  //     edit, a slow reply or repeated clicks never bring an old confirmation or old products back.
+  for (const viewport of ["desktop", "ipad-portrait"]) {
+    const label = `${viewport}/recheck`;
+    const richReply = () => ({ status: 200, json: { status: "ok", result: CATALOG.rich } });
+    const page = await open(browser, viewport, "rec", url, { catalog: richReply });
+    const compare = page.locator(".content > div:not([hidden])");
+    const confirmButton = page.getByRole("button", { name: "我已檢查以上內容，確認可展示給客戶" });
+    const confirmedBadge = page.locator(".confirm-card .badge", { hasText: "顧問已確認展示" });
+    const presentButton = page.getByRole("button", { name: "客戶展示", exact: true });
+    const notice = page.locator("#recommendation-notice");
+    const presentationOpen = () => page.locator(".presentation").count().then((n) => n > 0);
+    const productsShown = () => page.locator(".client-candidate").count().then((n) => n > 0);
+    const requests = () => page.catalogRequests.length;
+    const confirm = async () => {
+      await confirmButton.click();
+      check(await eventually(() => confirmedBadge.isVisible(), 3000), `${label}: could not confirm`);
+    };
+    const exit = async () => {
+      await page.getByRole("button", { name: "返回工作台" }).click();
+      check(await eventually(async () => !(await presentationOpen())), `${label}: presentation did not close`);
+    };
+
+    await tab(page, "候選比較");
+    check(await eventually(() => confirmButton.isVisible(), 3000), `${label}: no confirm button`);
+
+    // Confirm: one re-check; the same result is confirmed.
+    let before = requests();
+    await confirm();
+    check(requests() === before + 1, `${label}/confirm-same: ${requests() - before} requests for one confirmation`);
+
+    // Present: one re-check; the same result opens with products (the read time differs, the fingerprint does not).
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: { ...CATALOG.rich, generated_at: "2026-10-08T10:30:00Z" } } });
+    before = requests();
+    await presentButton.click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    check(await eventually(productsShown, 3000), `${label}/present-same: products not shown`);
+    check(requests() === before + 1, `${label}/present-same: ${requests() - before} requests for one opening`);
+    await exit();
+    check(await confirmedBadge.isVisible(), `${label}/present-same: confirmation lost on an unchanged result`);
+
+    // Present after the catalogue changed (a new version): nothing opens, the confirmation is revoked, the new result
+    // is on screen and needs a new check; it is not confirmed for the adviser.
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: CATALOG.richNewVersion } });
+    await presentButton.click();
+    check(await eventually(() => notice.isVisible(), 3000), `${label}/present-changed: no notice`);
+    check((await notice.innerText()).includes("之前的確認已撤銷"), `${label}/present-changed: notice does not say the confirmation was revoked`);
+    check(!(await presentationOpen()), `${label}/present-changed: presentation opened`);
+    check(await eventually(async () => (await compare.innerText()).includes("SYN-CI (02/2026)"), 3000), `${label}/present-changed: new result not shown`);
+    check((await confirmedBadge.count()) === 0 && (await confirmButton.isVisible()), `${label}/present-changed: new result confirmed automatically`);
+    if (viewport === "ipad-portrait") await page.screenshot({ path: `${outDir}${viewport}-recheck-changed.png` });
+    await checkLayout(page, `${label}/changed`);
+    // Presenting now shows no product: the new result is not confirmed.
+    await presentButton.click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    check(!(await productsShown()), `${label}/present-changed: products shown for the unconfirmed new result`);
+    await exit();
+
+    // Confirm after the catalogue changed again (a source document's SHA-256): not confirmed, new result shown.
+    await confirm(); // the 02/2026 result, unchanged since
+    const resourced = structuredClone(CATALOG.richNewVersion);
+    resourced.products[3].facts[0].citations[0].sha256 = "f".repeat(64);
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: resourced } });
+    await page.getByRole("button", { name: "撤回確認" }).click();
+    await confirmButton.click();
+    check(await eventually(() => notice.isVisible(), 3000), `${label}/confirm-changed: no notice after a source change`);
+    check((await confirmedBadge.count()) === 0, `${label}/confirm-changed: a changed result was confirmed`);
+    await confirm(); // checking the new result and confirming again works
+
+    // Present when the re-check fails: nothing opens, the confirmation is revoked; the next opening has no products.
+    page.catalog = () => ({ status: 503, json: { status: "error", error: "unavailable" } });
+    await presentButton.click();
+    check(await eventually(async () => (await notice.isVisible()) && (await notice.innerText()).includes("未能重新核對"), 3000), `${label}/present-failed: no failure notice`);
+    check(!(await presentationOpen()) && (await confirmedBadge.count()) === 0, `${label}/present-failed: opened or still confirmed`);
+    await presentButton.click();
+    await page.getByRole("button", { name: /明白/ }).click();
+    check(!(await productsShown()), `${label}/present-failed: old products shown after a failed check`);
+    await exit();
+
+    // Confirm when the re-check fails: not confirmed.
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: resourced } });
+    await page.getByRole("button", { name: "重新產生推薦" }).click();
+    check(await eventually(() => confirmButton.isVisible(), 3000), `${label}: no result after regenerating`);
+    page.catalog = () => "abort";
+    await confirmButton.click();
+    check(await eventually(() => notice.isVisible(), 3000), `${label}/confirm-failed: no failure notice`);
+    check((await confirmedBadge.count()) === 0, `${label}/confirm-failed: confirmed without a re-check`);
+
+    if (viewport === "desktop") {
+      // A slow confirm re-check overtaken by an edit: never confirmed, the old result never returns.
+      page.catalog = () => ({ status: 200, json: { status: "ok", result: resourced } });
+      await confirm();
+      await page.getByRole("button", { name: "撤回確認" }).click();
+      page.delay = 1500;
+      before = requests();
+      await confirmButton.click();
+      check(await eventually(() => page.getByRole("button", { name: "正在重新核對…" }).isDisabled(), 1000), "recheck/slow: confirm button not disabled while checking");
+      await page.getByRole("button", { name: "正在重新核對…" }).evaluate((b) => { b.click(); b.click(); }); // repeated clicks
+      check(await presentButton.isDisabled(), "recheck/slow: 客戶展示 enabled during a re-check");
+      await tab(page, "客戶資料");
+      await field(page, "每月開支").locator("input").fill("44,000");
+      await new Promise((r) => setTimeout(r, 1800)); // the slow reply arrives (or was cancelled) for the old profile
+      check(requests() === before + 1, `recheck/slow: ${requests() - before} requests for one confirmation`);
+      page.delay = 0;
+      await tab(page, "候選比較");
+      check(await eventually(async () => (await confirmButton.isVisible()) && !(await compare.innerText()).includes("客戶資料已更改"), 3000), "recheck/slow: no new result for the edited profile");
+      check((await confirmedBadge.count()) === 0, "recheck/slow: an edit during the re-check left a confirmation");
+      await presentButton.click();
+      await page.getByRole("button", { name: /明白/ }).click();
+      check(!(await productsShown()), "recheck/slow: products shown after an edit during the re-check");
+      await exit();
+
+      // A slow present re-check and repeated clicks: one request, one presentation.
+      await confirm();
+      page.delay = 800;
+      before = requests();
+      await presentButton.click();
+      check(await presentButton.isDisabled(), "recheck/double: 客戶展示 not disabled while checking");
+      await presentButton.evaluate((b) => { b.click(); b.click(); });
+      check(!(await presentationOpen()), "recheck/double: presentation opened before the re-check finished");
+      await page.getByRole("button", { name: /明白/ }).click({ timeout: 4000 });
+      check(await eventually(productsShown, 3000), "recheck/double: products not shown after a passed re-check");
+      check(requests() === before + 1 && (await page.locator(".presentation").count()) === 1, `recheck/double: ${requests() - before} requests, ${await page.locator(".presentation").count()} presentations`);
+      page.delay = 0;
+      await exit();
+
+      // Regenerating while a present re-check is pending cancels it: nothing opens.
+      page.delay = 1200;
+      await presentButton.click();
+      await tab(page, "候選比較");
+      await page.getByRole("button", { name: "重新產生推薦" }).click();
+      await new Promise((r) => setTimeout(r, 1600));
+      page.delay = 0;
+      check(!(await presentationOpen()), "recheck/regenerate: presentation opened from a cancelled re-check");
+      check((await confirmedBadge.count()) === 0, "recheck/regenerate: confirmation survived a regeneration");
+
+      // The session expiring during a present re-check: back to login, nothing of the client screen.
+      await confirm();
+      page.catalog = () => ({ status: 401, json: { status: "error", error: "unauthenticated" } });
+      await presentButton.click();
+      check(await eventually(() => page.locator(".auth-card form").isVisible(), 3000), "recheck/session: login not shown after a 401");
+      check(!(await presentationOpen()) && !(await productsShown()), "recheck/session: client screen shown after a 401");
     }
     await page.close();
     console.log(`checked ${label}`);

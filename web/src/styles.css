@@ -1717,3 +1717,7 @@ button:disabled {
   font-size: 1.25rem;
   color: var(--text);
 }
+
+.check-status p {
+  margin: 8px 16px 0;
+}

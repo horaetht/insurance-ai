@@ -26,6 +26,8 @@ export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
   early_surrender_risk: "提早退保風險",
   liquidity_risk: "流動性風險",
   surrender_charge: "退保費用",
+  non_guaranteed_bonus: "非保證紅利",
+  non_guaranteed_income_option: "非保證入息選項",
 };
 
 const FREQUENCY: Readonly<Record<string, string>> = { annual: "每年", semi_annual: "每半年", quarterly: "每季", monthly: "每月", single: "整付（一次過繳付）" };

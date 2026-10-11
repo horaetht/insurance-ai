@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankClient, type ClientProfile } from "./client";
 import type { CatalogFact, CatalogProduct, CatalogSnapshot } from "./catalog";
-import { buildRecommendationReply, RULES } from "./recommendation";
+import { LIQUIDITY_GENERAL_CLIENT, LIQUIDITY_SOURCED_CLIENT, buildRecommendationReply, RULES } from "./recommendation";
 import { clientRecommendationView } from "./recommendationText";
 
 // Synthetic only: invented products and evidence.
@@ -79,5 +79,51 @@ describe("client wording", () => {
     const derived = clientRecommendationView(reply)!.directions.find((d) => d.derived)!;
     expect(derived.title).toBe("另外可以考慮");
     expect(derived.text).toContain("不是您提出的目標");
+  });
+
+  describe("risk wording stays within what the product source supports", () => {
+    const explanation = (fact_type: string) => fact(fact_type, { stated: true }, { use: "explanation", hard_condition: false });
+    const candidateOf = async (facts: CatalogFact[], patch: Partial<ClientProfile>) => {
+      const reply = await buildRecommendationReply(snapshot(product("合成儲蓄 B", "savings", [age(), basis(), ...facts])), client({ goals: ["儲蓄增值"], ...patch }));
+      if (reply.outcome.kind !== "results") throw new Error(reply.outcome.kind);
+      return { client: clientRecommendationView(reply)!.tiers[0].candidates[0], adviser: reply.outcome.recommendation.candidates[0] };
+    };
+    // Specific consequences no cited fact type establishes by itself.
+    const OVERREACH = /少於已繳保費|有損失|退保損失|收費|鎖定期|保本|實際可取回|整份計劃屬/;
+
+    it.each([["a short time frame", 2], ["a long time frame", 15], ["an unknown time frame", null]])(
+      "calls liquidity a general prompt, with the product's terms unconfirmed, when no product source exists (%s)",
+      async (_, years) => {
+        const { client: view } = await candidateOf([], { years_until_funds_needed: years as number | null, risk_tolerance: "low", loss_capacity: "low" });
+        const text = [...view.tradeoffs, ...view.to_confirm].join(" / ");
+        expect(text).toContain(LIQUIDITY_GENERAL_CLIENT);
+        expect(text).toContain("此產品的相關條款尚待確認");
+        expect(text).not.toContain(LIQUIDITY_SOURCED_CLIENT);
+        expect(text).not.toMatch(OVERREACH);
+      },
+    );
+
+    it.each([["early_surrender_risk", 2], ["liquidity_risk", 15]])("says only that the documents cover the subject when a %s fact is cited", async (type, years) => {
+      const { client: view, adviser } = await candidateOf([explanation(type)], { years_until_funds_needed: years, risk_tolerance: "low", loss_capacity: "low" });
+      const text = [...view.tradeoffs, ...view.to_confirm].join(" / ");
+      expect(text).toContain(LIQUIDITY_SOURCED_CLIENT);
+      expect(text).not.toContain("一般資金安排提示");
+      expect(text).not.toMatch(OVERREACH);
+      // The adviser keeps the fact, its source, page and original text.
+      const cited = [...adviser.tradeoffs, ...adviser.open_items].flatMap((r) => r.facts).find((f) => f.citations[0].evidence_text === `合成原文：${type}`)!;
+      expect(cited.citations[0]).toMatchObject({ page_number: 3, sha256: "e".repeat(64) });
+    });
+
+    it("does not stretch a non-guaranteed benefit to the whole plan or to amounts", async () => {
+      const { client: view, adviser } = await candidateOf([explanation("non_guaranteed_bonus")], { years_until_funds_needed: 15, risk_tolerance: "medium", loss_capacity: "medium" });
+      const line = view.tradeoffs.find((t) => t.includes("非保證"))!;
+      expect(line).toContain("只涉及文件所列的相關利益");
+      expect(line).toContain("並不代表整份計劃的性質");
+      expect(view.tradeoffs.join(" / ")).not.toMatch(OVERREACH);
+      const reason = adviser.tradeoffs.find((r) => r.rule === "non_guaranteed")!;
+      expect(reason.adviser_text).toContain("非保證紅利");
+      expect(reason.facts.map((f) => f.citations[0].evidence_text)).toEqual(["合成原文：non_guaranteed_bonus"]);
+      expect(JSON.stringify(view)).not.toMatch(/non_guaranteed|e{12}|mv-1/);
+    });
   });
 });

@@ -399,6 +399,14 @@ export function analyzeNeeds(client: ClientProfile): NeedsAnalysis {
 // ---------------------------------------------------------------------------------------------------------------
 // Candidate reasons
 
+// Client wording about liquidity and early surrender (#81 review). A cited fact shows only that the product documents
+// say something on the subject; it does not show an amount, a charge, a lock-in period or a loss, so the client text
+// claims none. Without a usable source the text says it is a general prompt and that the product's terms are unconfirmed.
+export const LIQUIDITY_SOURCED_CLIENT = "產品文件載有提早退保或流動性相關的說明，我們會與您一起確認這些條款對您的資金安排有何影響。";
+export const LIQUIDITY_GENERAL_CLIENT =
+  "一般資金安排提示（並非此產品的條款）：長期儲蓄類計劃如提早取消，可取回的金額及時間可能受影響；此產品的相關條款尚待確認。";
+const liquidityClient = (sourced: boolean) => (sourced ? LIQUIDITY_SOURCED_CLIENT : LIQUIDITY_GENERAL_CLIENT);
+
 // Client wording for a matching check that is not a pass. The adviser sees the check's own detail.
 function checkClientText(check: Check, client: ClientProfile): string {
   if (check.id === "goals") return check.outcome === "unknown" ? "我們需要先了解您最想處理的目標。" : "這款產品與您目標的關係需由顧問再確認。";
@@ -407,9 +415,10 @@ function checkClientText(check: Check, client: ClientProfile): string {
     return check.outcome === "unknown" ? "需要確認您偏好的保單貨幣。" : "保單貨幣與您的偏好不同或有附帶條件，可能涉及匯率變動，需先確認。";
   }
   if (check.id === "liquidity") {
+    const sourced = check.facts.length > 0; // matching cites only usable liquidity facts here
     return check.outcome === "unknown"
-      ? "您打算何時動用這筆資金，會影響長期儲蓄是否合適，需要先確認。"
-      : `您在 ${client.years_until_funds_needed} 年內需要用錢，長期儲蓄如提早退保可能有損失，需先確認資金安排。`;
+      ? `我們需要先了解您打算何時動用這筆資金。${liquidityClient(sourced)}`
+      : `您表示在 ${client.years_until_funds_needed} 年內需要用錢。${liquidityClient(sourced)}`;
   }
   if (check.id === "conflicts") return "部分產品資料仍有待核實。";
   if (check.outcome === "pending") return "產品有部分投保條件仍在核對中，確認前不能視為符合。";
@@ -476,8 +485,12 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
     tradeoffs.push(
       reason(
         "liquidity_tradeoff", "", ["years_until_funds_needed"], liquidityFacts,
-        `長期產品：客戶約 ${client.years_until_funds_needed} 年後才需要動用資金，但提早退保仍可能有損失。${liquidityFacts.length ? "見下列產品文件原文（只供說明，不作篩選）。" : "目前沒有可用的產品來源說明此風險，這是一般提示，並非產品條款。"}`,
-        `這類長期產品如提早退保，可取回的金額可能少於已繳保費${liquidityFacts.length ? "（詳見產品文件）" : ""}；您表示約 ${client.years_until_funds_needed} 年後才需要動用資金，我們會再核對相關條款。`,
+        `長期產品：客戶約 ${client.years_until_funds_needed} 年後才需要動用資金。${
+          liquidityFacts.length
+            ? "下列產品文件原文與提早退保或流動性有關（只供說明，不作篩選）；原文是否支持任何具體金額、收費、年期或損失，須按原文判斷。"
+            : "目前沒有可用的產品來源：一般而言長期產品提早退保可能影響可取回的金額，這是一般提示，並非此產品的條款。"
+        }`,
+        `您表示約 ${client.years_until_funds_needed} 年後才需要動用資金。${liquidityClient(liquidityFacts.length > 0)}`,
       ),
     );
   }
@@ -486,8 +499,8 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
     tradeoffs.push(
       reason(
         "non_guaranteed", "", ["risk_tolerance", "loss_capacity"], nonGuaranteed,
-        `產品文件有非保證部分的說明（${nonGuaranteed.map((f) => f.label).join("、")}）。不顯示任何回報數字；風險意願${level(client.risk_tolerance) ?? "未知"}、損失承受能力${level(client.loss_capacity) ?? "未知"}，不據此判斷適合與否。`,
-        `產品文件說明部分利益並非保證，實際可取回的金額可能不同；我們會與您一起細閱原文。`,
+        `產品文件有關於非保證利益的說明（${nonGuaranteed.map((f) => f.label).join("、")}）：只涉及所引用的利益，不代表整份產品屬非保證，亦不推算任何金額。不顯示任何回報數字；風險意願${level(client.risk_tolerance) ?? "未知"}、損失承受能力${level(client.loss_capacity) ?? "未知"}，不據此判斷適合與否。`,
+        "產品文件載有關於非保證利益的說明；這只涉及文件所列的相關利益，並不代表整份計劃的性質，我們會與您一起細閱原文。",
       ),
     );
   }
@@ -505,7 +518,7 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
         reason(
           "risk_profile", "", ["risk_tolerance", "loss_capacity"], [],
           `已記錄風險意願${level(client.risk_tolerance)}、損失承受能力${level(client.loss_capacity)}。不會因此視為產品保本或安全；保證與非保證部分以產品文件為準。`,
-          "我們會先說明產品中哪些部分有保證、哪些沒有，再與您一起看是否符合您的接受程度。",
+          "我們會按產品文件說明與保證或非保證有關的內容（如有），再與您一起看是否符合您對資金波動的接受程度。",
         ),
       );
     }

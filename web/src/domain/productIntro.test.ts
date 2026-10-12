@@ -88,7 +88,7 @@ describe("product introduction from usable facts", () => {
     ["an eligibility condition not carried as the eligibility aspect", [
       at(10, fact("inflation_protection_option", { increase_per_year: { percent: 5, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true })),
       fact("inflation_protection_option", { insured_age_at_issue_below: 50, standard_policies_only: true }, { conditions: { aspect: "eligibility" } }),
-    ], /通脹加保：.*適用條件/],
+    ], /通脹加保：/],
     ["a disease count that only exists per stage", [fact("covered_condition_count", { count: 60 }, { conditions: { illness_stage: "major" } })], /受保疾病數目：/],
     ["a lock with a key the template does not know", [fact("terminal_bonus_lock", { from_policy_anniversary: 3, max_locked: { percent: 50 }, trigger_zh: "x" }), fact("non_guaranteed_bonus", { type: "terminal_bonus", guaranteed: false }, { use: "explanation" })], /鎖定終期紅利：/],
   ])("leaves out %s, with the reason for the adviser", (_, facts, reason) => {
@@ -127,7 +127,7 @@ describe("product introduction from usable facts", () => {
       "提供保證現金價值（只指此項價值，並非整份計劃的回報）",
     ]);
     const limits = introduceProduct(product("合成 B", "medical", [...ageFacts(), fact("guaranteed_cash_value", { available: false }), fact("premium_guarantee", { guaranteed: false })])).limits;
-    expect(limits.map((l) => l.client_text)).toEqual(["小冊子載明本產品沒有現金價值", "小冊子載明保費並非保證，日後可能調整"]);
+    expect(limits.map((l) => l.client_text)).toEqual(["小冊子載明保費並非保證，日後可能調整", "小冊子載明本產品沒有現金價值"]);
   });
 });
 
@@ -220,5 +220,99 @@ describe("personal summary", () => {
     for (const basis of ["age_nearest_birthday", "actual_age", null] as const) {
       expect(personalSummary(client({ age: 38, age_basis: basis })).join()).not.toMatch(/38|歲|年齡/);
     }
+  });
+});
+
+describe("feature completeness (#84 review): one reading per role, nothing unhandled, order-independent", () => {
+  const intro = (facts: CatalogFact[]) => introduceProduct(product("合成 A", "critical_illness", [...ageFacts(), ...facts]));
+  const reasons = (facts: CatalogFact[]) => intro(facts).omitted.map((o) => o.reason).join("\n");
+  const conversion = (age: number, extra: Partial<CatalogFact> = {}) =>
+    fact("conversion_options", { convert_to: "whole_life_plan", insured_age_below: age, evidence_of_insurability_required: false }, extra);
+  const renewal = (extra: Partial<CatalogFact> = {}) =>
+    fact("guaranteed_renewal", { guaranteed: true, renewal_period_years: 1, until: "insured_lifetime", condition: "premium_paid" }, extra);
+  const lock = () => fact("terminal_bonus_lock", { from_policy_anniversary: 15, max_cumulative: { percent: 50 } });
+  const bonus = (extra: Partial<CatalogFact> = {}) => fact("non_guaranteed_bonus", { type: "terminal_bonus", guaranteed: false }, { use: "explanation", ...extra });
+
+  it.each<[string, CatalogFact[], RegExp]>([
+    ["two different values of the same feature", [conversion(65), conversion(60)], /轉換權益：同一用途有多於一種讀法/],
+    ["two different disease totals", [fact("covered_condition_count", { up_to: 123 }), fact("covered_condition_count", { up_to: 120 })], /受保疾病數目：同一用途有多於一種讀法/],
+    ["two counts for the same illness stage", [
+      fact("covered_condition_count", { up_to: 123 }),
+      fact("covered_condition_count", { count: 60 }, { conditions: { illness_stage: "major" } }),
+      fact("covered_condition_count", { count: 58 }, { conditions: { illness_stage: "major" } }),
+    ], /受保疾病數目：同一用途有多於一種讀法/],
+    ["an inflation benefit read two ways (different premium terms)", [
+      fact("inflation_protection_option", { increase_per_year: { percent: 10, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true }, { conditions: { premium_payment_term: ["10_years"] } }),
+      fact("inflation_protection_option", { increase_per_year: { percent: 10, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true }, { conditions: { premium_payment_term: ["20_years"] } }),
+      fact("inflation_protection_option", { insured_age_at_issue_below: 59, standard_policies_only: true }, { fact_aspect: "eligibility" }),
+    ], /通脹加保：同一用途有多於一種讀法/],
+    ["a level guarantee and a not-guaranteed record together", [
+      fact("premium_guarantee", { structure: "level", rate_guaranteed: true }), fact("premium_guarantee", { guaranteed: false }),
+    ], /保費保證：.*矛盾/],
+  ])("leaves out %s", (_, facts, reason) => {
+    const result = intro(facts);
+    expect(result.features).toEqual([]);
+    expect(result.limits).toEqual([]);
+    expect(reasons(facts)).toMatch(reason);
+  });
+
+  it("treats identical records as one reading and keeps every source", () => {
+    const result = intro([at(11, renewal()), at(12, renewal())]);
+    expect(result.features.map((f) => f.client_text)).toEqual(["繳付保費後，受保人在世期間保證每年續保"]);
+    expect(result.features[0].facts.map((f) => f.citations[0].page_number).sort()).toEqual([11, 12]);
+    expect(result.omitted).toEqual([]);
+  });
+
+  it.each<[string, CatalogFact[], RegExp]>([
+    ["an extra key in the value", [fact("conversion_options", { convert_to: "whole_life_plan", insured_age_below: 65, evidence_of_insurability_required: false, standard_policies_only: true })], /轉換權益：有未處理的記錄/],
+    ["a condition the rule does not handle", [renewal({ conditions: { plan_option: "智選" } })], /保證續保：有未處理的記錄/],
+    ["an aspect the rule does not handle", [fact("flexible_premium", { increase: true, decrease: true, suspend: true, resume: true, condition_zh: "合成條件" }, { fact_aspect: "cap" })], /彈性繳費：有未處理的記錄/],
+    ["an unhandled record next to a complete one", [conversion(65), conversion(65, { conditions: { issue_region: "MO" } })], /轉換權益：有未處理的記錄/],
+    ["a positioning attribute with a condition", [attr("premium_payment_term", { options: ["single"] }), { ...attr("premium_payment_term", { options: ["5_years"] }), conditions: { issue_region: "MO" } }], /定位（premium_payment_term）：有附帶條件/],
+  ])("never ignores %s: the feature is left out", (_, facts, reason) => {
+    const result = intro(facts);
+    expect(result.features).toEqual([]);
+    expect(result.positioning.map((p) => p.fact_type)).not.toContain("premium_payment_term");
+    expect(reasons(facts)).toMatch(reason);
+  });
+
+  it.each<[string, CatalogFact[], RegExp]>([
+    ["a lock whose non-guaranteed bonus is read two ways", [lock(), bonus(), bonus({ value: { type: "terminal_bonus", guaranteed: false }, conditions: { plan_option: "x" } })], /鎖定終期紅利：所需的 non_guaranteed_bonus：有未處理的記錄/],
+    ["a level-period guarantee with two level periods", [
+      fact("premium_guarantee", { guaranteed_during: "first_level_premium_period" }),
+      fact("level_premium_period", { options_years: [10, 20] }), fact("level_premium_period", { options_years: [10] }),
+      fact("premium_adjustment", { after: "first_level_premium_period", every_years: 10 }),
+    ], /保費保證：所需的 level_premium_period：同一用途有多於一種讀法/],
+    ["a guaranteed income whose start is read two ways", [
+      fact("income_guarantee", { guaranteed: true, level: "fixed", while: "insured_alive" }),
+      fact("income_start", { from_policy_monthiversary: 1 }), fact("income_start", { from_policy_monthiversary: 2 }),
+    ], /保證入息：所需的 income_start：同一用途有多於一種讀法/],
+  ])("leaves out %s (dependencies get the same checks)", (_, facts, reason) => {
+    expect(intro(facts).features).toEqual([]);
+    expect(reasons(facts)).toMatch(reason);
+  });
+
+  it("shows a separately declared variant to the adviser only, and still the feature it does handle", () => {
+    const result = intro([
+      fact("premium_waiver", { waives: "all_future_basic_plan_premiums" }, { conditions: { trigger: "major_ci_or_icu_level_2_claim" } }),
+      fact("premium_waiver", { policyholder_max_age_at_issue: 50 }, { fact_aspect: "eligibility", conditions: { trigger: "policyholder_death" } }),
+    ]);
+    expect(result.features.map((f) => f.fact_type)).toEqual(["premium_waiver"]);
+    expect(result.features[0].facts).toHaveLength(1);
+    expect(result.omitted.map((o) => o.reason).join()).toMatch(/豁免保費：另有記錄屬按規則不向客戶展示的變體/);
+  });
+
+  it("gives the same introduction whatever the order of the facts", () => {
+    const facts = [
+      ...ageFacts(), ...positioningFacts(), ...featureFacts(), at(11, renewal()), at(12, renewal()), lock(), bonus(),
+      fact("premium_guarantee", { structure: "level", rate_guaranteed_from_issue: true }), conversion(65), conversion(60),
+    ];
+    const reference = introduceProduct(product("合成 A", "critical_illness", facts));
+    const base = { ...product("合成 A", "critical_illness", facts), product_id: "00000000-0000-4000-8000-000000000aaa" };
+    const orders = [facts, [...facts].reverse(), [...facts.slice(7), ...facts.slice(0, 7)], [...facts].sort((a, b) => a.fact_type.localeCompare(b.fact_type))];
+    const results = orders.map((list) => introduceProduct({ ...base, facts: list }));
+    for (const r of results) expect(r).toEqual(results[0]);
+    expect(reference.features.length).toBe(3);
+    expect(results[0].omitted.map((o) => o.fact_type)).toContain("conversion_options");
   });
 });

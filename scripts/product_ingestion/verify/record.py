@@ -3,15 +3,18 @@
     python -m scripts.product_ingestion.verify.record --verdicts data/staging/machine-verify/mv-verdicts.json \
         --manifest data/import/manulife/manifest.json --import-dir data/import/manulife --output data/staging/machine-verify/sql
 
-For every product it writes <slug>.dryrun.sql (begin; calls; summary; rollback) and <slug>.apply.sql (the calls only).
-Each fact call is public.product_fact_machine_verify_record, which refuses anything that does not match the current
-database: other fact content, another policy version, or a document whose SHA-256 changed. Re-running an applied
-batch is refused fact by fact as no_change, so a batch is safe to repeat only after removing what was applied; the
-apply step runs the whole batch in one transaction, so a refusal rolls the batch back.
+For every product it writes <slug>.dryrun.sql (begin; calls; summary; rollback) and <slug>.apply.sql (begin; calls;
+summary; commit). The summary counts only this batch's records (its facts, written in this transaction), never the
+whole verification table. Each fact call is public.product_fact_machine_verify_record, which refuses anything that does
+not match the current database: other fact content, another policy version, or a document whose SHA-256 changed.
+Re-running an applied batch is refused fact by fact as no_change. The apply file is one explicit transaction: after a
+refusal the remaining statements fail and the final commit becomes a rollback.
 
---facts-only (#85) leaves out the product-level check. Use it for brochure-feature verdicts (feature_dryrun.py): their
-"product checks" look for summary-table rows among feature facts only, so recording them would fail the product check,
-a readiness blocker that takes a published version out of the catalogue.
+--facts-only (#85) leaves out the product-level check. It does NOT filter verdicts: every fact in the file, exceptions
+included, becomes a call. Brochure-feature rounds go through feature_round.py instead, which takes an explicit
+allowlist and writes one atomic block; feature "product checks" look for summary-table rows among feature facts only,
+so recording them would fail the product check, a readiness blocker that takes a published version out of the
+catalogue.
 """
 import argparse
 import hashlib
@@ -87,6 +90,14 @@ def build(verdicts, manifest, import_dir, facts_only=False):
     return batches
 
 
+def batch_summary(fact_ids):
+    """This batch's records only: its facts, written in this transaction (created_at is the transaction's now())."""
+    ids = ", ".join(f"'{i}'" for i in fact_ids)
+    return ("select count(*) filter (where m.result = 'verified') as verified, count(*) filter (where m.result = 'refuted') as refuted,"
+            " count(*) filter (where m.result = 'exception') as exceptions from public.product_fact_machine_verifications m"
+            f" where m.product_fact_id = any(array[{ids}]::uuid[]) and m.created_at = now();")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--verdicts", type=Path, required=True)
@@ -102,10 +113,9 @@ def main(argv=None):
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     args.output.mkdir(parents=True, exist_ok=True)
     for slug, calls in build(verdicts, manifest, args.import_dir, facts_only=args.facts_only).items():
-        summary = ("select count(*) filter (where m.result = 'verified') as verified, count(*) filter (where m.result = 'refuted') as refuted,"
-                   " count(*) filter (where m.result = 'exception') as exceptions from public.product_fact_machine_verifications m;")
+        summary = batch_summary([f["fact_id"] for f in verdicts["products"][slug]["facts"]])
         (args.output / f"{slug}.dryrun.sql").write_text("begin;\n" + "\n".join(calls) + "\n" + summary + "\nrollback;\n", encoding="utf-8")
-        (args.output / f"{slug}.apply.sql").write_text("\n".join(calls) + "\n", encoding="utf-8")
+        (args.output / f"{slug}.apply.sql").write_text("begin;\n" + "\n".join(calls) + "\n" + summary + "\ncommit;\n", encoding="utf-8")
         print(slug, len(calls), "calls")
     return 0
 

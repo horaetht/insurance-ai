@@ -48,6 +48,8 @@ FACT_FIELDS = ("id", "product_slug", "version_label", "fact_type", "category", "
 REVIEW_FIELDS = ("reviewed_by", "reviewed_at", "review_note", "supersedes_fact_id")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _ASPECT = re.compile(r"^[a-z][a-z0-9_]*$")
+# The product_facts.rule_scope check constraint (migration 20261006120000).
+RULE_SCOPES = ("pilot_v1", "generic", "category", "layout", "product")
 
 
 def _canonical(value):
@@ -85,6 +87,8 @@ def preflight(records, seed):
             problems.append(f"{where}: only needs_review facts without reviewer or supersedes link are imported")
         if fact["fact_aspect"] is not None and not _ASPECT.match(fact["fact_aspect"]):
             problems.append(f"{where}: fact_aspect format")
+        if fact.get("rule_scope") is not None and fact["rule_scope"] not in RULE_SCOPES:
+            problems.append(f"{where}: rule_scope {fact['rule_scope']!r} is not one the database accepts")
         for key in fact["conditions_jsonb"]:
             used_keys.add(key)
             if key not in keys:

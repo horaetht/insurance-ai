@@ -34,6 +34,10 @@
    - 句子所引用的腳註（例如「見註6」）必須在同一文件的可見頁完整出現一次，判定會引用它。
    - 需保單確認的類型（claim_benefit、death_benefit、termination_conditions 等）不以非合約文件核驗，原因寫明 `requires_policy_confirmation_not_by_brochure`；不會為通過閘門而改變類型。
    - 文字規則只有 verified 或 exception，不會 refuted。
+   - **套用以輪次及 allowlist 進行**（`verify/feature_round.py`、`verify/feature_round_85.json`）。allowlist 逐一列出 dry run 的每項事實：要新增的草稿、要記錄的 verified 判定、不記錄的 exception 及原因。dry run 與 allowlist 有任何不符，就不產生任何檔案。`record.py --facts-only` 不會過濾 exception，所以不用於特色輪次。
+   - **exception 不記錄**：沒有記錄時，事實本來就沒有機器依據；新記錄的 exception 卻會成為最新一筆，取代資料庫中可能已有的有效 verified 記錄。
+   - **套用檔是單一 DO block**，任何一步失敗，整輪（包括草稿）都會 rollback。寫入前會核對：草稿 ID 不存在；既有事實存在且是 needs_review（沒有人工核准）；沒有撤回核准記錄。寫入後會核對：每項 allowlist 事實都以機器核驗而可用；產品、版本列及 readiness 不變；不記錄的事實狀態不變。摘要只計本輪事實在本 transaction 寫入的記錄。
+   - **復原只針對本輪事實**：為每項事實補記一筆 exception，不提升全域政策版本。復原後會核對每項事實都變成不可用；如果事實其間已獲人工核准，exception 不能令它不可用，整個復原會拒絕，並說明要由管理員經 `product_fact_approval_withdraw` 撤回核准。
 
 ### 版本
 

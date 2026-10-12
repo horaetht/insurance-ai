@@ -100,7 +100,7 @@ def build(library, batch, existing_ids):
                 "fact_type": draft["field"], "category": FIELD_CATEGORY[draft["field"]], "fact_aspect": aspect,
                 "value_jsonb": draft["value"], "conditions_jsonb": conditions, "value_shape": shapes[draft["field"]],
                 "confidence": "high", "review_status": "needs_review", "extraction_method": "deterministic",
-                "rule_scope": "feature_dependency_v1", "notes": "draft (#85): not written to any database",
+                "rule_scope": "product", "notes": "draft (#85): not written to any database",
                 "source_authority": strongest_authority(["product_brochure"]), "evidence": evidence,
             })
     return records, problems

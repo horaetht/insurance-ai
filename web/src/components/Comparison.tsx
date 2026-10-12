@@ -217,6 +217,7 @@ function RecommendationCard({ candidate, match }: { candidate: CandidateRecommen
   return (
     <article className={`match-card match-${match.status}`} aria-label={candidate.name}>
       <MatchHead match={match} />
+      <IntroSection intro={candidate.introduction} />
       <ReasonSection title="為何與客戶需要相關" reasons={candidate.relevance} empty="未能從客戶目標說明相關性（未記錄目標，或產品類別未能對應）。" />
       <ReasonSection title="取捨" reasons={candidate.tradeoffs} empty="未有可引用的取捨資料；不代表沒有取捨。" />
       <ReasonSection title="待確認事項" reasons={candidate.open_items} />
@@ -225,6 +226,49 @@ function RecommendationCard({ candidate, match }: { candidate: CandidateRecommen
         <MatchBody match={match} />
       </details>
     </article>
+  );
+}
+
+// What the client screen will show as the product introduction (#83), with every source, and the features left out.
+function IntroSection({ intro }: { intro: CandidateRecommendation["introduction"] }) {
+  const items = [...intro.positioning.map((i) => ({ ...i, kind: "定位" })), ...intro.features.map((i) => ({ ...i, kind: "特色" }))];
+  return (
+    <>
+      <h4>產品介紹（客戶畫面會顯示；只用可用事實）</h4>
+      {items.length === 0 ? (
+        <p className="muted">沒有可用的定位或特色事實；客戶畫面只顯示類別相關。</p>
+      ) : (
+        <ul className="check-list reason-list">
+          {items.map((item) => (
+            <li key={item.id} className="reason">
+              <p>
+                <span className="badge badge-muted">{item.kind}</span> {item.client_text}
+              </p>
+              {item.facts.map((fact) => (
+                <div key={fact.fact_id}>
+                  <p className="reason-meta muted">
+                    {fact.label}・fact {fact.fact_id}
+                  </p>
+                  <Citations fact={fact} />
+                </div>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {intro.omitted.length > 0 && (
+        <div className="intro-omitted">
+          <p className="muted">未展示的特色（必要條件不完整，不會向客戶顯示）：</p>
+          <ul className="bullets">
+            {intro.omitted.map((o) => (
+              <li key={o.fact_type}>
+                {o.reason}（{o.facts.map((f) => f.fact_id).join("、")}）
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 

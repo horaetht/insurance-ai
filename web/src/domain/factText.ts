@@ -31,7 +31,7 @@ export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
 };
 
 const FREQUENCY: Readonly<Record<string, string>> = { annual: "每年", semi_annual: "每半年", quarterly: "每季", monthly: "每月", single: "整付（一次過繳付）" };
-const CURRENCY: Readonly<Record<string, string>> = {
+export const CURRENCY: Readonly<Record<string, string>> = {
   HKD: "港元", USD: "美元", CNY: "人民幣", CAD: "加元", AUD: "澳元", GBP: "英鎊", SGD: "新加坡元", MOP: "澳門幣",
 };
 const REGION: Readonly<Record<string, string>> = { HK: "香港", MO: "澳門" };

@@ -157,6 +157,11 @@ const CATALOG = {
 // Product 1 alone: with an age outside its range there is no candidate at all.
 CATALOG.single = { ...CATALOG.usable, products: [CATALOG.usable.products[0]] };
 // #81: the usable products plus a critical illness product whose every checked condition is met for a 40-year-old.
+const synFact = (id, fact_type, value, page, text, extra = {}) => ({
+  fact_id: `00000000-0000-4000-8000-00000000${id}`, fact_type, display_name: null, fact_aspect: null, value, conditions: {}, use: "comparison",
+  hard_condition: false, basis: "machine_verification", verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [],
+  citations: [synCitation(page, text)], ...extra,
+});
 const ciProduct = (versionLabel) => synProduct(4, {
   subcategory: "critical_illness", status: "active", exclusions: [], fact_counts: { total: 2, approved: 0, needs_review: 0, machine_verified: 2, usable: 2 },
   version: { version_id: "00000000-0000-4000-8000-0000000000f4", version_label: versionLabel, status: "published", approved_at: null, publish_basis: "machine_verification" },
@@ -167,6 +172,13 @@ const ciProduct = (versionLabel) => synProduct(4, {
     { fact_id: "00000000-0000-4000-8000-000000000402", fact_type: "age_basis", display_name: null, fact_aspect: null,
       value: { value: "age_nearest_birthday", label_zh: "最接近生日之年齡" }, conditions: {}, use: "hard_filter_candidate", hard_condition: true, basis: "machine_verification",
       verification: { policy_version: "mv-1", verifier_version: "mv-1.0" }, conflicts_with: [], citations: [synCitation(2, "合成證據：年齡指最接近生日之年齡")] },
+    // #83: a positioning from verified attributes and three complete brochure features (one needs its eligibility fact).
+    synFact("0403", "product_type", { value: "critical_illness_lump_sum", label_zh: "危疾保障產品" }, 14, "合成證據：危疾保障產品", { use: "hard_filter_candidate", hard_condition: true }),
+    synFact("0404", "coverage_term", { to_age: 100 }, 14, "合成證據：保障至100歲", { use: "hard_filter_candidate", hard_condition: true }),
+    synFact("0405", "covered_condition_count", { up_to: 123 }, 2, "合成證據：涵蓋多達123種危疾及疾病"),
+    synFact("0406", "premium_waiver", { waives: "all_future_basic_plan_premiums" }, 4, "合成證據：賠償後豁免未來保費", { conditions: { trigger: "major_ci_or_icu_level_2_claim" } }),
+    synFact("0407", "inflation_protection_option", { increase_per_year: { percent: 5, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true }, 10, "合成證據：每年遞增5%最多10年"),
+    synFact("0408", "inflation_protection_option", { insured_age_at_issue_below: 50, standard_policies_only: true }, 19, "合成證據：只適用於50歲以下標準保單", { fact_aspect: "eligibility" }),
   ],
 });
 CATALOG.rich = { ...CATALOG.usable, products: [...CATALOG.usable.products, ciProduct("SYN-CI (01/2026)")] };
@@ -337,6 +349,7 @@ async function coverageAndSexRegressions(browser) {
     await assertState("有保障", true);
     await page.getByRole("button", { name: "客戶展示", exact: true }).click();
     await page.getByRole("button", { name: /明白/ }).click();
+    await page.locator(".client-data > summary").click(); // the entries sit in an expandable section (#83)
     const facts = page.locator(".pfacts");
     check((await facts.innerText()).includes("有保障，詳情待補"), `${viewport}: presentation loses coverage status`);
     check((await facts.innerText()).includes("女"), `${viewport}: presentation loses sex`);
@@ -978,15 +991,32 @@ async function regressions(browser) {
     shown = await openPresentation();
     check(shown.gate.includes("顧問已確認展示的產品方向") && shown.gate.includes("未經經理覆核"), `${label}: gate does not say what is shown`);
     for (const expected of [
-      "團隊試用原型・內容未經經理覆核・產品方向經顧問確認展示", "我們了解您的需要", "您每月大約有 HKD 18,000／月 結餘", "2 位需要照顧的家人",
+      "團隊試用原型・內容未經經理覆核・產品方向經顧問確認展示", "我們對您需要的理解", "您最希望先處理的是「危疾保障」，其次是「人壽保障」，然後是「儲蓄增值」",
+      "您有 2 位需要照顧或供養的家人", "現階段未能判斷任何產品是否在預算之內", "查看您提供的資料",
+      "產品介紹", "資料來自產品冊子（SYN-CI (01/2026)）", "產品類型：危疾保障產品", "保障至受保人 100 歲", "小冊子載明的主要特色",
+      "涵蓋多達 123 種危疾及疾病", "獲支付嚴重危疾或級別二深切治療保障賠償後，豁免基本計劃所有未來保費",
+      "只適用於簽發時受保人 50 歲以下的標準保單", "值得與您討論的理由", "您把危疾保障列為第 1 位目標；小冊子載明此產品涵蓋的疾病範圍",
+      "這只是類別上的相關", "取捨與待確認", "查看小冊子原文",
       "建議先討論的方向", "第 1 位：危疾保障", "第 2 位：人壽保障", "可以一起了解的產品", "合成測試產品 4", "與您排第 1 位的目標「危疾保障」相關",
       "已核對的基本投保條件（例如投保年齡）沒有發現不符；這不代表已適合購買", "排列不分先後", "仍有事項需要確認，現階段不代表適合您",
-      "我們會先了解您現有的保障，避免重複投保", "資料來源：合成測試產品 4（產品版本 SYN-CI (01/2026)）・產品冊子第 2 頁",
+      "我們會先了解您現有的保障，避免重複投保", "資料來源：合成測試產品 4（產品版本 SYN-CI (01/2026)）・產品冊子第 2、4、10、14、19 頁",
       "還有哪些事項需確認", "並非最終建議", "保費要以保險公司的正式報價為準",
     ]) check(shown.body.includes(expected), `${label}: client screen lacks "${expected}"`);
     const leaked = [SYN_SHA.slice(0, 12), "SHA", "機器核驗", "人工覆核", "mv-1", "合成證據", "初步條件符合", "needs_confirmation", "規則", "類別層面",
       "goal_category", "check_open", "經理已批准", "經理批准", "不當作 0", "依據："].filter((word) => shown.body.includes(word));
     check(leaked.length === 0, `${label}: client screen shows internal content: ${leaked.join(" / ")}`);
+    check(!shown.body.includes("您每月大約有") && (await page.locator(".pfacts").isVisible()) === false, `${label}: the questionnaire is repeated outside the expandable section`);
+    for (const id of ["0403", "0405", "0407"]) check(!shown.body.includes(id), `${label}: a fact id reached the client screen`);
+    // The brochure's own words and the entries open from the keyboard; still no SHA-256 or verification detail.
+    const quotes = page.locator(".client-candidate", { hasText: "合成測試產品 4" }).locator(".client-quotes > summary");
+    await quotes.focus();
+    await page.keyboard.press("Enter");
+    const quoteText = await page.locator(".client-candidate", { hasText: "合成測試產品 4" }).locator(".client-quotes").innerText();
+    check(quoteText.includes("第 2 頁") && quoteText.includes("合成證據：涵蓋多達123種危疾及疾病") && quoteText.includes("第 19 頁"), `${label}: brochure quotes not shown on expanding`);
+    check(!quoteText.includes(SYN_SHA.slice(0, 12)) && !/SHA|核驗/.test(quoteText), `${label}: quotes show verification detail`);
+    await page.locator(".client-data > summary").focus();
+    await page.keyboard.press("Enter");
+    check(await eventually(() => page.locator(".pfacts").isVisible()), `${label}: entries do not expand from the keyboard`);
     check(!/保費為|回報率|保證回報|保本|核保通過|最適合/.test(shown.body), `${label}: client screen states a premium, return, guarantee or suitability`);
     // Risk wording stays within the sources: product 2 cites a liquidity fact, so the documents are named, nothing more.
     check(shown.body.includes("產品文件載有提早退保或流動性相關的說明") && !/少於已繳保費|有損失|實際可取回/.test(shown.body), `${label}: client liquidity wording goes beyond the source`);
@@ -994,6 +1024,8 @@ async function regressions(browser) {
     check(order[0] === "合成測試產品 4" && order.length === 4, `${label}: client order ${order.join(", ")}`);
     await checkLayout(page, `${label}/presentation`);
     // The presentation is a fixed overlay with its own scroll: viewport shots, at the top and at the products.
+    await page.locator(".client-data > summary").click(); // close the entries again for the top shot
+    await page.locator(".presentation").evaluate((el) => el.scrollTo(0, 0));
     await page.screenshot({ path: `${outDir}${viewport}-presentation-recommendation.png` });
     await page.locator(".client-candidate").first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${outDir}${viewport}-presentation-recommendation-products.png` });
@@ -1112,6 +1144,16 @@ async function regressions(browser) {
     check(await eventually(() => notice.isVisible(), 3000), `${label}/confirm-changed: no notice after a source change`);
     check((await confirmedBadge.count()) === 0, `${label}/confirm-changed: a changed result was confirmed`);
     await confirm(); // checking the new result and confirming again works
+
+    // A brochure feature's source changes (#83): the introduction is part of the fingerprint, so presenting needs a new
+    // confirmation.
+    const featureResourced = structuredClone(resourced);
+    featureResourced.products[3].facts.find((f) => f.fact_type === "covered_condition_count").citations[0].sha256 = "b".repeat(64);
+    page.catalog = () => ({ status: 200, json: { status: "ok", result: featureResourced } });
+    await presentButton.click();
+    check(await eventually(async () => (await notice.isVisible()) && (await notice.innerText()).includes("之前的確認已撤銷"), 3000), `${label}/feature-source: confirmation kept after a feature source changed`);
+    check(!(await presentationOpen()) && (await confirmedBadge.count()) === 0, `${label}/feature-source: opened or still confirmed`);
+    await confirm();
 
     // Present when the re-check fails: nothing opens, the confirmation is revoked; the next opening has no products.
     page.catalog = () => ({ status: 503, json: { status: "error", error: "unavailable" } });

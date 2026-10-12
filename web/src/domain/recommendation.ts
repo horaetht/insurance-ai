@@ -19,12 +19,13 @@ import {
   type ClientProfile, type Level, LEVEL_LABELS, ageReadiness, emergencyMonths, formatMoney, monthlyBudget, monthlySurplus,
 } from "./client.ts";
 import { type CatalogFact, type CatalogSnapshot, isRecommendable } from "./catalog.ts";
+import { type ProductIntroduction, introduceProduct } from "./productIntro.ts";
 import {
   type Check, type FactRef, type MatchStatus, type MatchingResult, type ProductMatch, LIQUIDITY_RISK_TYPES, NO_QUOTATION, factRef,
   matchCatalog,
 } from "./matching.ts";
 
-export const RECOMMENDATION_RULES_VERSION = "rec-1";
+export const RECOMMENDATION_RULES_VERSION = "rec-2";
 
 // Every rule that can produce a reason. The id is shown to the adviser only.
 export const RULES = {
@@ -50,6 +51,8 @@ export const RULES = {
   funds_horizon: "動用資金的時間",
   liquidity_tradeoff: "長期產品的流動性取捨",
   non_guaranteed: "非保證部分（產品文件）",
+  feature_link: "客戶輸入與小冊子特色的關聯",
+  product_limit: "小冊子載明的限制",
   check_open: "配對條件需確認",
   follow_up: "需要補問",
   no_quotation: "未有正式報價",
@@ -115,6 +118,8 @@ export interface CandidateRecommendation {
   tradeoffs: Reason[];
   open_items: Reason[];
   sources: SourceSummary[];
+  /** What the product is and its brochure features, from usable facts only (productIntro.ts). */
+  introduction: ProductIntroduction;
 }
 
 export interface Tier {
@@ -399,6 +404,86 @@ export function analyzeNeeds(client: ClientProfile): NeedsAnalysis {
 // ---------------------------------------------------------------------------------------------------------------
 // Candidate reasons
 
+// Links between a client input and a brochure feature (#83). Each needs the feature to be shown (its facts usable and
+// complete) and the client input recorded; it never changes status, order or priority, and says nothing about premium,
+// returns, underwriting or a coverage gap.
+type Link = { fields: (keyof ClientProfile)[]; adviser: string; client: string };
+const goalOf = (stated: StatedGoal[], goals: string[]) => stated.find((g) => goals.includes(g.goal)) ?? null;
+const FEATURE_LINKS: Record<string, (client: ClientProfile, stated: StatedGoal[]) => Link | null> = {
+  covered_condition_count: (_, stated) => {
+    const g = goalOf(stated, ["危疾保障"]);
+    return g && {
+      fields: ["goals"],
+      adviser: `客戶目標「危疾保障」（第 ${g.order} 位）↔ 小冊子載明的受保疾病數目。`,
+      client: `您把危疾保障列為第 ${g.order} 位目標；小冊子載明此產品涵蓋的疾病範圍（見產品介紹），可作為比較保障範圍的起點。`,
+    };
+  },
+  premium_waiver: (client) =>
+    client.dependents !== null && client.dependents > 0
+      ? {
+          fields: ["dependents"],
+          adviser: `客戶有 ${client.dependents} 名受養人 ↔ 小冊子載明的嚴重危疾賠償後豁免保費。未計算保額或供款能力。`,
+          client: `您有 ${client.dependents} 位需要照顧的家人；小冊子載明獲支付嚴重危疾等賠償後會豁免未來保費，這是值得一起了解的安排。`,
+        }
+      : null,
+  guaranteed_renewal: (_, stated) => {
+    const g = goalOf(stated, ["醫療保障"]);
+    return g && {
+      fields: ["goals"],
+      adviser: `客戶目標「醫療保障」（第 ${g.order} 位）↔ 小冊子載明的保證續保。`,
+      client: `您把醫療保障列為第 ${g.order} 位目標；小冊子載明在繳付保費下受保人在世期間保證每年續保，討論長期醫療保障時值得考慮。`,
+    };
+  },
+  deductible_reduction_option: (_, stated) => {
+    const g = goalOf(stated, ["醫療保障"]);
+    return g && {
+      fields: ["goals"],
+      adviser: `客戶目標「醫療保障」（第 ${g.order} 位）↔ 小冊子載明的下調自付費權益。`,
+      client: "小冊子載明日後在指定年齡可一次性下調自付費，可作為日後調整醫療保障安排的討論點。",
+    };
+  },
+  conversion_options: (_, stated) => {
+    const g = goalOf(stated, ["人壽保障", "家庭保障"]);
+    return g && {
+      fields: ["goals"],
+      adviser: `客戶目標「${g.goal}」（第 ${g.order} 位）↔ 小冊子載明的轉換為終身壽險權益。`,
+      client: `您把${g.goal}列為第 ${g.order} 位目標；如日後希望改為終身保障，小冊子載明的轉換權益可作為討論點。`,
+    };
+  },
+  income_guarantee: (_, stated) => {
+    const g = goalOf(stated, ["退休規劃"]);
+    return g && {
+      fields: ["goals"],
+      adviser: `客戶目標「退休規劃」（第 ${g.order} 位）↔ 小冊子載明的終身保證入息。不顯示入息金額。`,
+      client: `您把退休規劃列為第 ${g.order} 位目標；小冊子載明受保人在世期間支付保證入息，與退休收入安排相關，入息金額要以正式文件為準。`,
+    };
+  },
+  currency_conversion_option: (client) =>
+    client.preferred_currency
+      ? {
+          fields: ["preferred_currency"],
+          adviser: `客戶偏好保單貨幣 ${client.preferred_currency} ↔ 小冊子載明的轉換保單貨幣權益。`,
+          client: `您表示偏好以 ${client.preferred_currency} 為保單貨幣；小冊子載明日後可轉換保單貨幣一次，可作為貨幣安排的討論點。`,
+        }
+      : null,
+  premium_guarantee: (client) =>
+    client.annual_premium_budget !== null
+      ? {
+          fields: ["annual_premium_budget"],
+          adviser: "客戶已提供每年保費預算 ↔ 小冊子載明的保費保證。不判斷保費是否在預算內（沒有報價）。",
+          client: "您已提供每年保費預算；小冊子載明的保費保證安排有助討論長期預算，但實際保費要以正式報價為準，現階段未能判斷是否在預算之內。",
+        }
+      : null,
+  terminal_bonus_lock: (client) =>
+    client.years_until_funds_needed !== null
+      ? {
+          fields: ["years_until_funds_needed"],
+          adviser: `客戶約 ${client.years_until_funds_needed} 年後需要動用資金 ↔ 小冊子載明的鎖定終期紅利安排。終期紅利並非保證。`,
+          client: `您預計約 ${client.years_until_funds_needed} 年後需要動用資金；小冊子載明的鎖定終期紅利安排與提取時間有關，但終期紅利並非保證。`,
+        }
+      : null,
+};
+
 // Client wording about liquidity and early surrender (#81 review). A cited fact shows only that the product documents
 // say something on the subject; it does not show an amount, a charge, a lock-in period or a loss, so the client text
 // claims none. Without a usable source the text says it is a general prompt and that the product's terms are unconfirmed.
@@ -463,7 +548,7 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
       reason(
         "goal_category", "", ["goals"], [],
         `產品目錄類別「${category ?? sub}」對應客戶目標 ${ordinal(matched)}。這是類別層面的相關（目錄分類，並非產品事實），未有證據顯示此產品比同類產品更合適。`,
-        `這是一款${category ?? ""}類產品，與您提出的${quote(matched)}相關。`,
+        `按產品類別，這是一款${category ?? ""}類產品，與您提出的${quote(matched)}屬同一類別；這只是類別上的相關，不代表比同類產品更合適。`,
       ),
     );
   }
@@ -475,6 +560,17 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
         `您有 ${client.dependents} 位需要照顧的家人，這類保障可以作為家庭保障的討論起點；需要多少保障，要先了解您的現有保障和家庭開支。`,
       ),
     );
+  }
+
+  // Brochure features linked to what the client recorded. A link needs both: a client input and a feature the product's
+  // usable facts support (introduction.features). The two are kept apart in the reason (client_inputs / facts).
+  const introduction = introduceProduct(product);
+  for (const feature of introduction.features) {
+    const link = FEATURE_LINKS[feature.fact_type]?.(client, stated);
+    if (link) relevance.push(reason("feature_link", `:${feature.fact_type}`, link.fields, feature.facts, link.adviser, link.client));
+  }
+  for (const limit of introduction.limits) {
+    tradeoffs.push(reason("product_limit", `:${limit.fact_type}`, [], limit.facts, `${limit.client_text}（小冊子事實）。`, `${limit.client_text}。`));
   }
 
   // Trade-offs from product facts (explanation only) and the client's own data.
@@ -556,7 +652,8 @@ function candidateReasons(match: ProductMatch, client: ClientProfile, stated: St
 
   const cited = [...relevance, ...tradeoffs, ...openItems].flatMap((r) => r.facts);
   const checkFacts = match.checks.flatMap((c) => c.facts);
-  return { category, matched, relevance, tradeoffs, openItems, sources: sourcesOf([...cited, ...checkFacts]) };
+  const introFacts = [...introduction.positioning, ...introduction.features].flatMap((i) => i.facts);
+  return { category, matched, relevance, tradeoffs, openItems, introduction, sources: sourcesOf([...cited, ...checkFacts, ...introFacts]) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -582,6 +679,7 @@ export function recommend(client: ClientProfile, matching: Extract<MatchingResul
       tradeoffs: r.tradeoffs,
       open_items: r.openItems,
       sources: r.sources,
+      introduction: r.introduction,
     };
   });
 

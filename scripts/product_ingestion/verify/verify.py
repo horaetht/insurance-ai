@@ -16,7 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import urlparse
 
-from scripts.product_ingestion.verify import rules
+from scripts.product_ingestion.verify import feature_rules, rules
 from scripts.product_ingestion.verify.layout import PageLayout
 from scripts.product_ingestion.verify.rules import Verdict, canonical, squash
 
@@ -34,7 +34,7 @@ class Library:
         for product in manifest["products"]:
             for document in product["documents"]:
                 self.documents[document["filename"]] = {"product": product, "document": document}
-        self._pdfs, self._layouts, self._sha, self._text, self._raw = {}, {}, {}, {}, {}
+        self._pdfs, self._layouts, self._sha, self._text, self._raw, self._flow = {}, {}, {}, {}, {}, {}
 
     def filename(self, url):
         return Path(urlparse(url).path).name
@@ -67,6 +67,19 @@ class Library:
         if filename not in self._text:
             self._text[filename] = [squash(self.page(filename, n).text) if self.page(filename, n) else "" for n in range(1, self.page_count(filename) + 1)]
         return self._text[filename]
+
+    def flow_text(self, filename, number):
+        """One page's text in content-stream order, only what is drawn inside the visible page box (mv-1.2, #85).
+
+        Content order keeps a column's sentences together where line geometry would interleave two columns; the crop
+        drops the facing page of a spread that some brochures carry outside the box. Squashed like every other text.
+        """
+        key = (filename, number)
+        if key not in self._flow:
+            pdf = self.pdf(filename)
+            page = pdf.pages[number - 1] if pdf and 1 <= number <= len(pdf.pages) else None
+            self._flow[key] = squash(page.within_bbox(page.bbox).extract_text(use_text_flow=True)) if page is not None else ""
+        return self._flow[key]
 
     def raw_text(self, filename):
         """Whole-document text from pypdf: a second, independent reader (it also reads rotated footer text)."""
@@ -397,9 +410,14 @@ def verify_product(facts, library):
         elif fact_type in TEXT_RULES:
             for fact in group:
                 verdicts[fact["fact_id"]] = TEXT_RULES[fact_type](fact, library)
+        elif fact_type in feature_rules.FEATURE_TYPES:  # mv-1.2 (#85): brochure features, one fact at a time
+            for fact in group:
+                verdicts[fact["fact_id"]] = feature_rules.verify_feature(fact, library)
         elif fact_type != "whole_life_or_term":
             for fact in group:
-                verdicts[fact["fact_id"]] = Verdict("exception", ["no_rule_for_fact_type"], method="none")
+                # mv-1.2 (#85): say why a policy-confirmation type is not verified from a non-contractual document.
+                policy = fact.get("requires_policy_confirmation") and fact.get("source_authority") != "contractual"
+                verdicts[fact["fact_id"]] = Verdict("exception", ["requires_policy_confirmation_not_by_brochure" if policy else "no_rule_for_fact_type"], method="none")
     # whole_life_or_term follows the verified coverage term of the same product.
     coverage = [f for f in by_type.get("coverage_term", []) if verdicts.get(f["fact_id"]) and verdicts[f["fact_id"]].result == "verified"]
     for fact in by_type.get("whole_life_or_term", []):

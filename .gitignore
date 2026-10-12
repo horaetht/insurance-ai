@@ -40,3 +40,6 @@ data/staging/policy-facts/
 
 # Machine verification pack from real PDFs (#66): local review only, never commit.
 data/staging/machine-verify/
+
+# Brochure feature drafts and dry-run reports (#85): local only, like the other staging output.
+data/staging/feature-verify/

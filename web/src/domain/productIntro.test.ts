@@ -28,13 +28,29 @@ const positioningFacts = () => [
   attr("premium_payment_term", { options: ["10_years", "20_years", "25_years"] }),
   attr("policy_currency", { options: ["HKD", "USD"] }),
 ];
-const featureFacts = () => [
+// Complete features with every dependency #85 requires. The policy-confirmation dependencies (claim_benefit,
+// death_benefit, termination_conditions) stand for a future usable contractual source; a brochure cannot provide them.
+const diseaseCount = () => [
   at(2, fact("covered_condition_count", { up_to: 123 })),
   at(4, fact("covered_condition_count", { count: 60 }, { conditions: { illness_stage: "major" } })),
+  at(4, fact("covered_condition_count", { count: 44 }, { conditions: { illness_stage: "early" } })),
+  at(4, fact("covered_condition_count", { count: 19 }, { conditions: { illness_stage: "juvenile" } })),
+  at(18, fact("claim_benefit", { policy_issued_before_insured_age: 16, diagnosed_before_age: 18 }, { fact_aspect: "eligibility", conditions: { illness_stage: "juvenile" } })),
+];
+const waiver = () => [
   at(4, fact("premium_waiver", { waives: "all_future_basic_plan_premiums" }, { conditions: { trigger: "major_ci_or_icu_level_2_claim" } })),
+  at(19, fact("death_benefit", { not_payable: ["guaranteed_cash_value", "maturity_benefit", "death_benefit"] }, { conditions: { after: "major_ci_or_icu_level_2_claim" } })),
+];
+const inflation = () => [
   at(10, fact("inflation_protection_option", { increase_per_year: { percent: 5, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true })),
   at(19, fact("inflation_protection_option", { insured_age_at_issue_below: 50, standard_policies_only: true }, { fact_aspect: "eligibility" })),
+  at(19, fact("inflation_protection_option", { election: "at_application_only", extra_premium_each_exercise: true, extra_premium_basis: "age_and_premium_rate_at_exercise", premium_rates_may_change: true }, { fact_aspect: "terms" })),
+  at(22, fact("termination_conditions", { items_zh: ["合成終止情況甲", "合成終止情況乙"] }, { conditions: { benefit_scope: [{ code: "inflation_protection_option", label_zh_hk: null }] } })),
 ];
+const featureFacts = () => [...diseaseCount(), ...waiver(), ...inflation()];
+const DISEASES = "涵蓋多達 123 種危疾及疾病（包括嚴重危疾 60 種、早期危疾 44 種、兒童疾病 19 種；兒童疾病保障只適用於受保人 16 歲前簽發、並於 18 歲前確診的情況）";
+const WAIVER = "獲支付嚴重危疾或級別二深切治療保障賠償後，豁免基本計劃所有未來保費；但作出這些賠償後，不會再支付保證現金價值、期滿利益及身故賠償";
+const INFLATION = "可支付額外保費附加通脹加保：每年按投保時名義金額遞增 5%，最多連續 10 年；只適用於簽發時受保人 50 歲以下的標準保單；必須於申請時附加，其後不可加入；每次遞增均需支付額外保費，按當時年齡及保費率釐定（保費率或會更改）；此權益會在產品文件列明的情況下提早終止";
 let p = 0;
 const product = (name: string, subcategory: string, facts: CatalogFact[], extra: Partial<CatalogProduct> = {}): CatalogProduct => ({
   product_id: `00000000-0000-4000-8000-${String(900 + ++p).padStart(12, "0")}`, slug: `syn-${p}`, name_zh_hk: name, name_en: null, category: "synthetic", subcategory,
@@ -70,13 +86,10 @@ describe("product introduction from usable facts", () => {
 
   it("adds at most three complete features, in the whitelist's order, each with its own sources", () => {
     const intro = introduceProduct(product("合成危疾 A", "critical_illness", [...ageFacts(), ...positioningFacts(), ...featureFacts(), at(8, fact("guaranteed_cash_value", { available: true }))]));
-    expect(intro.features.map((f) => f.client_text)).toEqual([
-      "涵蓋多達 123 種危疾及疾病（包括嚴重危疾 60 種）",
-      "獲支付嚴重危疾或級別二深切治療保障賠償後，豁免基本計劃所有未來保費",
-      "可支付額外保費附加通脹加保：每年按投保時名義金額遞增 5%，最多連續 10 年；只適用於簽發時受保人 50 歲以下的標準保單",
-    ]);
-    // The inflation feature carries both the benefit and its eligibility fact.
-    expect(intro.features[2].facts.map((f) => f.citations[0].page_number)).toEqual([10, 19]);
+    expect(intro.features.map((f) => f.client_text)).toEqual([DISEASES, WAIVER, INFLATION]);
+    // Each feature carries every fact it rests on.
+    expect(intro.features[2].facts.map((f) => f.citations[0].page_number).sort((a, b) => a - b)).toEqual([10, 19, 19, 22]);
+    expect(intro.features[1].facts.map((f) => f.citations[0].page_number).sort((a, b) => a - b)).toEqual([4, 19]);
     expect(intro.omitted).toEqual([]);
   });
 
@@ -97,14 +110,20 @@ describe("product introduction from usable facts", () => {
     expect(intro.omitted.map((o) => o.reason).join("\n")).toMatch(reason);
   });
 
-  it("states a level premium guarantee only with its period and the adjustment after it", () => {
-    const intro = introduceProduct(product("合成定期", "life_protection", [
+  it("states a level premium guarantee only with its period, the adjustment after it and the adjustment's basis", () => {
+    const facts = [
       ...ageFacts(),
       fact("premium_guarantee", { guaranteed_during: "first_level_premium_period" }),
       fact("level_premium_period", { options_years: [10, 20] }),
       fact("premium_adjustment", { after: "first_level_premium_period", every_years: 10 }),
-    ]));
-    expect(intro.features.map((f) => f.client_text)).toEqual(["首 10 或 20 年水平保費期內保費保證不變，其後每 10 年調整"]);
+    ];
+    const basis = fact("premium_adjustment", { basis: "attained_age_and_current_premium_rates", level_years_after_each_adjustment: 10 }, { fact_aspect: "basis" });
+    expect(introduceProduct(product("合成定期", "life_protection", [...facts, basis])).features.map((f) => f.client_text)).toEqual([
+      "首 10 或 20 年水平保費期內保費保證不變；其後每 10 年按受保人當時已達年齡及當時適用的保費率調整，每次調整後 10 個保單年度內維持不變（實際保費以正式報價為準）",
+    ]);
+    const without = introduceProduct(product("合成定期", "life_protection", facts));
+    expect(without.features).toEqual([]);
+    expect(without.omitted.map((o) => o.reason).join()).toMatch(/保費保證：.*調整依據/);
   });
 
   it("uses no fact kept for adviser review, in conflict, or with a value that reads two ways", () => {
@@ -121,11 +140,20 @@ describe("product introduction from usable facts", () => {
   });
 
   it("describes a guarantee only for the benefit it names", () => {
-    const intro = introduceProduct(product("合成 A", "savings", [...ageFacts(), fact("guaranteed_cash_value", { available: true }), fact("premium_guarantee", { structure: "level", rate_guaranteed_from_issue: true })]));
+    const exception = fact("premium_guarantee", {
+      premium_guaranteed_during: "premium_payment_term", not_guaranteed_when: "nominal_amount_increase",
+      not_guaranteed_items: ["premium", "guaranteed_cash_value"], includes_inflation_protection_option: true,
+    }, { fact_aspect: "exception" });
+    const level = fact("premium_guarantee", { structure: "level", rate_guaranteed_from_issue: true });
+    const intro = introduceProduct(product("合成 A", "savings", [...ageFacts(), fact("guaranteed_cash_value", { available: true }), level, exception]));
     expect(intro.features.map((f) => f.client_text)).toEqual([
-      "保費結構固定，保費率於投保時獲保證（實際保費以正式報價為準）",
+      "保費結構固定，投保時的保費率獲保證，基本計劃保費在保費繳付期內保證不變；但因增加名義金額（包括行使通脹加保權益）而產生的保費及保證現金價值並非保證不變（實際保費以正式報價為準）",
       "提供保證現金價值（只指此項價值，並非整份計劃的回報）",
     ]);
+    // The known exception is required, never optional.
+    const bare = introduceProduct(product("合成 A", "savings", [...ageFacts(), level]));
+    expect(bare.features).toEqual([]);
+    expect(bare.omitted.map((o) => o.reason).join()).toMatch(/保費保證：保費保證的已知例外/);
     const limits = introduceProduct(product("合成 B", "medical", [...ageFacts(), fact("guaranteed_cash_value", { available: false }), fact("premium_guarantee", { guaranteed: false })])).limits;
     expect(limits.map((l) => l.client_text)).toEqual(["小冊子載明保費並非保證，日後可能調整", "小冊子載明本產品沒有現金價值"]);
   });
@@ -181,7 +209,7 @@ describe("client screen wording", () => {
     const reply = await buildRecommendationReply(snapshot(product("合成危疾 A", "critical_illness", [...ageFacts(), ...positioningFacts(), ...featureFacts()])), client({ dependents: 2 }));
     const view = clientRecommendationView(reply)!.tiers[0].candidates[0];
     expect(view.document).toBe("產品冊子（SYN-CI (07/2026)）");
-    expect(view.features.map((f) => f.pages)).toEqual(["第 2、4 頁", "第 4 頁", "第 10、19 頁"]);
+    expect(view.features.map((f) => f.pages)).toEqual(["第 2、4、18 頁", "第 4、19 頁", "第 10、19、22 頁"]);
     expect(view.quotes.map((q) => q.page)).toEqual([...view.quotes.map((q) => q.page)].sort((x, y) => x - y));
     expect(view.quotes.some((q) => q.text === "合成原文：inflation_protection_option")).toBe(true);
     const { product_id: _key, ...shown } = view; // the id is a React key, never rendered
@@ -294,11 +322,11 @@ describe("feature completeness (#84 review): one reading per role, nothing unhan
 
   it("shows a separately declared variant to the adviser only, and still the feature it does handle", () => {
     const result = intro([
-      fact("premium_waiver", { waives: "all_future_basic_plan_premiums" }, { conditions: { trigger: "major_ci_or_icu_level_2_claim" } }),
+      ...waiver(),
       fact("premium_waiver", { policyholder_max_age_at_issue: 50 }, { fact_aspect: "eligibility", conditions: { trigger: "policyholder_death" } }),
     ]);
     expect(result.features.map((f) => f.fact_type)).toEqual(["premium_waiver"]);
-    expect(result.features[0].facts).toHaveLength(1);
+    expect(result.features[0].facts).toHaveLength(2); // the waiver and the benefits it ends, not the separate variant
     expect(result.omitted.map((o) => o.reason).join()).toMatch(/豁免保費：另有記錄屬按規則不向客戶展示的變體/);
   });
 
@@ -314,5 +342,61 @@ describe("feature completeness (#84 review): one reading per role, nothing unhan
     for (const r of results) expect(r).toEqual(results[0]);
     expect(reference.features.length).toBe(3);
     expect(results[0].omitted.map((o) => o.fact_type)).toContain("conversion_options");
+  });
+});
+
+describe("required dependencies (#85): a feature is shown complete or not at all", () => {
+  const without = (facts: CatalogFact[], type: string, aspect: string | null = null) => facts.filter((f) => !(f.fact_type === type && f.fact_aspect === aspect));
+  const conversion = () => [
+    fact("conversion_options", { convert_to: "whole_life_plan", insured_age_below: 65, evidence_of_insurability_required: false }),
+    at(3, fact("conversion_options", { new_policy_death_benefit_max: "converted_plan_death_benefit_on_conversion_date", new_policy_terms_set_on_conversion_date: true }, { fact_aspect: "terms" })),
+  ];
+  const shown = (facts: CatalogFact[]) => introduceProduct(product("合成 A", "critical_illness", [...ageFacts(), ...facts]));
+
+  it.each<[string, CatalogFact[], string, RegExp]>([
+    ["the disease count without the juvenile limit (a brochure cannot make it usable)", without(diseaseCount(), "claim_benefit", "eligibility"), "covered_condition_count", /受保疾病數目：總數包括兒童疾病.*需保單確認/],
+    ["the disease count when the stages do not add up to the total", diseaseCount().filter((f) => f.conditions.illness_stage !== "early"), "covered_condition_count", /受保疾病數目：未能確認總數的組成/],
+    ["the disease count with no stage breakdown", diseaseCount().slice(0, 1), "covered_condition_count", /受保疾病數目：未能確認總數的組成/],
+    ["the waiver without what ends after the claim", without(waiver(), "death_benefit"), "premium_waiver", /豁免保費：.*暫緩展示以免漏掉重大取捨/],
+    ["inflation protection without its terms", without(inflation(), "inflation_protection_option", "terms"), "inflation_protection_option", /通脹加保：.*申請時間及額外保費/],
+    ["inflation protection without its early termination", without(inflation(), "termination_conditions"), "inflation_protection_option", /通脹加保：.*提早終止.*需保單確認/],
+    ["inflation protection without its eligibility", without(inflation(), "inflation_protection_option", "eligibility"), "inflation_protection_option", /通脹加保：.*適用條件/],
+    ["conversion without its terms", without(conversion(), "conversion_options", "terms"), "conversion_options", /轉換權益：轉換條款/],
+  ])("leaves out %s", (_, facts, type, reason) => {
+    const result = shown(facts);
+    expect(result.features.map((f) => f.fact_type)).not.toContain(type);
+    expect(result.omitted.map((o) => o.reason).join("\n")).toMatch(reason);
+  });
+
+  it("shows conversion with its terms", () => {
+    expect(shown(conversion()).features.map((f) => f.client_text)).toEqual([
+      "受保人 65 歲前，可把計劃轉換為終身壽險計劃，無須提供健康證明；新保單的身故賠償不會高於轉換日本計劃的身故賠償，新保單及其條款於轉換日釐定",
+    ]);
+  });
+
+  it("shows a disease count with no juvenile stage without a juvenile limit", () => {
+    const adult = [at(2, fact("covered_condition_count", { up_to: 104 })), ...diseaseCount().slice(1, 3)];
+    expect(shown(adult).features.map((f) => f.client_text)).toEqual(["涵蓋多達 104 種危疾及疾病（包括嚴重危疾 60 種、早期危疾 44 種）"]);
+  });
+
+  it("keeps an omitted feature's claims off the client screen", async () => {
+    // Brochure-only: none of the policy-confirmation dependencies exist.
+    const brochureOnly = [
+      ...without(diseaseCount(), "claim_benefit", "eligibility"), ...without(waiver(), "death_benefit"), ...without(inflation(), "termination_conditions"),
+    ];
+    const reply = await buildRecommendationReply(snapshot(product("合成危疾 A", "critical_illness", [...ageFacts(), ...positioningFacts(), ...brochureOnly])), client({ dependents: 2 }));
+    const view = clientRecommendationView(reply)!.tiers[0].candidates[0];
+    expect(view.features).toEqual([]);
+    expect(view.why_specific).toEqual([]);
+    const text = JSON.stringify({ ...view, product_id: undefined });
+    for (const claim of ["123", "兒童疾病", "豁免", "通脹加保", "期滿利益", "提早終止", "需保單確認"]) expect(text, claim).not.toContain(claim);
+  });
+
+  it("gives the same features whatever the order of every dependency", () => {
+    const facts = [...ageFacts(), ...featureFacts(), ...conversion()];
+    const base = { ...product("合成 A", "critical_illness", facts), product_id: "00000000-0000-4000-8000-000000000bbb" };
+    const results = [facts, [...facts].reverse(), [...facts].sort((a, b) => b.fact_type.localeCompare(a.fact_type))].map((list) => introduceProduct({ ...base, facts: list }));
+    for (const r of results) expect(r).toEqual(results[0]);
+    expect(results[0].features.map((f) => f.client_text)).toEqual([DISEASES, WAIVER, expect.stringContaining("轉換為終身壽險")]);
   });
 });

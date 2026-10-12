@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 POLICY_VERSION = "mv-1"
 # mv-1.1 (#76): adds the payment-mode × payment-term × currency matrix (premium_frequency, minimum_premium). Every rule
 # of mv-1.0 is unchanged; tests/test_verify_real_pdfs.py checks that mv-1.0 verdicts are reproduced.
-VERIFIER_VERSION = "mv-1.1"
+# mv-1.2 (#85): adds brochure feature rules (verify/feature_rules.py) for explanation / comparison facts. Hard-condition
+# rules are unchanged; tests/test_verify_real_pdfs.py checks that earlier verdicts are reproduced.
+VERIFIER_VERSION = "mv-1.2"
 
 # Summary-table row labels (first column) and the hard fact type each row carries.
 ROW_LABELS = {

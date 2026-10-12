@@ -1,7 +1,7 @@
 // Plain-language text for verified product facts (#76). Display only: it restates a fact's own value and conditions,
 // never derives a premium, converts a currency, or compares anything with the client's budget.
-import type { CatalogFact } from "./catalog";
-import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis } from "./client";
+import type { CatalogFact } from "./catalog.ts";
+import { AGE_BASES, AGE_BASIS_LABELS, type AgeBasis } from "./client.ts";
 
 // Used when the vocabulary has no Chinese display name (product_fact_types.display_name_zh_hk is null).
 export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
@@ -26,6 +26,8 @@ export const FACT_TYPE_LABELS: Readonly<Record<string, string>> = {
   early_surrender_risk: "提早退保風險",
   liquidity_risk: "流動性風險",
   surrender_charge: "退保費用",
+  non_guaranteed_bonus: "非保證紅利",
+  non_guaranteed_income_option: "非保證入息選項",
 };
 
 const FREQUENCY: Readonly<Record<string, string>> = { annual: "每年", semi_annual: "每半年", quarterly: "每季", monthly: "每月", single: "整付（一次過繳付）" };

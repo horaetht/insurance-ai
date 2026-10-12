@@ -15,7 +15,7 @@ const FORBIDDEN = [
   "SUPABASE_SECRET_KEY", "SUPABASE_JWT_SECRET", "SUPABASE_PROJECT_REF", "EXPECTED_SUPABASE_PROJECT_REF",
   "PRODUCT_FACT_REVIEWER_ID", "AZURE_OPENAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
   "createRemoteJWKSet", "/rest/v1/agent_profiles", "auth error=", "needs-analysis error=", "product-fact-review error=",
-  "/rest/v1/rpc/", "/rest/v1/product", "product-catalog error=",
+  "/rest/v1/rpc/", "/rest/v1/product", "product-catalog error=", "recommendation error=",
 ];
 // The synthetic cases (data/examples) are for tests and the validator only (#64): every case id, occupation text and
 // drafted direction reason. (Other draft fields reuse the app's own flag wording, so they cannot serve as markers.)

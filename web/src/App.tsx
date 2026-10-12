@@ -7,6 +7,8 @@ import { Comparison } from "./components/Comparison";
 import { NeedsSummary } from "./components/NeedsSummary";
 import { PresentationMode } from "./components/PresentationMode";
 import { AccountBar } from "./auth/AuthGate";
+import { useRecommendation } from "./components/useRecommendation";
+import type { RecommendationReply } from "./domain/recommendation";
 
 type View = "form" | "summary" | "compare";
 
@@ -24,7 +26,13 @@ export function App() {
   const [resetCount, setResetCount] = useState(0);
   const [invalidFields, setInvalidFields] = useState<string[]>([]);
   const [presentBlocked, setPresentBlocked] = useState(false);
+  // The recommendation the client screen shows: the confirmed result as it passed the re-check made when the screen was
+  // opened (#81). An open client screen is that snapshot; the next opening checks again.
+  const [presented, setPresented] = useState<RecommendationReply | null>(null);
 
+  // POST /api/recommendation (#81): requested when 候選比較 opens; the adviser's confirmation is kept here so the client
+  // screen can show products only for the confirmed, current result.
+  const recommendation = useRecommendation(client, view === "compare");
   const entered = hasEntries(client);
   const reportInvalid = useCallback((label: string, invalid: boolean) => {
     setInvalidFields((all) => {
@@ -41,10 +49,23 @@ export function App() {
   };
   const exitPresentation = useCallback(() => setPresenting(false), []);
   // A rejected entry means the screen and the stored value disagree; never present in that state.
-  const openPresentation = () => {
+  // With a confirmed recommendation, the result is read again first: the screen opens with products only when it is the
+  // same result. A changed result or a failed check opens nothing; the notice says why.
+  const openPresentation = async () => {
     if (invalidFields.length > 0) return setPresentBlocked(true);
     setPresentBlocked(false);
-    setPresenting(true);
+    if (recommendation.checking) return;
+    if (!recommendation.confirmed) {
+      setPresented(null);
+      return setPresenting(true);
+    }
+    const result = await recommendation.recheckForPresentation();
+    if (result.ok) {
+      setPresented(result.reply);
+      setPresenting(true);
+    } else if (result.reason === "changed") {
+      setView("compare");
+    }
   };
   if (presentBlocked && invalidFields.length === 0) setPresentBlocked(false); // re-arm once fixed
   const showBlocked = presentBlocked && invalidFields.length > 0;
@@ -82,8 +103,10 @@ export function App() {
           <button
             type="button"
             className="btn-primary"
-            aria-describedby={showBlocked ? "present-blocked" : undefined}
-            onClick={openPresentation}
+            aria-describedby={showBlocked ? "present-blocked" : recommendation.notice ? "recommendation-notice" : undefined}
+            aria-busy={recommendation.checking === "present"}
+            disabled={recommendation.checking !== null}
+            onClick={() => void openPresentation()}
           >
             客戶展示
           </button>
@@ -101,6 +124,21 @@ export function App() {
               前往客戶資料
             </button>
           )}
+        </div>
+      )}
+
+      <div role="status" aria-live="polite" className="check-status">
+        {recommendation.checking === "present" && <p className="muted">正在重新核對已確認的推薦結果，核對完成前不會開啟客戶展示…</p>}
+      </div>
+      {recommendation.notice && (
+        <div className="blocked-notice" id="recommendation-notice" role="alert">
+          <div>
+            <strong>推薦結果需要重新確認</strong>
+            <span>{recommendation.notice}</span>
+          </div>
+          <button type="button" className="btn-secondary" onClick={recommendation.dismissNotice}>
+            知道了
+          </button>
         </div>
       )}
 
@@ -147,12 +185,18 @@ export function App() {
             <NeedsSummary client={client} invalidFields={invalidFields} />
           </div>
           <div hidden={view !== "compare"}>
-            <Comparison client={client} active={view === "compare"} onEditAge={editAge} />
+            <Comparison client={client} recommendation={recommendation} onEditAge={editAge} />
           </div>
         </main>
       </div>
 
-      {presenting && <PresentationMode client={client} onExit={exitPresentation} />}
+      {presenting && (
+        <PresentationMode
+          client={client}
+          recommendation={presented}
+          onExit={exitPresentation}
+        />
+      )}
     </div>
   );
 }

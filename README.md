@@ -4,7 +4,7 @@
 
 ## 現況
 
-目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及面談原型（`web/`）。原型由空白表格開始，不再載入虛構案例（#64）；尚未實作客戶儲存或正式報價。「候選比較」以伺服器端 `GET /api/product-catalog`（只讀、需要 active agent）讀取產品目錄，只用已人工核准而且附官方文件頁碼及原文的事實，在瀏覽器以固定規則逐項核對（#64，屬 #5 的規則部分）；產品要確認在售、版本已核准發佈才可使用。2026-10-09：核驗政策改為「證據充分的條款由機器核驗，人工只處理例外」（[docs/VERIFICATION_POLICY.md](docs/VERIFICATION_POLICY.md)）；7 款產品中 6 款已依機器核驗政策發佈並可配對，宏摯家傳承保險計劃因漏抽一項硬性條件仍未發佈（[docs/CATALOG_INVENTORY.md](docs/CATALOG_INVENTORY.md)、[docs/REVIEW_QUEUE.md](docs/REVIEW_QUEUE.md)）。每項引用都標明是人工覆核還是機器核驗。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，沒有設定供應商時關閉，不推薦產品。Agent 登入已 merge 並部署到 Production：資料庫基礎（#49）、伺服器端驗證（`/api/me`；`/api/needs-analysis` 需要 active agent，#52）、前端登入（email + password、sessionStorage、AuthGate，#54）；2026-10-07 已在 Preview 以合成帳戶端到端驗證，Production 登入後的驗證由 #11 追蹤（[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)）。Development、Preview 及 Production 共用同一個 Supabase project `insurance-ai-dev`（#60），10 個 migration 已套用（2026-10-06 快照）。Product Facts 的硬性條件已由機器核驗（mv-1）；人工覆核紀錄另外保存。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
+目前是專案準備階段：提供資料收集規格、JSON 範本、虛構客戶案例、驗證工具和 issue／PR 工作流程，以及面談原型（`web/`）。原型由空白表格開始，不再載入虛構案例（#64）；尚未實作客戶儲存或正式報價。「候選比較」把客戶資料送往伺服器端 `POST /api/recommendation`（需要 active agent，不儲存），由伺服器讀取產品目錄，只用已核驗而且附官方文件頁碼及原文的事實，以固定規則逐項核對（#64），再整理需求、可解釋的候選次序、理由、取捨及待確認事項（#81）；顧問確認後，客戶展示才以淺白文字顯示產品方向（顧問確認不是經理覆核）；產品要確認在售、版本已核准發佈才可使用。2026-10-09：核驗政策改為「證據充分的條款由機器核驗，人工只處理例外」（[docs/VERIFICATION_POLICY.md](docs/VERIFICATION_POLICY.md)）；7 款產品中 6 款已依機器核驗政策發佈並可配對，宏摯家傳承保險計劃因漏抽一項硬性條件仍未發佈（[docs/CATALOG_INVENTORY.md](docs/CATALOG_INVENTORY.md)、[docs/REVIEW_QUEUE.md](docs/REVIEW_QUEUE.md)）。每項引用都標明是人工覆核還是機器核驗。唯一的 AI 功能是可選的「AI 分析需求」：把文字描述整理成預設目標，經理確認後才套用，沒有設定供應商時關閉，不推薦產品。Agent 登入已 merge 並部署到 Production：資料庫基礎（#49）、伺服器端驗證（`/api/me`；`/api/needs-analysis` 需要 active agent，#52）、前端登入（email + password、sessionStorage、AuthGate，#54）；2026-10-07 已在 Preview 以合成帳戶端到端驗證，Production 登入後的驗證由 #11 追蹤（[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)）。Development、Preview 及 Production 共用同一個 Supabase project `insurance-ai-dev`（#60），10 個 migration 已套用（2026-10-06 快照）。Product Facts 的硬性條件已由機器核驗（mv-1）；人工覆核紀錄另外保存。Phase 34 結束時的數目見 [docs/SUPABASE.md](docs/SUPABASE.md)。
 
 ## 預計工作流程
 
@@ -52,6 +52,7 @@ npm ci
 npm run dev        # 本地開發
 npm test           # 單元測試
 npm run build      # 型別檢查及建置
+npm run api:check  # 以 Vercel 用的根目錄 tsconfig 編譯 api/，並以 Node ESM 載入每個 Function（不需任何 secret）
 npm run ui:check   # 自行以合成登入設定建置一份：檢查電腦／iPad 版面、44×44px 點擊區、登入及回歸流程，並更新 docs/screenshots/
 ```
 

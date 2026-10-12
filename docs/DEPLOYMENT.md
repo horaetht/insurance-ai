@@ -167,13 +167,14 @@ Agent 登入的 Production 上線已經進行，驗收記錄在 #11。
 2. Active agent 登入後 → 200，回應通過格式驗證；7 款產品及排除原因與資料庫唯讀查詢一致（`docs/CATALOG_INVENTORY.md`）。
 3. 不以核准事實或發佈產品製造正向結果；正向配對以本機合成 fixtures 驗證（`npm test`、`npm run ui:check`）。
 4. `vercel logs` 沒有例外、token、key 或資料庫錯誤內容。
+5. #81：`POST /api/recommendation` 以合成客戶資料（年齡已確認）→ 200，回應通過瀏覽器的重算核對；未登入 → 401；多出欄位的 body → 400。同樣只讀，不以核准或發佈製造結果。
 
 ### 上線驗證項目（結果記錄在 #11）
 
 - 未登入只見登入頁；未登入及偽造 token 呼叫 `/api/me` → 401；未登入 `POST /api/needs-analysis` → 401。
 - admin 登入成功，`GET /api/me` → 200，名稱及 role 正確；token 為 ES256。
 - 以虛構文字執行 AI 分析需求 → **200**（`not_configured` 不算通過）。
-- 登入後開啟「候選比較」：`GET /api/product-catalog` → 200，目錄覆蓋表的數目與資料庫一致；未登入 → 401（#64；merge 前須已在 Preview 通過上文的驗證，這裡只是上線後複核）。
+- 登入後開啟「候選比較」：`POST /api/recommendation` → 200，目錄覆蓋表的數目與資料庫一致；未登入的 `GET /api/product-catalog` 及 `POST /api/recommendation` → 401（#64、#81；merge 前須已在 Preview 通過上文的驗證，這裡只是上線後複核）。
 - 登出後立即清除登入、重新整理回到登入頁。
 - **iPad／Safari**：agent 帳戶基本登入、使用、登出；session 行為與下文一致。
 - Function log 不含 token、key、email 或密碼。

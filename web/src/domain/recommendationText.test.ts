@@ -40,10 +40,11 @@ describe("client wording", () => {
     );
     const view = clientRecommendationView(reply)!;
     expect(view.directions.slice(0, 2).map((d) => d.title)).toEqual(["第 1 位：家庭保障", "第 2 位：儲蓄增值"]);
-    expect(view.understood).toEqual(expect.arrayContaining([expect.stringContaining("2 位需要照顧的家人"), expect.stringContaining("HKD 18,000／月")]));
     const [first, second] = view.tiers;
     expect(first.candidates[0]).toMatchObject({ name: "合成定期 A", relation: "與您排第 1 位的目標「家庭保障」相關", status_text: "仍有事項需要確認，現階段不代表適合您。" });
-    expect(first.candidates[0].why.join()).toContain("家庭保障");
+    expect(first.candidates[0].why_general.join()).toContain("家庭保障");
+    expect(first.candidates[0].why_general.join()).toContain("只是類別上的相關");
+    expect(first.candidates[0].why_specific).toEqual([]); // no brochure feature, so no specific link
     expect(first.candidates[0].to_confirm.join()).toContain("仍在核對中");
     expect(first.candidates[0].source).toBe("資料來源：合成定期 A（產品版本 SYN-V1）・產品冊子第 3 頁");
     expect(second.candidates[0].to_confirm.join()).toContain("2 年內需要用錢");

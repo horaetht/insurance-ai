@@ -2,16 +2,42 @@
 // structured reasons' client_text and the stated goals: no model, no adviser wording, no rule id, verification detail
 // or SHA-256. It names no premium, return, guarantee, underwriting result or final suitability, and a product that
 // still needs confirmation is never worded as suitable.
-import type { CandidateRecommendation, Group, RecommendationReply, StatedGoal } from "./recommendation";
+//
+// Each candidate (#83) is shown in three parts kept apart: the product introduction (brochure facts only, each with its
+// pages), why it is worth discussing (links between the client's entries and those facts, then category-level
+// relevance, labelled as such), and trade-offs with items to confirm.
+import type { FactRef } from "./matching.ts";
+import type { IntroItem } from "./productIntro.ts";
+import type { CandidateRecommendation, Group, RecommendationReply, StatedGoal } from "./recommendation.ts";
+
+export interface ClientFact {
+  text: string;
+  /** "第 2 頁" or "第 2、4 頁". */
+  pages: string;
+}
+
+export interface ClientQuote {
+  page: number;
+  text: string;
+}
 
 export interface ClientCandidate {
   product_id: string;
   name: string;
   relation: string;
   status_text: string;
-  why: string[];
+  /** The brochure the introduction comes from, with the product version, e.g. "產品冊子（MKTPP170C (07/2026)）". */
+  document: string;
+  positioning: ClientFact[];
+  features: ClientFact[];
+  /** Links between the client's entries and the brochure features. Empty when the product has none. */
+  why_specific: string[];
+  /** Category-level relevance and family context: said to be no more than that. */
+  why_general: string[];
   tradeoffs: string[];
   to_confirm: string[];
+  /** The brochure's own words behind the introduction, for the expandable citation list. */
+  quotes: ClientQuote[];
   source: string;
 }
 
@@ -28,7 +54,6 @@ export interface ClientDirection {
 }
 
 export interface ClientRecommendationView {
-  understood: string[];
   directions: ClientDirection[];
   tiers: ClientTier[];
   to_confirm: string[];
@@ -56,6 +81,32 @@ function sourceText(candidate: CandidateRecommendation): string {
   return `資料來源：${candidate.name}${version}${docs.length ? `・${docs.join("；")}` : ""}`;
 }
 
+const pagesOf = (facts: FactRef[]) => {
+  const pages = [...new Set(facts.flatMap((f) => f.citations.map((c) => c.page_number)))].sort((a, b) => a - b);
+  return pages.length ? `第 ${pages.join("、")} 頁` : "";
+};
+const clientFacts = (items: IntroItem[]): ClientFact[] => items.map((i) => ({ text: i.client_text, pages: pagesOf(i.facts) }));
+
+function documentOf(candidate: CandidateRecommendation): string {
+  const types = [...new Set([...candidate.introduction.positioning, ...candidate.introduction.features].flatMap((i) => i.facts.flatMap((f) => f.citations.map((c) => c.document_type))))];
+  const name = types.length === 1 ? DOCUMENT_NAMES[types[0]] ?? "官方文件" : "產品文件";
+  return candidate.version_label ? `${name}（${candidate.version_label}）` : name;
+}
+
+function quotesOf(candidate: CandidateRecommendation): ClientQuote[] {
+  const seen = new Set<string>();
+  const quotes: ClientQuote[] = [];
+  for (const item of [...candidate.introduction.positioning, ...candidate.introduction.features]) {
+    for (const c of item.facts.flatMap((f) => f.citations)) {
+      const key = `${c.page_number}|${c.evidence_text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      quotes.push({ page: c.page_number, text: c.evidence_text });
+    }
+  }
+  return quotes.sort((a, b) => a.page - b.page);
+}
+
 /** The client view of a reply, or null when it has no candidate related to a stated goal (nothing product-related to show). */
 export function clientRecommendationView(reply: RecommendationReply): ClientRecommendationView | null {
   const { outcome } = reply;
@@ -75,18 +126,20 @@ export function clientRecommendationView(reply: RecommendationReply): ClientReco
           name: c.name,
           relation: `與您排第 ${c.lead_goal!.order} 位的目標「${c.lead_goal!.goal}」相關`,
           status_text: STATUS_TEXT[c.group],
-          why: unique(c.relevance.map((r) => r.client_text)),
+          document: documentOf(c),
+          positioning: clientFacts(c.introduction.positioning),
+          features: clientFacts(c.introduction.features),
+          why_specific: unique(c.relevance.filter((r) => r.rule === "feature_link").map((r) => r.client_text)),
+          why_general: unique(c.relevance.filter((r) => r.rule !== "feature_link").map((r) => r.client_text)),
           tradeoffs: unique(c.tradeoffs.map((r) => r.client_text)),
           to_confirm: unique(c.open_items.map((r) => r.client_text)),
+          quotes: quotesOf(c),
           source: sourceText(c),
         })),
       };
     });
   if (tiers.length === 0) return null;
 
-  const understood = unique(
-    needs.items.filter((i) => i.kind === "observation" || i.kind === "funding_prompt").map((i) => i.client_text),
-  );
   const directions: ClientDirection[] = [
     ...needs.stated_goals.map((goal) => {
       const count = tiers.filter((t) => t.goal.goal === goal.goal).reduce((n, t) => n + t.candidates.length, 0);
@@ -101,7 +154,6 @@ export function clientRecommendationView(reply: RecommendationReply): ClientReco
       .map((i) => ({ title: "另外可以考慮", text: i.client_text!, derived: true })),
   ];
   return {
-    understood,
     directions,
     tiers,
     to_confirm: unique(needs.items.filter((i) => i.kind === "follow_up").map((i) => i.client_text)),

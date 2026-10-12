@@ -1721,3 +1721,122 @@ button:disabled {
 .check-status p {
   margin: 8px 16px 0;
 }
+
+/* Personal summary and brochure-backed introductions (#83) */
+
+.psummary p {
+  margin: 0 0 8px;
+}
+
+.client-data,
+.client-quotes {
+  margin-top: 12px;
+}
+
+.client-data > summary,
+.client-quotes > summary {
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+.client-data-body {
+  display: grid;
+  gap: 16px;
+}
+
+@media (orientation: landscape) and (min-width: 900px) {
+  .client-data-body {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.client-data-body h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+
+.client-candidate-body {
+  display: grid;
+  gap: 14px;
+}
+
+/* Landscape tablets and desktops: the introduction beside the reasons and the items to confirm. */
+@media (orientation: landscape) and (min-width: 900px) {
+  .client-candidate-body {
+    grid-template-columns: 1.1fr 1fr;
+  }
+  .part-intro {
+    grid-row: span 2;
+  }
+}
+
+.client-part {
+  padding: 12px 14px;
+  border-left: 4px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.client-part h4 {
+  margin: 0 0 8px;
+}
+
+.client-part h5 {
+  margin: 10px 0 4px;
+  font-size: 1rem;
+}
+
+.part-intro {
+  border-left-color: var(--accent);
+}
+
+.part-why {
+  border-left-color: #3f6f9a;
+}
+
+.part-confirm {
+  border-left-color: #c58a2a;
+}
+
+.client-doc {
+  margin: 0 0 6px !important;
+  font-size: 0.95rem;
+}
+
+.intro-list {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+}
+
+.page-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.client-quotes ul {
+  margin: 6px 0 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+  font-size: 0.95rem;
+}
+
+.client-quotes .page-tag {
+  margin: 0 6px 0 0;
+}
+
+.intro-omitted {
+  margin-top: 6px;
+}

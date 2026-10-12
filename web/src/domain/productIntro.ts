@@ -224,6 +224,9 @@ export const FEATURE_RULES: FeatureRule[] = [
   {
     type: "covered_condition_count",
     label: "受保疾病數目",
+    // #85: the total counts every stage, juvenile illnesses included. It is shown only with a stage breakdown that adds
+    // up to it, and, when juvenile illnesses are part of it, with their eligibility limit (a claim_benefit fact, which
+    // a brochure alone cannot make usable: until a contractual source does, the whole feature is left out).
     spec: {
       roles: [
         { name: "total", match: (f) => plain(f) && keysAre(f.value, ["up_to"]) && num(f.value.up_to) },
@@ -238,17 +241,40 @@ export const FEATURE_RULES: FeatureRule[] = [
       // A count scoped to another benefit (e.g. the illnesses of a bonus-lock benefit) is a different statement.
       separate: (f) => f.fact_aspect === null && Object.hasOwn(f.conditions, "benefit_scope"),
     },
-    render: (own) => {
+    deps: [
+      {
+        type: "claim_benefit",
+        spec: {
+          roles: [
+            {
+              name: "juvenile_eligibility",
+              match: (f) =>
+                f.fact_aspect === "eligibility" && keysAre(f.conditions, ["illness_stage"]) && f.conditions.illness_stage === "juvenile" &&
+                keysAre(f.value, ["policy_issued_before_insured_age", "diagnosed_before_age"]) && num(f.value.policy_issued_before_insured_age) && num(f.value.diagnosed_before_age),
+            },
+          ],
+          // Other claim_benefit facts describe individual benefits, not this limit.
+          separate: (f) => !(f.fact_aspect === "eligibility" && f.conditions.illness_stage === "juvenile"),
+        },
+      },
+    ],
+    render: (own, deps) => {
       const total = one(own, "total");
       if (!total) return own.facts.length ? { kind: "omit", reason: "未有不附條件的受保疾病總數" } : null;
       const order = Object.keys(ILLNESS_STAGES);
       const stages = [...(own.roles.get("stage") ?? [])].sort(
         (a, b) => order.indexOf(String(a.fact.conditions.illness_stage)) - order.indexOf(String(b.fact.conditions.illness_stage)),
       );
-      const detail = stages.length
-        ? `（包括${stages.map((s) => `${ILLNESS_STAGES[String(s.fact.conditions.illness_stage)]} ${(s.fact.value as Obj).count} 種`).join("、")}）`
+      const sum = stages.reduce((n, s) => n + ((s.fact.value as Obj).count as number), 0);
+      if (stages.length === 0 || sum !== (total.fact.value as Obj).up_to) return { kind: "omit", reason: "未能確認總數的組成（各類疾病數目未齊或與總數不符）" };
+      const juvenile = stages.some((s) => s.fact.conditions.illness_stage === "juvenile");
+      const limit = deps.claim_benefit ? one(deps.claim_benefit, "juvenile_eligibility") : null;
+      if (juvenile && !limit) return { kind: "omit", reason: "總數包括兒童疾病，但兒童疾病的適用年齡限制屬需保單確認的類型，未有可用來源；不展示整項特色" };
+      const parts = stages.map((s) => `${ILLNESS_STAGES[String(s.fact.conditions.illness_stage)]} ${(s.fact.value as Obj).count} 種`).join("、");
+      const tail = limit
+        ? `；兒童疾病保障只適用於受保人 ${(limit.fact.value as Obj).policy_issued_before_insured_age} 歲前簽發、並於 ${(limit.fact.value as Obj).diagnosed_before_age} 歲前確診的情況`
         : "";
-      return { kind: "feature", text: `涵蓋多達 ${(total.fact.value as Obj).up_to} 種危疾及疾病${detail}`, readings: [total, ...stages] };
+      return { kind: "feature", text: `涵蓋多達 ${(total.fact.value as Obj).up_to} 種危疾及疾病（包括${parts}${tail}）`, readings: [total, ...stages, ...(limit ? [limit] : [])] };
     },
   },
   {
@@ -266,9 +292,36 @@ export const FEATURE_RULES: FeatureRule[] = [
       // The waiver on the policyholder's death (and its eligibility) is a separate benefit; it is not presented.
       separate: (f) => f.conditions.trigger === "policyholder_death",
     },
-    render: (own) => {
+    // #85: after the claim that triggers the waiver, the guaranteed cash value, maturity benefit and death benefit are no
+    // longer paid. Showing the waiver without that would hide a major trade-off, so it is required; it is a death_benefit
+    // fact (policy confirmation), so a brochure alone cannot make it usable.
+    deps: [
+      {
+        type: "death_benefit",
+        spec: {
+          roles: [
+            {
+              name: "after_claim",
+              match: (f) =>
+                f.fact_aspect === null && keysAre(f.conditions, ["after"]) && f.conditions.after === "major_ci_or_icu_level_2_claim" &&
+                keysAre(f.value, ["not_payable"]) && Array.isArray(f.value.not_payable) &&
+                canonical([...f.value.not_payable].sort()) === canonical(["death_benefit", "guaranteed_cash_value", "maturity_benefit"]),
+            },
+          ],
+          separate: (f) => f.conditions.after !== "major_ci_or_icu_level_2_claim",
+        },
+      },
+    ],
+    render: (own, deps) => {
       const r = one(own, "claim");
-      return r ? { kind: "feature", text: "獲支付嚴重危疾或級別二深切治療保障賠償後，豁免基本計劃所有未來保費", readings: [r] } : null;
+      if (!r) return null;
+      const after = deps.death_benefit ? one(deps.death_benefit, "after_claim") : null;
+      if (!after) return { kind: "omit", reason: "賠償後保證現金價值、期滿利益及身故賠償的變化屬需保單確認的類型，未有可用來源；暫緩展示以免漏掉重大取捨" };
+      return {
+        kind: "feature",
+        text: "獲支付嚴重危疾或級別二深切治療保障賠償後，豁免基本計劃所有未來保費；但作出這些賠償後，不會再支付保證現金價值、期滿利益及身故賠償",
+        readings: [r, after],
+      };
     },
   },
   {
@@ -292,6 +345,7 @@ export const FEATURE_RULES: FeatureRule[] = [
   {
     type: "conversion_options",
     label: "轉換權益",
+    // #85: the conversion terms (the new policy's death benefit cap, terms set on the conversion date) are required.
     spec: {
       roles: [
         {
@@ -300,11 +354,24 @@ export const FEATURE_RULES: FeatureRule[] = [
             plain(f) && keysAre(f.value, ["convert_to", "insured_age_below", "evidence_of_insurability_required"]) && f.value.convert_to === "whole_life_plan" &&
             num(f.value.insured_age_below) && f.value.evidence_of_insurability_required === false,
         },
+        {
+          name: "terms",
+          match: (f) =>
+            f.fact_aspect === "terms" && noConditions(f) && keysAre(f.value, ["new_policy_death_benefit_max", "new_policy_terms_set_on_conversion_date"]) &&
+            f.value.new_policy_death_benefit_max === "converted_plan_death_benefit_on_conversion_date" && f.value.new_policy_terms_set_on_conversion_date === true,
+        },
       ],
     },
     render: (own) => {
       const r = one(own, "main");
-      return r ? { kind: "feature", text: `受保人 ${(r.fact.value as Obj).insured_age_below} 歲前，可把計劃轉換為終身壽險計劃，無須提供健康證明`, readings: [r] } : null;
+      const terms = one(own, "terms");
+      if (!r) return own.facts.length ? { kind: "omit", reason: "轉換權益的年齡上限或條件未有完整記錄" } : null;
+      if (!terms) return { kind: "omit", reason: "轉換條款（新保單身故賠償上限、條款於轉換日釐定）未有可用來源" };
+      return {
+        kind: "feature",
+        text: `受保人 ${(r.fact.value as Obj).insured_age_below} 歲前，可把計劃轉換為終身壽險計劃，無須提供健康證明；新保單的身故賠償不會高於轉換日本計劃的身故賠償，新保單及其條款於轉換日釐定`,
+        readings: [r, terms],
+      };
     },
   },
   {
@@ -331,6 +398,8 @@ export const FEATURE_RULES: FeatureRule[] = [
   {
     type: "premium_guarantee",
     label: "保費保證",
+    // #85: a level-rate guarantee needs its known exception (premiums and cash values from a higher nominal amount are not
+    // guaranteed); a level-period guarantee needs the period, the adjustment after it and the adjustment's basis.
     spec: {
       roles: [
         {
@@ -340,6 +409,15 @@ export const FEATURE_RULES: FeatureRule[] = [
             ((keysAre(f.value, ["structure", "rate_guaranteed"]) && f.value.rate_guaranteed === true) ||
               (keysAre(f.value, ["structure", "rate_guaranteed_from_issue"]) && f.value.rate_guaranteed_from_issue === true)) &&
             (f.value as Obj).structure === "level",
+        },
+        {
+          name: "exception",
+          match: (f) =>
+            f.fact_aspect === "exception" && noConditions(f) &&
+            keysAre(f.value, ["premium_guaranteed_during", "not_guaranteed_when", "not_guaranteed_items", "includes_inflation_protection_option"]) &&
+            f.value.premium_guaranteed_during === "premium_payment_term" && f.value.not_guaranteed_when === "nominal_amount_increase" &&
+            Array.isArray(f.value.not_guaranteed_items) && canonical([...f.value.not_guaranteed_items].sort()) === canonical(["guaranteed_cash_value", "premium"]) &&
+            typeof f.value.includes_inflation_protection_option === "boolean",
         },
         { name: "period", match: (f) => plain(f) && keysAre(f.value, ["guaranteed_during"]) && f.value.guaranteed_during === "first_level_premium_period" },
         { name: "not_guaranteed", match: (f) => plain(f) && keysAre(f.value, ["guaranteed"]) && f.value.guaranteed === false },
@@ -359,30 +437,54 @@ export const FEATURE_RULES: FeatureRule[] = [
       },
       {
         type: "premium_adjustment",
-        spec: { roles: [{ name: "after", match: (f) => plain(f) && keysAre(f.value, ["after", "every_years"]) && f.value.after === "first_level_premium_period" && num(f.value.every_years) }] },
+        spec: {
+          roles: [
+            { name: "after", match: (f) => plain(f) && keysAre(f.value, ["after", "every_years"]) && f.value.after === "first_level_premium_period" && num(f.value.every_years) },
+            {
+              name: "basis",
+              match: (f) =>
+                f.fact_aspect === "basis" && noConditions(f) && keysAre(f.value, ["basis", "level_years_after_each_adjustment"]) &&
+                f.value.basis === "attained_age_and_current_premium_rates" && num(f.value.level_years_after_each_adjustment),
+            },
+          ],
+        },
       },
     ],
     render: (own, deps) => {
       const level = one(own, "level");
+      const exception = one(own, "exception");
       const period = one(own, "period");
       const not = one(own, "not_guaranteed");
       if ([level, period, not].filter(Boolean).length > 1) return { kind: "omit", reason: "保費保證的記錄互相矛盾或未有組合規則" };
-      if (not) return { kind: "limit", text: "小冊子載明保費並非保證，日後可能調整", readings: [not] };
-      if (level) return { kind: "feature", text: "保費結構固定，保費率於投保時獲保證（實際保費以正式報價為準）", readings: [level] };
-      if (!period) return null;
+      if (not) return exception ? { kind: "omit", reason: "保費保證的記錄互相矛盾或未有組合規則" } : { kind: "limit", text: "小冊子載明保費並非保證，日後可能調整", readings: [not] };
+      if (level) {
+        if (!exception) return { kind: "omit", reason: "保費保證的已知例外（增加名義金額所產生的保費並非保證）未有可用來源" };
+        const v = exception.fact.value as Obj;
+        const including = v.includes_inflation_protection_option ? "（包括行使通脹加保權益）" : "";
+        return {
+          kind: "feature",
+          text: `保費結構固定，投保時的保費率獲保證，基本計劃保費在保費繳付期內保證不變；但因增加名義金額${including}而產生的保費及保證現金價值並非保證不變（實際保費以正式報價為準）`,
+          readings: [level, exception],
+        };
+      }
+      if (!period) return exception ? { kind: "omit", reason: "只有保費保證的例外，未有保證本身的記錄" } : null;
       const lp = deps.level_premium_period ? one(deps.level_premium_period, "options") : null;
       const adj = deps.premium_adjustment ? one(deps.premium_adjustment, "after") : null;
-      if (!lp || !adj) return { kind: "omit", reason: "保費保證期或其後的調整安排未有完整記錄" };
+      const basis = deps.premium_adjustment ? one(deps.premium_adjustment, "basis") : null;
+      if (!lp || !adj || !basis) return { kind: "omit", reason: "保費保證期、其後的調整安排或調整依據未有完整記錄" };
+      const years = ((lp.fact.value as Obj).options_years as number[]).join(" 或 ");
       return {
         kind: "feature",
-        text: `首 ${((lp.fact.value as Obj).options_years as number[]).join(" 或 ")} 年水平保費期內保費保證不變，其後每 ${(adj.fact.value as Obj).every_years} 年調整`,
-        readings: [period, lp, adj],
+        text: `首 ${years} 年水平保費期內保費保證不變；其後每 ${(adj.fact.value as Obj).every_years} 年按受保人當時已達年齡及當時適用的保費率調整，每次調整後 ${(basis.fact.value as Obj).level_years_after_each_adjustment} 個保單年度內維持不變（實際保費以正式報價為準）`,
+        readings: [period, lp, adj, basis],
       };
     },
   },
   {
     type: "inflation_protection_option",
     label: "通脹加保",
+    // #85: shown only with its benefit, eligibility, terms (elect at application; extra premium on each increase, set
+    // by age and rate then) and its early-termination conditions (termination_conditions: policy confirmation).
     spec: {
       roles: [
         {
@@ -406,21 +508,57 @@ export const FEATURE_RULES: FeatureRule[] = [
             f.fact_aspect === "eligibility" && noConditions(f) && keysAre(f.value, ["insured_age_at_issue_below", "standard_policies_only"]) &&
             num(f.value.insured_age_at_issue_below) && f.value.standard_policies_only === true,
         },
+        {
+          name: "terms",
+          match: (f) =>
+            f.fact_aspect === "terms" && noConditions(f) &&
+            keysAre(f.value, ["election", "extra_premium_each_exercise", "extra_premium_basis", "premium_rates_may_change"]) &&
+            f.value.election === "at_application_only" && f.value.extra_premium_each_exercise === true &&
+            f.value.extra_premium_basis === "age_and_premium_rate_at_exercise" && typeof f.value.premium_rates_may_change === "boolean",
+        },
       ],
     },
-    render: (own) => {
+    deps: [
+      {
+        type: "termination_conditions",
+        spec: {
+          roles: [
+            {
+              name: "inflation",
+              match: (f) =>
+                f.fact_aspect === null && keysAre(f.conditions, ["benefit_scope"]) && Array.isArray(f.conditions.benefit_scope) &&
+                f.conditions.benefit_scope.length === 1 && keysAre(f.conditions.benefit_scope[0], ["code", "label_zh_hk"]) &&
+                (f.conditions.benefit_scope[0] as Obj).code === "inflation_protection_option" &&
+                keysAre(f.value, ["items_zh"]) && Array.isArray(f.value.items_zh) && f.value.items_zh.length > 0 && f.value.items_zh.every((i) => typeof i === "string" && i.trim()),
+            },
+          ],
+          // Termination of the whole policy, or of another benefit, is a different statement.
+          separate: (f) =>
+            !(Array.isArray(f.conditions.benefit_scope) && f.conditions.benefit_scope.some((b) => isObj(b) && b.code === "inflation_protection_option")),
+        },
+      },
+    ],
+    render: (own, deps) => {
       const benefit = one(own, "benefit");
       const eligibility = one(own, "eligibility");
+      const terms = one(own, "terms");
+      const termination = deps.termination_conditions ? one(deps.termination_conditions, "inflation") : null;
       if (!benefit) return { kind: "omit", reason: "通脹加保的遞增幅度或年期未有完整記錄" };
       if (!eligibility) return { kind: "omit", reason: "通脹加保的適用條件（簽發年齡、標準保單）未有可用來源，不展示此特色" };
+      if (!terms) return { kind: "omit", reason: "通脹加保的申請時間及額外保費安排未有可用來源" };
+      if (!termination) return { kind: "omit", reason: "通脹加保的提早終止條件屬需保單確認的類型，未有可用來源；暫緩展示" };
       const v = benefit.fact.value as Obj;
-      const terms = Array.isArray(benefit.fact.conditions.premium_payment_term)
+      const termsOf = Array.isArray(benefit.fact.conditions.premium_payment_term)
         ? `；只適用於繳費期 ${(benefit.fact.conditions.premium_payment_term as string[]).map(years).join("／")} 的計劃`
         : "";
+      const rates = (terms.fact.value as Obj).premium_rates_may_change ? "（保費率或會更改）" : "";
       return {
         kind: "feature",
-        text: `可支付額外保費附加通脹加保：每年按投保時名義金額遞增 ${(v.increase_per_year as Obj).percent}%，最多連續 ${v.max_years} 年${terms}；只適用於簽發時受保人 ${(eligibility.fact.value as Obj).insured_age_at_issue_below} 歲以下的標準保單`,
-        readings: [benefit, eligibility],
+        text:
+          `可支付額外保費附加通脹加保：每年按投保時名義金額遞增 ${(v.increase_per_year as Obj).percent}%，最多連續 ${v.max_years} 年${termsOf}；` +
+          `只適用於簽發時受保人 ${(eligibility.fact.value as Obj).insured_age_at_issue_below} 歲以下的標準保單；必須於申請時附加，其後不可加入；` +
+          `每次遞增均需支付額外保費，按當時年齡及保費率釐定${rates}；此權益會在產品文件列明的情況下提早終止`,
+        readings: [benefit, eligibility, terms, termination],
       };
     },
   },

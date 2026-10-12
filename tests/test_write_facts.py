@@ -55,6 +55,7 @@ class PreflightTests(unittest.TestCase):
             "page_number": lambda f, d: f["evidence"][0].update(page_number=0),
             "not in the catalog batch": lambda f, d: f.update(version_label="MKTPP000C (01/2000)"),
             "unrepresentable": lambda f, d: d["report"]["unrepresentable"].append({"reason": "test"}),
+            "rule_scope": lambda f, d: f.update(rule_scope="feature_dependency_v1"),  # #85: the database refuses it
         }
         for expected, mutate in cases.items():
             problems = self.problems_after(mutate)

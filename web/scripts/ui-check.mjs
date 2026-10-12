@@ -179,6 +179,15 @@ const ciProduct = (versionLabel) => synProduct(4, {
     synFact("0406", "premium_waiver", { waives: "all_future_basic_plan_premiums" }, 4, "合成證據：賠償後豁免未來保費", { conditions: { trigger: "major_ci_or_icu_level_2_claim" } }),
     synFact("0407", "inflation_protection_option", { increase_per_year: { percent: 5, of: "initial_nominal_amount" }, max_years: 10, extra_premium: true }, 10, "合成證據：每年遞增5%最多10年"),
     synFact("0408", "inflation_protection_option", { insured_age_at_issue_below: 50, standard_policies_only: true }, 19, "合成證據：只適用於50歲以下標準保單", { fact_aspect: "eligibility" }),
+    // #85: every dependency the three features need (synthetic; the policy-confirmation ones stand for a future
+    // contractual source, which a brochure cannot be).
+    synFact("0409", "covered_condition_count", { count: 60 }, 4, "合成證據：60種嚴重危疾", { conditions: { illness_stage: "major" } }),
+    synFact("0410", "covered_condition_count", { count: 44 }, 4, "合成證據：44種早期危疾", { conditions: { illness_stage: "early" } }),
+    synFact("0411", "covered_condition_count", { count: 19 }, 4, "合成證據：19種兒童疾病", { conditions: { illness_stage: "juvenile" } }),
+    synFact("0412", "claim_benefit", { policy_issued_before_insured_age: 16, diagnosed_before_age: 18 }, 18, "合成證據：兒童疾病只適用於16歲前簽發", { fact_aspect: "eligibility", conditions: { illness_stage: "juvenile" } }),
+    synFact("0413", "death_benefit", { not_payable: ["guaranteed_cash_value", "maturity_benefit", "death_benefit"] }, 19, "合成證據：賠償後不再支付現金價值等", { conditions: { after: "major_ci_or_icu_level_2_claim" } }),
+    synFact("0414", "inflation_protection_option", { election: "at_application_only", extra_premium_each_exercise: true, extra_premium_basis: "age_and_premium_rate_at_exercise", premium_rates_may_change: true }, 19, "合成證據：須於申請時附加", { fact_aspect: "terms" }),
+    synFact("0415", "termination_conditions", { items_zh: ["合成終止情況"] }, 22, "合成證據：通脹加保終止條件", { conditions: { benefit_scope: [{ code: "inflation_protection_option", label_zh_hk: null }] } }),
   ],
 });
 CATALOG.rich = { ...CATALOG.usable, products: [...CATALOG.usable.products, ciProduct("SYN-CI (01/2026)")] };
@@ -999,7 +1008,7 @@ async function regressions(browser) {
       "這只是類別上的相關", "取捨與待確認", "查看小冊子原文",
       "建議先討論的方向", "第 1 位：危疾保障", "第 2 位：人壽保障", "可以一起了解的產品", "合成測試產品 4", "與您排第 1 位的目標「危疾保障」相關",
       "已核對的基本投保條件（例如投保年齡）沒有發現不符；這不代表已適合購買", "排列不分先後", "仍有事項需要確認，現階段不代表適合您",
-      "我們會先了解您現有的保障，避免重複投保", "資料來源：合成測試產品 4（產品版本 SYN-CI (01/2026)）・產品冊子第 2、4、10、14、19 頁",
+      "我們會先了解您現有的保障，避免重複投保", "資料來源：合成測試產品 4（產品版本 SYN-CI (01/2026)）・產品冊子第 2、4、10、14、18、19、22 頁",
       "還有哪些事項需確認", "並非最終建議", "保費要以保險公司的正式報價為準",
     ]) check(shown.body.includes(expected), `${label}: client screen lacks "${expected}"`);
     const leaked = [SYN_SHA.slice(0, 12), "SHA", "機器核驗", "人工覆核", "mv-1", "合成證據", "初步條件符合", "needs_confirmation", "規則", "類別層面",

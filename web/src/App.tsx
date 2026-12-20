@@ -1,3 +1,4 @@
+import workspaceHtml from "./workspace.html?raw";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClientProfile } from "./domain/client";
 import { blankClient, hasEntries, missingFields } from "./domain/client";
@@ -17,6 +18,20 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "summary", label: "需求摘要" },
   { id: "compare", label: "候選比較" },
 ];
+
+function TeamWorkspace() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" onClick={() => dialog.current?.showModal()}>團隊示範</button>
+      <dialog ref={dialog} aria-label="團隊管理示範" style={{ width: "96vw", maxWidth: 1150, padding: 8, border: 0, borderRadius: 16 }}>
+        <button type="button" onClick={() => dialog.current?.close()}>返回面談</button>
+        <iframe title="團隊管理示範" sandbox="allow-scripts" srcDoc={workspaceHtml}
+          style={{ display: "block", width: "100%", height: "80dvh", border: 0 }} />
+      </dialog>
+    </>
+  );
+}
 
 export function App() {
   // One interview, in memory only: it starts blank and a reload clears it (#64). Nothing is prefilled or stored.
@@ -100,6 +115,7 @@ export function App() {
         </div>
         <div className="topbar-actions">
           <AccountBar />
+          <TeamWorkspace />
           <button
             type="button"
             className="btn-primary"

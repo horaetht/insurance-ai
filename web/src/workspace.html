@@ -11,7 +11,7 @@
 </main>
 <script>
 const $=id=>document.getElementById(id)
-const tabs=['工作總覽','客戶跟進','團隊業績','佣金試算','面談練習']
+const tabs=['工作總覽','客戶跟進','團隊業績','佣金試算','面談練習','每日簡報']
 const agents=['顧問 A','顧問 B','顧問 C']
 const money=n=>'HK$'+n.toLocaleString('en-HK',{maximumFractionDigits:2})
 const stages=['初次聯絡','需求分析','方案跟進','已簽發']
@@ -51,6 +51,58 @@ const quiz=[
  ['客戶說「兩年後要買樓，這筆錢可以放多久？」',['先比較長期回報','先確認置業時間和首期預算'],1,'把短期資金需要和可長期動用的預算分開，資料不足時暫緩推薦。'],
  ['客戶問「預期回報是否一定拿到？」',['分開講解保證與非保證部分','用過往表現作保證'],0,'應逐項對照正式文件，說明非保證部分可能低於預期。']
 ]
+const prep={
+ A:['預備兩個會面時段','先確認家庭成員可參與的時間','安排答疑時間','預約年度檢視'],
+ B:['先問希望討論的主題','整理尚待確認的家庭需要','列出未解決問題','確認近期家庭變動'],
+ C:['準備會面資料清單','準備需要分析表','逐項核對正式文件','備妥最新保單資料']
+}
+function briefItems(){
+ return rows.filter(r=>!r.done && r.due<=date(0) && (agent<0 || agent===r.owner))
+   .sort((a,b)=>a.due.localeCompare(b.due)||a.id-b.id)
+}
+function compose(items,plan){
+ const late=items.filter(r=>r.due<date(0)).length
+ const lines=[date(0)+' 香港 · '+(agents[agent]||'全團隊')+' · 內部草稿',
+ '逾期 '+late+' 項，今日到期 '+(items.length-late)+' 項。']
+ if(!items.length)lines.push('今天沒有待辦。')
+ items.forEach((r,i)=>{
+   const focus=plan?.[i]||'ABCC'[r.stage]
+   lines.push((i+1)+'. '+r.due+' · HK-00'+(r.id+1)+' · '+agents[r.owner]+'\n'+tasks[r.stage]+'，'+prep[focus][r.stage]+'。')
+ })
+ return lines.join('\n\n')
+}
+function briefPage(){
+ return '<section><div class="line"><h2>每日工作簡報</h2><select id="agent" aria-label="簡報範圍"><option value="-1">全團隊</option>'+options(agents,agent)+'</select></div>'+
+ '<p>先列逾期，再列今日到期。可用本機 AI 選擇每項的準備重點，只處理時限和階段代碼。</p>'+
+ '<button id="plan" class="primary" '+(briefItems().length?'':'disabled')+'>用本機 AI 整理</button>'+
+ '<p id="source" role="status">規則草稿 · 僅供核對，未發送</p>'+
+ '<textarea id="draft" aria-label="工作簡報草稿" style="width:100%;font:inherit;color:inherit;padding:14px;border:1px solid #bfd8cf;border-radius:12px;resize:vertical" rows="12"></textarea>'+
+ '<small>可編輯及自行選取文字。切換頁面、範圍或重新整理草稿會重設內容。</small></section>'
+}
+function requestPlan(){
+ const items=briefItems(),draft=$('draft'),source=$('source'),button=$('plan'),today=date(0)
+ if(!items.length || button.disabled)return
+ const codes=items.map(r=>(r.due<today?'O':'T')+r.stage).join('')
+ const channel=new MessageChannel()
+ button.disabled=true
+ draft.readOnly=true
+ source.textContent='正在檢查本機模型…'
+ const timer=setTimeout(()=>finish(null),12000)
+ function finish(plan){
+   clearTimeout(timer)
+   channel.port1.close()
+   if(draft!==$('draft'))return
+   button.disabled=false
+   draft.readOnly=false
+   if(today!==date(0)){render();return}
+   if(typeof plan==='string' && /^[ABC]+$/.test(plan) && plan.length===items.length){
+     draft.value=compose(items,plan)
+     source.textContent='本機 AI 已選擇準備重點 · 日期及個案由清單提供，請核對'
+   }else source.textContent='本機 AI 未能提供結果，已保留原稿。'
+ }
+ channel.port1.onmessage=e=>finish(e.data)
+ window.parent.postMessage({type:'demo-brief',codes},'*',[channel.port2])
+}
 function render(){
  const pending=rows.filter(r=>!r.done&&r.due<=date(0)).sort((a,b)=>a.due.localeCompare(b.due))
  $('brief').textContent=date(0)+' 香港　·　今日及逾期共 '+pending.length+' 項待辦'
@@ -63,11 +115,13 @@ function render(){
  }
  if(tab===2)html=agents.map((a,i)=>'<h2>'+a+'</h2>'+stats(rows.filter(r=>r.owner===i),150000)).join('')
  if(tab===3)html='<section><h2>首年佣金試算</h2><p>以下數字只供演示，並非宏利佣金表。本月按香港簽發日計算。比率及分成套用至所有合資格示例，每宗四捨五入至港仙後加總。未計獎金及回撥。</p><div class="grid"><label>獨立試算保費（港元）<input id="amount" type="number" min="0" max="1000000000" step=".01" required value="'+amount+'"></label><label>示例比率（%）<input id="rate" type="number" min="0" max="100" step=".01" required value="'+rate+'"></label><label>代理分成（%）<input id="share" type="number" min="0" max="100" step=".01" required value="'+share+'"></label></div><aside>獨立試算結果（不計入團隊）<b aria-live="polite" id="result"></b></aside><div aria-live="polite" id="breakdown"></div></section>'
+ if(tab===5)html=briefPage()
  if(tab===4){
  const [q,answers]=quiz[question]
  html='<section><small>情境練習 '+(question+1)+' / 3 · 固定題庫</small><h2>'+q+'</h2>'+answers.map((a,i)=>'<p><button data-answer="'+i+'">'+a+'</button></p>').join('')+'<aside id="feedback" aria-live="polite">選擇你的回應</aside><button id="next">下一題 →</button></section>'
  }
  $('panel').innerHTML=html
+ if(tab===5)$('draft').value=compose(briefItems())
  if(tab===3)calc()
 }
 function calc(){
@@ -91,6 +145,7 @@ document.onchange=e=>{
 }
 document.onclick=e=>{
  const el=e.target,d=el.dataset
+ if(el.id==='plan')return requestPlan()
  if(el.id==='reset')return reset()
  if(d.tab!==undefined){tab=+d.tab;selected=-1;agent=-1;filter='全部'}
  else if(d.edit!==undefined)selected=selected===+d.edit?-1:+d.edit

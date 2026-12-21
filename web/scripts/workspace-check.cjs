@@ -43,7 +43,44 @@ for(const width of [375,820,1440]){
  assert.equal(await f.locator('[data-fyc]').innerText(),'HK$12,225')
  await click('#reset')
  assert.equal(await f.locator('[data-fyc]').innerText(),'HK$28,300')
- await click('[data-tab="4"]');await click('[data-answer]');assert((await body()).includes('答對'));await check()
+ await click('[data-tab="4"]')
+ assert(await f.locator('#next').isDisabled())
+ await click('[data-answer="0"]')
+ assert((await body()).includes('答對'))
+ await click('[data-tab="0"]')
+ await click('[data-tab="4"]')
+ assert(await f.locator('[data-answer="1"]').isDisabled())
+ await check()
+ await click('#next')
+ // Two incorrect responses in different topics, then a partial and a perfect retry.
+ const round=async picks=>{
+   for(const pick of picks){
+     await click('[data-answer="'+pick+'"]')
+     assert(await f.locator('[data-answer]').first().isDisabled())
+     await click('#next')
+   }
+ }
+ await round([0,0,1,0,1,1,1])
+ assert.equal(await f.locator('#score').innerText(),'本輪答對 6 / 8（75%）')
+ assert((await body()).includes('預算 1 / 2'))
+ assert((await body()).includes('私隱 1 / 2'))
+ await check()
+ await click('#retry')
+ await round([1,1])
+ assert((await body()).includes('本輪答對 1 / 2'))
+ await click('#retry')
+ await round([0])
+ assert((await body()).includes('首輪 6 / 8'))
+ assert((await body()).includes('本輪答對 1 / 1'))
+ assert.equal(await f.locator('#retry').count(),0)
+ await click('#restart')
+ assert(await f.locator('#next').isDisabled())
+ await round([0,1,0,1,0,1,1,0])
+ assert((await body()).includes('本輪答對 8 / 8'))
+ await click('#reset')
+ await click('[data-tab="4"]')
+ assert(await f.locator('#next').isDisabled())
+ await check()
  await p.evaluate(()=>{
    window.addEventListener('message',e=>{
      if(e.data?.type!=='demo-brief')return

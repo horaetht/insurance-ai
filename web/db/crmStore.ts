@@ -33,6 +33,17 @@ type Entry = { caseId: string; itemId: string; expectedRevision: number; dueOn: 
   | { kind: "policy"; state: "active" | "lapsed" | "cancelled"; annualPremiumHkdCents: number }
 );
 
+export interface CrmRevision {
+  caseId: string;
+  itemId: string;
+  kind: Entry["kind"];
+  revision: number;
+  state: Entry["state"];
+  dueOn: string;
+  premiumHkdCents: string | null;
+  recordedAt: string;
+}
+
 const columns = `case_id::text as "caseId", item_id::text as "itemId", kind, revision, state,
   to_char(due_on, 'YYYY-MM-DD') as "dueOn", premium_hkd_cents::text as "premiumHkdCents",
   recorded_at::text as "recordedAt"`;
@@ -49,7 +60,7 @@ export function localCrm(db: PGlite, auth: AgentAuth) {
 
       // A single insert is both the state change and its audit record. A racing
       // editor cannot overwrite history or skip a revision even on a stale read.
-      const { rows } = await db.query(`
+      const { rows } = await db.query<CrmRevision>(`
         insert into crm_local.history
           (owner_id, case_id, kind, item_id, revision, state, due_on, premium_hkd_cents)
         select $1::uuid, $2::uuid, $3::text, $4::uuid, $5::integer + 1, $6::text, $7::date, $8::bigint
@@ -65,7 +76,7 @@ export function localCrm(db: PGlite, auth: AgentAuth) {
 
     async list(request: Request, caseId: string, history = false) {
       const { user_id } = await auth.requireAgent(request);
-      const { rows } = await db.query(`
+      const { rows } = await db.query<CrmRevision>(`
         select ${columns} from (
           select *, row_number() over (partition by kind, item_id order by revision desc) as rank_no
           from crm_local.history where owner_id=$1 and case_id=$2

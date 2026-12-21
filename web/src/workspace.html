@@ -17,10 +17,10 @@ const money=n=>'HK$'+n.toLocaleString('en-HK',{maximumFractionDigits:2})
 const stages=['初次聯絡','需求分析','方案跟進','已簽發']
 const tasks=['預約面談','核對家庭需要','確認尚待解答的問題','安排保單檢視']
 const date=d=>new Date(Date.now()+8*3600000+d*86400000).toISOString().slice(0,10)
-let rows,tab,agent,filter,selected,amount,rate,share,question
+let rows,tab,agent,filter,selected,amount,rate,share,practice
 function reset(){
  rows=[[0,3,120000,8],[1,2,80000,-1],[2,1,60000,0],[1,3,91000,4],[0,0,35000,1],[2,3,72000,12],[0,2,45000,0],[1,1,90000,2]].map(([owner,stage,value,d],i)=>({id:i,owner,stage,value,due:date(d),issuedOn:stage===3?date(0):null,eligible:true,done:false}))
- tab=0;agent=-1;filter='全部';selected=-1;amount=100000;rate=10;share=100;question=0;render()
+ tab=0;agent=-1;filter='全部';selected=-1;amount=100000;rate=10;share=100;startPractice();render()
 }
 const options=(list,current)=>list.map((s,i)=>'<option value="'+i+'" '+(current===i?'selected':'')+'>'+s+'</option>').join('')
 // Synthetic monthly cohort only. Count each case once, irrespective of task completion.
@@ -46,11 +46,88 @@ function row(r){
  return '<div class="row"><div class="line"><div><strong>個案 HK-00'+(r.id+1)+'　'+tasks[r.stage]+'</strong><br><small>'+agents[r.owner]+' · '+stages[r.stage]+' · '+money(r.value)+'</small></div><span class="tag '+(!r.done&&r.due<date(0)?'late':'')+'">'+(r.done?'已跟進':(r.due<date(0)?'逾期 ':r.due===date(0)?'今日 ':'')+r.due)+'</span><div><button data-edit="'+r.id+'">詳情</button> <button data-done="'+r.id+'">'+(r.done?'撤銷':'完成跟進')+'</button></div></div>'+
  (selected===r.id?'<aside><div class="grid"><label>負責人<select id="owner">'+options(agents,r.owner)+'</select></label><label>進度<select id="stage">'+options(stages,r.stage)+'</select></label><label>下次跟進<input type="date" id="due" required value="'+r.due+'"></label></div><div id="issueFields" '+(r.stage===3?'':'hidden')+'><label>簽發日（香港）<input type="date" id="issuedOn" min="1900-01-01" max="'+date(0)+'" required value="'+(r.issuedOn||date(0))+'"></label><label>示例佣金資格<select id="eligible">'+options(['不計佣','全額保費計佣'],Number(r.eligible))+'</select></label></div><p>更新後會重新開啟跟進任務。</p><button class="primary" data-save="'+r.id+'">儲存變更</button><p>邀約草稿（不會自動發送）</p>您好，想和您約個方便的時間，一起'+tasks[r.stage]+'。請問您這星期哪天比較方便？</aside>':'')+'</div>'
 }
+// Fictional conversations only. Assessment is local to this demo session.
 const quiz=[
- ['客戶說「我已經有公司醫保，仲需要傾嗎？」',['先問現有保障範圍及轉工安排','直接推介最高保障額'],0,'先了解公司醫保的限額、家屬保障和離職後安排，再核對客戶需要。'],
- ['客戶說「兩年後要買樓，這筆錢可以放多久？」',['先比較長期回報','先確認置業時間和首期預算'],1,'把短期資金需要和可長期動用的預算分開，資料不足時暫緩推薦。'],
- ['客戶問「預期回報是否一定拿到？」',['分開講解保證與非保證部分','用過往表現作保證'],0,'應逐項對照正式文件，說明非保證部分可能低於預期。']
+ ['保障需要','「我有公司醫保，仲需要傾嗎？」',
+  ['了解公司保障範圍和轉工安排','先報一個最高保障額的方案'],0,
+  '先了解現有保障，再找出客戶想解決的問題。','你最想了解住院自付額，還是轉工期間的保障？'],
+ ['預算','「兩年後想買樓，呢筆錢可以放幾耐？」',
+  ['先比較長期回報','先確認置業時間及首期預算'],1,
+  '先釐清短期資金需要，資料不足時暫緩推薦。','預留首期和應急錢後，還有多少資金可以長期放低？'],
+ ['解說','「預期回報係咪一定攞到？」',
+  ['分開講解保證與非保證部分','用過往表現保證將來回報'],0,
+  '對照正式文件，說明非保證部分可能低於預期。','不如一起看利益說明，逐項分清哪些金額有保證。'],
+ ['私隱','「我傳埋屋企人嘅病歷去群組好嗎？」',
+  ['先收齊全家病歷，之後再篩選','暫停傳送，先確認用途、授權和渠道'],1,
+  '只索取必要資料，避免在群組收集敏感文件。','先不用傳送。我們確認需要哪份文件及安全提交方式。'],
+ ['預算','「如果收入少咗一半，我怕供唔起。」',
+  ['按較低收入重新評估供款能力','沿用原計劃，假設明年加薪'],0,
+  '用收入下降的情境檢視家庭開支和可負擔供款。','扣除必要開支和應急預算，每月多少供款你會安心？'],
+ ['解說','「份新計劃好似抵啲，今日取消舊嗰份？」',
+  ['只比較首年保費','先核對保障差異、新單生效及舊單退保影響'],1,
+  '只看保費容易忽略保障空檔和原有權益。','先把兩份文件放在一起，核對生效日期和條款再決定。'],
+ ['保障需要','「朋友都買咗，我照佢嗰份得唔得？」',
+  ['照抄朋友的保障和年期','先了解家庭責任及現有保障'],1,
+  '家庭責任和財務目標會影響保障需要。','如果暫時沒有收入，家中哪些開支最需要照顧？'],
+ ['私隱','「幫我問下另一位客戶買咗幾多？」',
+  ['以虛構例子說明比較方法','透露對方保費及家庭背景'],0,
+  '避免披露其他客戶資料，回到本人的目標。','我可以用虛構例子示範，再按你的預算比較。']
 ]
+function startPractice(ids=quiz.map((_,i)=>i),firstScore=null){
+ practice={ids,firstScore,at:0,picks:[]}
+}
+function missed(){
+ return practice.ids.filter((id,i)=>practice.picks[i]!==quiz[id][3])
+}
+function practiceView(){
+ const {ids,at,picks,firstScore}=practice
+ const count=ids.length, retry=firstScore!==null
+ const label=retry?'錯題重練 · 首輪 '+firstScore+' / '+quiz.length:'新人面談 · 每題一分'
+ if(at===count){
+   const wrong=missed(),score=count-wrong.length
+   const topics=[...new Set(ids.map(id=>quiz[id][0]))].map(topic=>{
+     const total=ids.filter(id=>quiz[id][0]===topic).length
+     const errors=wrong.filter(id=>quiz[id][0]===topic).length
+     return '<span class="tag">'+topic+' '+(total-errors)+' / '+total+'</span>'
+   }).join(' ')
+   const review=wrong.map(id=>{
+     const [topic,q,answers,key,why,reply]=quiz[id]
+     return '<div class="row"><strong>'+topic+' · '+q+'</strong><p>你的選擇：'+answers[picks[ids.indexOf(id)]]+
+       '</p><p>建議：'+answers[key]+'。'+why+'</p><small>可試試這樣說</small><p>'+reply+'</p></div>'
+   }).join('')
+   return '<section><small>'+label+'</small><h2 id="score" tabindex="-1">本輪答對 '+score+' / '+count+
+     '（'+Math.round(score/count*100)+'%）</h2><div class="line">'+topics+'</div><p>成績僅供自評，重新載入後清除。</p>'+
+     (wrong.length?'<button class="primary" id="retry">重練錯題（'+wrong.length+'）</button> ':'<p>本輪全對。試著用自己的話再回答一次。</p>')+
+     '<button id="restart">重新練習全部</button>'+review+'</section>'
+ }
+ const [topic,q,answers,key,why,reply]=quiz[ids[at]],pick=picks[at],locked=pick!==undefined
+ const choices=answers.map((answer,i)=>'<p><button data-answer="'+i+'" aria-pressed="'+(pick===i)+'" '+
+   (locked?'disabled':'')+'>'+(pick===i?'已選 · ':'')+answer+'</button></p>').join('')
+ const tip=locked?'<strong>'+(pick===key?'答對了。':'再想一想。建議選擇「'+answers[key]+'」。')+'</strong>'+
+   why+'<p>回應示例：'+reply+'</p>':'選擇最合適的第一步。每題只計首次作答。'
+ return '<section><small>'+label+'</small><progress aria-label="已答題數" max="'+count+'" value="'+picks.length+'"></progress>'+
+   '<p>第 '+(at+1)+' / '+count+' 題 · '+topic+'</p><h2 tabindex="-1" id="prompt">'+q+'</h2>'+choices+
+   '<aside id="feedback" tabindex="-1">'+tip+'</aside><button class="primary" id="next" '+(locked?'':'disabled')+'>'+
+   (at===count-1?'查看成績':'下一題 →')+'</button></section>'
+}
+function practiceAction(el){
+ const {at,ids,picks,firstScore}=practice
+ const finished=at===ids.length
+ if(el.dataset.answer!==undefined){
+   const choice=Number(el.dataset.answer)
+   if(finished||picks.length!==at||![0,1].includes(choice))return
+   picks.push(choice)
+ }else if(el.id==='next'){
+   if(finished||picks.length!==at+1)return
+   practice.at++
+ }else if(finished&&el.id==='retry'&&missed().length){
+   const wrong=missed()
+   startPractice(wrong,firstScore??(ids.length-wrong.length))
+ }else if(finished&&el.id==='restart')startPractice()
+ else return
+ render()
+ $(el.dataset.answer!==undefined?'feedback':practice.at===practice.ids.length?'score':'prompt').focus()
+}
 const prep={
  A:['預備兩個會面時段','先確認家庭成員可參與的時間','安排答疑時間','預約年度檢視'],
  B:['先問希望討論的主題','整理尚待確認的家庭需要','列出未解決問題','確認近期家庭變動'],
@@ -116,10 +193,7 @@ function render(){
  if(tab===2)html=agents.map((a,i)=>'<h2>'+a+'</h2>'+stats(rows.filter(r=>r.owner===i),150000)).join('')
  if(tab===3)html='<section><h2>首年佣金試算</h2><p>以下數字只供演示，並非宏利佣金表。本月按香港簽發日計算。比率及分成套用至所有合資格示例，每宗四捨五入至港仙後加總。未計獎金及回撥。</p><div class="grid"><label>獨立試算保費（港元）<input id="amount" type="number" min="0" max="1000000000" step=".01" required value="'+amount+'"></label><label>示例比率（%）<input id="rate" type="number" min="0" max="100" step=".01" required value="'+rate+'"></label><label>代理分成（%）<input id="share" type="number" min="0" max="100" step=".01" required value="'+share+'"></label></div><aside>獨立試算結果（不計入團隊）<b aria-live="polite" id="result"></b></aside><div aria-live="polite" id="breakdown"></div></section>'
  if(tab===5)html=briefPage()
- if(tab===4){
- const [q,answers]=quiz[question]
- html='<section><small>情境練習 '+(question+1)+' / 3 · 固定題庫</small><h2>'+q+'</h2>'+answers.map((a,i)=>'<p><button data-answer="'+i+'">'+a+'</button></p>').join('')+'<aside id="feedback" aria-live="polite">選擇你的回應</aside><button id="next">下一題 →</button></section>'
- }
+ if(tab===4)html=practiceView()
  $('panel').innerHTML=html
  if(tab===5)$('draft').value=compose(briefItems())
  if(tab===3)calc()
@@ -155,8 +229,7 @@ document.onclick=e=>{
  const issued=+$('stage').value===3
  if(issued&&!$('issuedOn').reportValidity())return
  Object.assign(rows[d.save],{issuedOn:issued?$('issuedOn').value:null,eligible:$('eligible').value==='1',owner:+$('owner').value,stage:+$('stage').value,due:$('due').value,done:false});selected=-1
- }else if(d.answer!==undefined){$('feedback').textContent=(+d.answer===quiz[question][2]?'答對了。':'再想一想。')+quiz[question][3];return}
- else if(el.id==='next')question=(question+1)%quiz.length
+ }else if(tab===4)return practiceAction(el)
  else return
  render()
 }

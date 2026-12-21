@@ -1,0 +1,86 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Insurance OS · 團隊管理示範</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#163d39;font:15px/1.6 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:22px}header,.line,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{background:#103e39;color:white;padding:26px;border-radius:18px;background-image:radial-gradient(ellipse at 90% 150%,#247967,transparent 65%)}h1,h2,p{margin:4px 0 12px}h1{font-size:26px}h2{font-size:18px}small,label{color:#536f69}header small{color:#a6e8d1;letter-spacing:2px}nav{justify-content:start;margin:18px 0;gap:5px}button,select,input{border:1px solid #d4dfdb;border-radius:10px;padding:10px 12px;background:white;font:inherit;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#148269}nav button{border:none;background:transparent}button.active,.primary{background:#126957;color:white}article,section{background:white;border:1px solid #dfe9e5;border-radius:15px;padding:19px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}b{display:block;font-size:26px;font-variant-numeric:tabular-nums}progress{accent-color:#198367;width:100%;height:13px}.row{padding:15px 0;border-top:1px solid #edf1ef}.tag{background:#def3e9;border-radius:8px;padding:4px 9px;font-size:13px}.late{background:#fff0df;color:#944619}label{display:grid;gap:5px}aside{padding:16px;background:#eaf6f1;border-radius:12px;margin:15px 0}footer{font-size:13px;color:#586e6b}button:disabled{opacity:.45} @media(max-width:680px){main{padding:10px}.grid{grid-template-columns:1fr;gap:0}article{padding:12px;margin-bottom:7px}b{font-size:22px}nav button{padding:9px}label{margin-bottom:10px}header{padding:18px}section{padding:14px}}
+</style>
+<main>
+<header><div><small>INSURANCE OS　 /　示範工作區</small><h1>團隊營運中心</h1><div id="brief"></div></div><button id="reset">重設示範</button></header>
+<nav></nav><div id="panel"></div>
+<footer>僅供內部試用 · 全部為虛構個案 · 請勿輸入真實客戶資料。重新載入即重設，沒有傳送或保存資料。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const tabs=['工作總覽','客戶跟進','團隊業績','佣金試算','面談練習']
+const agents=['顧問 A','顧問 B','顧問 C']
+const money=n=>'HK$'+n.toLocaleString('en-HK',{maximumFractionDigits:2})
+const stages=['初次聯絡','需求分析','方案跟進','已簽發']
+const tasks=['預約面談','核對家庭需要','確認尚待解答的問題','安排保單檢視']
+const date=d=>new Date(Date.now()+8*3600000+d*86400000).toISOString().slice(0,10)
+let rows,tab,agent,filter,selected,amount,rate,question
+function reset(){
+ rows=[[0,3,120000,8],[1,2,80000,-1],[2,1,60000,0],[1,3,91000,4],[0,0,35000,1],[2,3,72000,12],[0,2,45000,0],[1,1,90000,2]].map(([owner,stage,value,d],i)=>({id:i,owner,stage,value,due:date(d),done:false}))
+ tab=0;agent=-1;filter='全部';selected=-1;amount=100000;rate=10;question=0;render()
+}
+const options=(list,current)=>list.map((s,i)=>'<option value="'+i+'" '+(current===i?'selected':'')+'>'+s+'</option>').join('')
+function stats(list,target){
+ const issued=list.filter(r=>r.stage===3),sum=issued.reduce((n,r)=>n+r.value,0)
+ return '<div class="grid"><article>本月已簽發年繳保費<b>'+money(sum)+'</b><progress max="'+target+'" value="'+sum+'"></progress><small>示範目標 '+money(target)+' · '+Math.round(sum/target*100)+'%</small></article><article>已簽發個案<b>'+issued.length+' / '+list.length+'</b><small>佔本月個案 '+Math.round(issued.length/list.length*100)+'%</small></article><article>待跟進保費估算<b>'+money(list.reduce((n,r)=>n+r.value,0)-sum)+'</b><small>未計入已簽發業績</small></article></div>'
+}
+function row(r){
+ return '<div class="row"><div class="line"><div><strong>個案 HK-00'+(r.id+1)+'　'+tasks[r.stage]+'</strong><br><small>'+agents[r.owner]+' · '+stages[r.stage]+' · '+money(r.value)+'</small></div><span class="tag '+(!r.done&&r.due<date(0)?'late':'')+'">'+(r.done?'已跟進':(r.due<date(0)?'逾期 ':r.due===date(0)?'今日 ':'')+r.due)+'</span><div><button data-edit="'+r.id+'">詳情</button> <button data-done="'+r.id+'">'+(r.done?'撤銷':'完成跟進')+'</button></div></div>'+
+ (selected===r.id?'<aside><div class="grid"><label>負責人<select id="owner">'+options(agents,r.owner)+'</select></label><label>進度<select id="stage">'+options(stages,r.stage)+'</select></label><label>下次跟進<input type="date" id="due" required value="'+r.due+'"></label></div><p>更新後會重新開啟跟進任務。</p><button class="primary" data-save="'+r.id+'">儲存變更</button><p>邀約草稿（不會自動發送）</p>您好，想和您約個方便的時間，一起'+tasks[r.stage]+'。請問您這星期哪天比較方便？</aside>':'')+'</div>'
+}
+const quiz=[
+ ['客戶說「我已經有公司醫保，仲需要傾嗎？」',['先問現有保障範圍及轉工安排','直接推介最高保障額'],0,'先了解公司醫保的限額、家屬保障和離職後安排，再核對客戶需要。'],
+ ['客戶說「兩年後要買樓，這筆錢可以放多久？」',['先比較長期回報','先確認置業時間和首期預算'],1,'把短期資金需要和可長期動用的預算分開，資料不足時暫緩推薦。'],
+ ['客戶問「預期回報是否一定拿到？」',['分開講解保證與非保證部分','用過往表現作保證'],0,'應逐項對照正式文件，說明非保證部分可能低於預期。']
+]
+function render(){
+ const pending=rows.filter(r=>!r.done&&r.due<=date(0)).sort((a,b)=>a.due.localeCompare(b.due))
+ $('brief').textContent=date(0)+' 香港　·　今日及逾期共 '+pending.length+' 項待辦'
+ document.querySelector('nav').innerHTML=tabs.map((s,i)=>'<button data-tab="'+i+'" class="'+(i===tab?'active':'')+'">'+s+'</button>').join('')
+ let html=''
+ if(tab===0)html=stats(rows,450000)+'<section><div class="line"><h2>優先跟進</h2><button data-tab="1">全部個案 →</button></div>'+(pending.map(row).join('')||'今日待辦已完成。')+'</section>'
+ if(tab===1){
+ const list=rows.filter(r=>(agent<0||r.owner===agent)&&(filter==='全部'||(filter==='已完成')===r.done)).sort((a,b)=>a.due.localeCompare(b.due))
+ html='<section><div class="line"><h2>客戶跟進 · '+list.length+'</h2><select aria-label="顧問" id="agent"><option value="-1">全部顧問</option>'+options(agents,agent)+'</select><select aria-label="任務" id="filter">'+['全部','待辦','已完成'].map(f=>'<option '+(filter===f?'selected':'')+'>'+f+'</option>').join('')+'</select></div>'+(list.map(row).join('')||'沒有符合條件的個案。')+'</section>'
+ }
+ if(tab===2)html=agents.map((a,i)=>'<h2>'+a+'</h2>'+stats(rows.filter(r=>r.owner===i),150000)).join('')
+ if(tab===3)html='<section><h2>首年佣金試算</h2><p>以下數字只供演示，並非宏利佣金表。按合資格保費乘以輸入比率，未計獎金、分成及回撥。</p><div class="grid"><label>合資格保費（港元）<input id="amount" type="number" min="0" max="1000000000" step=".01" required value="'+amount+'"></label><label>示例比率（%）<input id="rate" type="number" min="0" max="100" step=".01" required value="'+rate+'"></label></div><aside>估計首年佣金<b aria-live="polite" id="result"></b></aside></section>'
+ if(tab===4){
+ const [q,answers]=quiz[question]
+ html='<section><small>情境練習 '+(question+1)+' / 3 · 固定題庫</small><h2>'+q+'</h2>'+answers.map((a,i)=>'<p><button data-answer="'+i+'">'+a+'</button></p>').join('')+'<aside id="feedback" aria-live="polite">選擇你的回應</aside><button id="next">下一題 →</button></section>'
+ }
+ $('panel').innerHTML=html
+ if(tab===3)calc()
+}
+function calc(){
+ if(![$('amount'),$('rate')].every(e=>e.validity.valid)){$('result').textContent='請檢查金額及比率';return}
+ amount=+$('amount').value;rate=+$('rate').value
+ const cents=(BigInt(Math.round(amount*100))*BigInt(Math.round(rate*100))+5000n)/10000n
+ $('result').textContent=money(Number(cents)/100)
+}
+document.oninput=e=>{if(['amount','rate'].includes(e.target.id))calc()}
+document.onchange=e=>{
+ if(e.target.id==='agent')agent=+e.target.value
+ else if(e.target.id==='filter')filter=e.target.value
+ else return
+ selected=-1;render()
+}
+document.onclick=e=>{
+ const el=e.target,d=el.dataset
+ if(el.id==='reset')return reset()
+ if(d.tab!==undefined){tab=+d.tab;selected=-1;agent=-1;filter='全部'}
+ else if(d.edit!==undefined)selected=selected===+d.edit?-1:+d.edit
+ else if(d.done!==undefined){rows[d.done].done=!rows[d.done].done;selected=-1}
+ else if(d.save!==undefined){
+ if(!$('due').reportValidity())return
+ Object.assign(rows[d.save],{owner:+$('owner').value,stage:+$('stage').value,due:$('due').value,done:false});selected=-1
+ }else if(d.answer!==undefined){$('feedback').textContent=(+d.answer===quiz[question][2]?'答對了。':'再想一想。')+quiz[question][3];return}
+ else if(el.id==='next')question=(question+1)%quiz.length
+ else return
+ render()
+}
+reset()
+</script></html>

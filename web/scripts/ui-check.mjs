@@ -254,6 +254,8 @@ async function open(browser, viewport, profile, base = url, { signedIn = true, s
   });
   if (signedIn) {
     await page.addInitScript(([key, value]) => {
+      // Playwright also injects into child frames. Seed only the app, never a sandboxed demo.
+      if (window !== window.top) return;
       if (sessionStorage.getItem("ui-check-seeded")) return; // once per tab: a reload or a logout must not re-seed
       sessionStorage.setItem("ui-check-seeded", "1");
       sessionStorage.setItem(key, value);
@@ -277,6 +279,7 @@ const authKeys = (page) => page.evaluate((key) => Object.keys(sessionStorage).fi
 // #57: records the auth keys in sessionStorage (and the localStorage size) in the same DOM mutation that first shows
 // `text` in an auth message, i.e. at the moment the user can see it; read with page.evaluate(() => window.__authAtMessage).
 const watchAuthMessage = (text) => (page) => page.addInitScript(([key, text]) => {
+  if (window !== window.top) return;
   window.__authAtMessage = null;
   new MutationObserver(() => {
     if (window.__authAtMessage) return;
@@ -1527,5 +1530,6 @@ if (failures.length) {
   console.error(`\n${failures.length} failure(s):\n- ${failures.join("\n- ")}`);
   process.exit(1);
 }
-console.log("UI check passed.");
+await import("./workspace-check.cjs");
+console.log("Adviser UI check passed. Running workspace checks.");
 

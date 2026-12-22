@@ -1469,6 +1469,7 @@ async function devSmoke(browser) {
   const dir = await mkdtemp(join(tmpdir(), "team-ui-"));
   const { teamPlugin } = await loader.ssrLoadModule("/server/teamPlugin.ts");
   const dev = await createServer({
+    mode: "development",
     plugins: [teamPlugin({ async requireAgent(request) {
       if (request.headers.get("authorization") !== "Bearer " + ACCESS_TOKEN) throw new Error("invalid synthetic session");
       return AGENT;
@@ -1485,6 +1486,8 @@ async function devSmoke(browser) {
     const team = page.frameLocator('iframe[title="團隊管理示範"]');
     const useTeam = async () => {
       await page.getByRole("button", {name:"團隊示範"}).click();
+      const enabled = await page.locator('iframe[title="團隊管理示範"]').evaluate(el => el.srcdoc.includes('const localTeam=true'));
+      if (!enabled) throw new Error("dev CRM flag missing from iframe");
       await team.locator("#restore").click({ timeout: 5000 });
     };
     await useTeam();
@@ -1549,7 +1552,7 @@ try {
     console.log(`checked ${label}`);
   }
 } catch (error) {
-  failures.push(`aborted: ${error.message.split("\n")[0]}`);
+  failures.push(`aborted: ${error.message.split("\n").slice(0,4).join(" ")}`);
 } finally {
   await browser.close();
   await loader.close();

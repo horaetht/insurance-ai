@@ -1,5 +1,4 @@
 import { useAuth } from "./auth/AuthProvider";
-declare const __LOCAL_TEAM__: boolean;
 import { listenForBrief } from "./dailyBrief";
 import workspaceHtml from "./workspace.html?raw";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,7 +24,7 @@ const VIEWS: { id: View; label: string }[] = [
 function TeamWorkspace() {
   const dialog = useRef<HTMLDialogElement>(null);
   const auth = useAuth();
-  const local = import.meta.env.DEV && typeof __LOCAL_TEAM__ !== "undefined" && __LOCAL_TEAM__;
+  const local = import.meta.env.MODE === "development" && import.meta.env.VITE_TEAM_LOCAL_MODE === "on";
   useEffect(() => {
     if (!local) return;
     const abort = new AbortController();

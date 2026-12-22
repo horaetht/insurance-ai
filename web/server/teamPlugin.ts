@@ -7,7 +7,7 @@ export function teamPlugin(auth: AgentAuth, directory: string): Plugin {
   return {
     name: "local-synthetic-team",
     apply: "serve",
-    config: () => ({ define: { __LOCAL_TEAM__: "true" } }),
+    config: () => ({ define: { "import.meta.env.VITE_TEAM_LOCAL_MODE": JSON.stringify("on") } }),
     configureServer(server) {
       const open = async () => {
         const { PGlite } = await import("@electric-sql/pglite");

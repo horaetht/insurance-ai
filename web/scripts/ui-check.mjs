@@ -403,28 +403,6 @@ async function regressions(browser) {
   //    Entering anything offers 清除全部, which returns to the blank state.
   {
     const page = await open(browser, "ipad-portrait", null);
-    const team = page.frameLocator('iframe[title="團隊管理示範"]');
-    const useTeam = async () => {
-      await page.getByRole("button", {name:"團隊示範"}).click();
-      await team.locator("#restore").click({ timeout: 5000 });
-    };
-    await useTeam();
-    await team.locator("#syncState").filter({hasText:"已載入 · 版本 0"}).waitFor({timeout:20000});
-    await team.locator('[data-done="1"]').click();
-    await team.locator('[data-tab="1"]').click();
-    await team.locator('[data-edit="2"]').click();
-    await team.locator("#stage").selectOption("3");
-    await team.locator("[data-save]").click();
-    await team.locator("#persist").click();
-    await team.locator("#syncState").filter({hasText:"已儲存 · 版本 1"}).waitFor({timeout:10000});
-    await page.reload({ waitUntil: "networkidle" });
-    await useTeam();
-    await team.locator("#syncState").filter({hasText:"已載入 · 版本 1"}).waitFor({timeout:10000});
-    check((await team.locator("#panel").innerText()).includes("343,000"),"team: issued premium missing after reload");
-    check((await team.locator("#brief").innerText()).includes("共 2 項"),"team: completion missing after reload");
-    await team.locator('[data-tab="5"]').click();
-    check(!(await team.locator("#draft").inputValue()).includes("HK-002"),"team: completed task returned to brief");
-    await page.getByRole("button", {name:"返回面談"}).click();
     check((await page.locator("select").count()) === 0, "blank: a case selector is still shown");
     for (const label of [AGE, "每月收入", "每月開支", "流動資產"]) {
       check((await field(page, label).locator("input").inputValue()) === "", `blank: ${label} prefilled`);
@@ -1504,6 +1482,29 @@ async function devSmoke(browser) {
   try {
     const page = await open(browser, "desktop", null, dev.resolvedUrls.local[0]);
     check(await page.locator(".topbar").isVisible(), "dev: workspace did not render");
+    const team = page.frameLocator('iframe[title="團隊管理示範"]');
+    const useTeam = async () => {
+      await page.getByRole("button", {name:"團隊示範"}).click();
+      await team.locator("#restore").click({ timeout: 5000 });
+    };
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 0"}).waitFor({timeout:20000});
+    await team.locator('[data-done="1"]').click();
+    await team.locator('[data-tab="1"]').click();
+    await team.locator('[data-edit="2"]').click();
+    await team.locator("#stage").selectOption("3");
+    await team.locator("[data-save]").click();
+    await team.locator("#persist").click();
+    await team.locator("#syncState").filter({hasText:"已儲存 · 版本 1"}).waitFor({timeout:10000});
+    await page.reload({ waitUntil: "networkidle" });
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 1"}).waitFor({timeout:10000});
+    check((await team.locator("#panel").innerText()).includes("343,000"),"team: issued premium missing after reload");
+    check((await team.locator("#brief").innerText()).includes("共 2 項"),"team: completion missing after reload");
+    await team.locator('[data-tab="5"]').click();
+    check(!(await team.locator("#draft").inputValue()).includes("HK-002"),"team: completed task returned to brief");
+    await page.getByRole("button", {name:"返回面談"}).click();
+    console.log("checked authenticated local CRM save and reload");
     check((await page.locator("select").count()) === 0 && (await field(page, AGE).locator("input").inputValue()) === "", "dev: the app did not start blank");
     await page.getByRole("button", { name: "客戶展示" }).click();
     await page.getByRole("button", { name: /明白/ }).click();

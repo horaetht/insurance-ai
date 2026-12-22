@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { teamPlugin } from "./server/teamPlugin.ts";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { createAgentAuthFromEnv } from "./server/auth.ts";
@@ -37,6 +40,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       agentAuthPreflight(mode),
+      process.env.INSURANCE_OS_LOCAL === "1" && !process.env.VERCEL && mode === "development"
+        ? teamPlugin(agentAuth.auth, join(homedir(), ".insurance-os-synthetic")) : false,
       react(),
       needsAnalysisApi(loadEnv(mode, process.cwd(), ["AI_", "ANTHROPIC_", "OPENAI_", "AZURE_OPENAI_"]), agentAuth.auth),
       meApi(agentAuth),

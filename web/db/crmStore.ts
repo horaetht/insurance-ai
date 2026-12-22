@@ -48,7 +48,7 @@ const columns = `case_id::text as "caseId", item_id::text as "itemId", kind, rev
   to_char(due_on, 'YYYY-MM-DD') as "dueOn", premium_hkd_cents::text as "premiumHkdCents",
   recorded_at::text as "recordedAt"`;
 
-export function localCrm(db: PGlite, auth: AgentAuth) {
+export function localCrm(db: Pick<PGlite, "query">, auth: AgentAuth) {
   return {
     async save(request: Request, entry: Entry) {
       const { user_id } = await auth.requireAgent(request);

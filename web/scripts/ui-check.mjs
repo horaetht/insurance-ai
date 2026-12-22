@@ -10,7 +10,7 @@
 // stubbed catalogue holds invented products only. Exits non-zero on any failure.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { build, createServer, preview } from "vite";
@@ -403,6 +403,28 @@ async function regressions(browser) {
   //    Entering anything offers 清除全部, which returns to the blank state.
   {
     const page = await open(browser, "ipad-portrait", null);
+    const team = page.frameLocator('iframe[title="團隊管理示範"]');
+    const useTeam = async () => {
+      await page.getByRole("button", {name:"團隊示範"}).click();
+      await team.locator("#restore").click({ timeout: 5000 });
+    };
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 0"}).waitFor({timeout:20000});
+    await team.locator('[data-done="1"]').click();
+    await team.locator('[data-tab="1"]').click();
+    await team.locator('[data-edit="2"]').click();
+    await team.locator("#stage").selectOption("3");
+    await team.locator("[data-save]").click();
+    await team.locator("#persist").click();
+    await team.locator("#syncState").filter({hasText:"已儲存 · 版本 1"}).waitFor({timeout:10000});
+    await page.reload({ waitUntil: "networkidle" });
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 1"}).waitFor({timeout:10000});
+    check((await team.locator("#panel").innerText()).includes("343,000"),"team: issued premium missing after reload");
+    check((await team.locator("#brief").innerText()).includes("共 2 項"),"team: completion missing after reload");
+    await team.locator('[data-tab="5"]').click();
+    check(!(await team.locator("#draft").inputValue()).includes("HK-002"),"team: completed task returned to brief");
+    await page.getByRole("button", {name:"返回面談"}).click();
     check((await page.locator("select").count()) === 0, "blank: a case selector is still shown");
     for (const label of [AGE, "每月收入", "每月開支", "流動資產"]) {
       check((await field(page, label).locator("input").inputValue()) === "", `blank: ${label} prefilled`);
@@ -1466,7 +1488,13 @@ async function authFlows(browser) {
 // Dev mode: the page must render the workspace with no console/page errors or failed requests.
 // A separate, forced dependency cache reproduces a first `npm run dev` without touching node_modules/.vite.
 async function devSmoke(browser) {
+  const dir = await mkdtemp(join(tmpdir(), "team-ui-"));
+  const { teamPlugin } = await loader.ssrLoadModule("/server/teamPlugin.ts");
   const dev = await createServer({
+    plugins: [teamPlugin({ async requireAgent(request) {
+      if (request.headers.get("authorization") !== "Bearer " + ACCESS_TOKEN) throw new Error("invalid synthetic session");
+      return AGENT;
+    } }, dir)],
     cacheDir: join(tmpdir(), "insurance-ai-ui-check-vite"),
     optimizeDeps: { force: true },
     server: { port: 5199, strictPort: true },
@@ -1483,6 +1511,7 @@ async function devSmoke(browser) {
     await page.close();
   } finally {
     await dev.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

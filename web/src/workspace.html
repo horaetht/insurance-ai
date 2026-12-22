@@ -6,6 +6,10 @@
 </style>
 <main>
 <header><div><small>INSURANCE OS　 /　示範工作區</small><h1>團隊營運中心</h1><div id="brief"></div></div><button id="reset">重設示範</button></header>
+<aside id="sync" hidden>
+<button id="restore">載入本機紀錄</button> <button id="persist" class="primary" disabled>儲存全部個案</button>
+<p id="syncState" role="status">首次使用請先載入。儲存只包括已確認的個案變更。</p>
+</aside>
 <nav></nav><div id="panel"></div>
 <footer>僅供內部試用 · 全部為虛構個案 · 請勿輸入真實客戶資料。重新載入即重設，沒有傳送或保存資料。</footer>
 </main>
@@ -217,17 +221,74 @@ document.onchange=e=>{
  else return
  selected=-1;render()
 }
+const localTeam=false
+let revision=null,busy=false,dirty=false
+function syncTeam(save){
+ if(!localTeam||busy||(save&&revision===null))return
+ if(!save&&dirty&&$('restore').textContent!=='確認放棄未儲存變更'){
+   $('restore').textContent='確認放棄未儲存變更'
+   return
+ }
+ $('restore').textContent='載入本機紀錄'
+ busy=true
+ for(const selector of ['nav','#panel','#reset','#restore','#persist'])document.querySelector(selector).inert=true
+ const note=$('syncState')
+ note.textContent=save?'儲存中…':'載入中…'
+ const channel=new MessageChannel()
+ const timer=setTimeout(()=>finish({status:0}),20000)
+ function finish({status,data}){
+   if(!busy)return
+   clearTimeout(timer)
+   channel.port1.close()
+   for(const selector of ['nav','#panel','#reset','#restore','#persist'])document.querySelector(selector).inert=false
+   busy=false
+   if(status===200&&Number.isSafeInteger(data?.revision)&&Array.isArray(data.rows)&&
+       data.rows.length===(data.revision===0?0:rows.length)){
+     revision=data.revision
+     if(!save){
+       if(revision===0)reset()
+       else {
+         data.rows.forEach((entry,i)=>Object.assign(rows[i],entry))
+         selected=-1
+         render()
+       }
+     }
+     dirty=false
+     note.textContent=(save?'已儲存':'已載入')+' · 版本 '+revision+(revision===0?'（尚未儲存，使用初始示例）':'')
+   }else{
+     revision=null
+     note.textContent=status===409?'另一分頁已更新。請重新載入本機紀錄，再套用變更。':'未能確認結果。請檢查登入狀態並重新載入本機紀錄。'
+   }
+   $('persist').disabled=revision===null
+ }
+ channel.port1.onmessage=e=>finish(e.data)
+ const payload=save?{revision,rows:rows.map(({owner,stage,done,due,eligible,issuedOn})=>
+   ({owner,stage,done,due,eligible,issuedOn}))}:null
+ window.parent.postMessage({type:'local-team',payload},'*',[channel.port2])
+}
+function markDirty(){
+ if(!localTeam)return
+ dirty=true
+ $('restore').textContent='載入本機紀錄'
+ $('syncState').textContent=revision===null?'未儲存。請先載入本機版本。':'有未儲存變更，請按「儲存全部個案」。'
+}
+if(localTeam){
+ $('sync').hidden=false
+ document.querySelector('footer').textContent='本機測試 · 限虛構資料。僅儲存已確認的個案狀態，不保存簡報、試算設定或練習。重設示範不會清除已儲存版本。'
+}
 document.onclick=e=>{
  const el=e.target,d=el.dataset
  if(el.id==='plan')return requestPlan()
- if(el.id==='reset')return reset()
+ if(el.id==='restore'||el.id==='persist')return syncTeam(el.id==='persist')
+ if(el.id==='reset'){markDirty();return reset()}
  if(d.tab!==undefined){tab=+d.tab;selected=-1;agent=-1;filter='全部'}
  else if(d.edit!==undefined)selected=selected===+d.edit?-1:+d.edit
- else if(d.done!==undefined){rows[d.done].done=!rows[d.done].done;selected=-1}
+ else if(d.done!==undefined){markDirty();rows[d.done].done=!rows[d.done].done;selected=-1}
  else if(d.save!==undefined){
  if(!$('due').reportValidity())return
  const issued=+$('stage').value===3
  if(issued&&!$('issuedOn').reportValidity())return
+ markDirty()
  Object.assign(rows[d.save],{issuedOn:issued?$('issuedOn').value:null,eligible:$('eligible').value==='1',owner:+$('owner').value,stage:+$('stage').value,due:$('due').value,done:false});selected=-1
  }else if(tab===4)return practiceAction(el)
  else return

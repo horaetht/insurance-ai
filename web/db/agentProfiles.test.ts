@@ -708,6 +708,32 @@ describe.each([
       ), "23514", /only the bootstrap/);
     });
 
+    it("rechecks authority after promotion and demotion and preserves attribution across requests", async () => {
+      await team();
+      const change = "agent_profile_set_role";
+      const promoteAgent = { actor_id: MANAGER, user_id: AGENT, role: "manager", reason: "cover" };
+      const before = await snapshot();
+      expect(await refusal(change, promoteAgent)).toBe("actor_not_authorized");
+      expect(await snapshot()).toEqual(before);
+
+      // Separate committed requests, with the same actor ID throughout the handover.
+      await ok(change, { actor_id: ADMIN, user_id: MANAGER, role: "admin", reason: "temporary" });
+      await ok(change, promoteAgent);
+      await ok(change, { actor_id: ADMIN2, user_id: MANAGER, role: "manager", reason: "ended" });
+      const after = await snapshot();
+      expect(await refusal(change, { ...promoteAgent, role: "agent" })).toBe("actor_not_authorized");
+      expect(await refusal("agent_profile_set_status", {
+        actor_id: MANAGER, user_id: AGENT, status: "disabled", reason: "expired authority",
+      })).toBe("actor_not_authorized");
+      expect(await snapshot()).toEqual(after);
+      expect((await profile(AGENT)).role).toBe("manager");
+      expect((await events()).slice(before.events.length)).toEqual([
+        { user_id: MANAGER, action: "role_changed", actor_id: ADMIN, old_value: "manager", new_value: "admin", reason: "temporary" },
+        { user_id: AGENT, action: "role_changed", actor_id: MANAGER, old_value: "agent", new_value: "manager", reason: "cover" },
+        { user_id: MANAGER, action: "role_changed", actor_id: ADMIN2, old_value: "admin", new_value: "manager", reason: "ended" },
+      ]);
+    });
+
     it("rejects an actor who is not an active admin", async () => {
       await team();
       await ok("agent_profile_set_status", { actor_id: ADMIN, user_id: ADMIN2, status: "disabled", reason: "left" });

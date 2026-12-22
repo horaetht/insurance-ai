@@ -10,7 +10,7 @@
 // stubbed catalogue holds invented products only. Exits non-zero on any failure.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { build, createServer, preview } from "vite";
@@ -254,6 +254,8 @@ async function open(browser, viewport, profile, base = url, { signedIn = true, s
   });
   if (signedIn) {
     await page.addInitScript(([key, value]) => {
+      // Playwright also injects into child frames. Seed only the app, never a sandboxed demo.
+      if (window !== window.top) return;
       if (sessionStorage.getItem("ui-check-seeded")) return; // once per tab: a reload or a logout must not re-seed
       sessionStorage.setItem("ui-check-seeded", "1");
       sessionStorage.setItem(key, value);
@@ -277,6 +279,7 @@ const authKeys = (page) => page.evaluate((key) => Object.keys(sessionStorage).fi
 // #57: records the auth keys in sessionStorage (and the localStorage size) in the same DOM mutation that first shows
 // `text` in an auth message, i.e. at the moment the user can see it; read with page.evaluate(() => window.__authAtMessage).
 const watchAuthMessage = (text) => (page) => page.addInitScript(([key, text]) => {
+  if (window !== window.top) return;
   window.__authAtMessage = null;
   new MutationObserver(() => {
     if (window.__authAtMessage) return;
@@ -1463,7 +1466,14 @@ async function authFlows(browser) {
 // Dev mode: the page must render the workspace with no console/page errors or failed requests.
 // A separate, forced dependency cache reproduces a first `npm run dev` without touching node_modules/.vite.
 async function devSmoke(browser) {
+  const dir = await mkdtemp(join(tmpdir(), "team-ui-"));
+  const { teamPlugin } = await loader.ssrLoadModule("/server/teamPlugin.ts");
   const dev = await createServer({
+    mode: "development",
+    plugins: [teamPlugin({ async requireAgent(request) {
+      if (request.headers.get("authorization") !== "Bearer " + ACCESS_TOKEN) throw new Error("invalid synthetic session");
+      return AGENT;
+    } }, dir)],
     cacheDir: join(tmpdir(), "insurance-ai-ui-check-vite"),
     optimizeDeps: { force: true },
     server: { port: 5199, strictPort: true },
@@ -1473,6 +1483,31 @@ async function devSmoke(browser) {
   try {
     const page = await open(browser, "desktop", null, dev.resolvedUrls.local[0]);
     check(await page.locator(".topbar").isVisible(), "dev: workspace did not render");
+    const team = page.frameLocator('iframe[title="團隊管理示範"]');
+    const useTeam = async () => {
+      await page.getByRole("button", {name:"團隊示範"}).click();
+      const enabled = await page.locator('iframe[title="團隊管理示範"]').evaluate(el => el.srcdoc.includes('const localTeam=true'));
+      if (!enabled) throw new Error("dev CRM flag missing from iframe");
+      await team.locator("#restore").click({ timeout: 5000 });
+    };
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 0"}).waitFor({timeout:20000});
+    await team.locator('[data-done="1"]').click();
+    await team.locator('nav [data-tab="1"]').click();
+    await team.locator('[data-edit="2"]').click();
+    await team.locator("#stage").selectOption("3");
+    await team.locator("[data-save]").click();
+    await team.locator("#persist").click();
+    await team.locator("#syncState").filter({hasText:"已儲存 · 版本 1"}).waitFor({timeout:10000});
+    await page.reload({ waitUntil: "networkidle" });
+    await useTeam();
+    await team.locator("#syncState").filter({hasText:"已載入 · 版本 1"}).waitFor({timeout:10000});
+    check((await team.locator("#panel").innerText()).includes("343,000"),"team: issued premium missing after reload");
+    check((await team.locator("#brief").innerText()).includes("共 2 項"),"team: completion missing after reload");
+    await team.locator('nav [data-tab="5"]').click();
+    check(!(await team.locator("#draft").inputValue()).includes("HK-002"),"team: completed task returned to brief");
+    await page.getByRole("button", {name:"返回面談"}).click();
+    console.log("checked authenticated local CRM save and reload");
     check((await page.locator("select").count()) === 0 && (await field(page, AGE).locator("input").inputValue()) === "", "dev: the app did not start blank");
     await page.getByRole("button", { name: "客戶展示" }).click();
     await page.getByRole("button", { name: /明白/ }).click();
@@ -1480,6 +1515,7 @@ async function devSmoke(browser) {
     await page.close();
   } finally {
     await dev.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -1516,7 +1552,7 @@ try {
     console.log(`checked ${label}`);
   }
 } catch (error) {
-  failures.push(`aborted: ${error.message.split("\n")[0]}`);
+  failures.push(`aborted: ${error.message.split("\n").slice(0,4).join(" ")}`);
 } finally {
   await browser.close();
   await loader.close();
@@ -1527,5 +1563,6 @@ if (failures.length) {
   console.error(`\n${failures.length} failure(s):\n- ${failures.join("\n- ")}`);
   process.exit(1);
 }
-console.log("UI check passed.");
+await import("./workspace-check.cjs");
+console.log("Adviser UI check passed. Running workspace checks.");
 

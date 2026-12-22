@@ -1493,7 +1493,7 @@ async function devSmoke(browser) {
     await useTeam();
     await team.locator("#syncState").filter({hasText:"已載入 · 版本 0"}).waitFor({timeout:20000});
     await team.locator('[data-done="1"]').click();
-    await team.locator('[data-tab="1"]').click();
+    await team.locator('nav [data-tab="1"]').click();
     await team.locator('[data-edit="2"]').click();
     await team.locator("#stage").selectOption("3");
     await team.locator("[data-save]").click();
@@ -1504,7 +1504,7 @@ async function devSmoke(browser) {
     await team.locator("#syncState").filter({hasText:"已載入 · 版本 1"}).waitFor({timeout:10000});
     check((await team.locator("#panel").innerText()).includes("343,000"),"team: issued premium missing after reload");
     check((await team.locator("#brief").innerText()).includes("共 2 項"),"team: completion missing after reload");
-    await team.locator('[data-tab="5"]').click();
+    await team.locator('nav [data-tab="5"]').click();
     check(!(await team.locator("#draft").inputValue()).includes("HK-002"),"team: completed task returned to brief");
     await page.getByRole("button", {name:"返回面談"}).click();
     console.log("checked authenticated local CRM save and reload");
